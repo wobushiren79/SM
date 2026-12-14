@@ -596,7 +596,7 @@ PlayerSettings:
     PS4: DOTWEEN
     PS5: DOTWEEN
     QNX: DOTWEEN
-    Standalone: RHSD;DOTWEEN
+    Standalone: RHSD;DOTWEEN;STEAMWORKS_NET
     VisionOS: DOTWEEN
     WebGL: DOTWEEN
     XboxOne: DOTWEEN
