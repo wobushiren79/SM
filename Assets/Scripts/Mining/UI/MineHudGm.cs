@@ -62,10 +62,9 @@ public sealed partial class MineHud
         gmRows[index] = (preset, row.GetComponent<Button>(), state);
     }
 
-    /// <summary>当前档案变更后更新余额及按钮状态，避免同一批员工重复出洞。</summary>
+    /// <summary>打开面板或经营进度变化时更新预设状态，普通入账只需同步计数器的余额。</summary>
     private void RefreshGm()
     {
-        gmGold.text = Amount(game.Gold);
         foreach (var row in gmRows)
         {
             bool done = game.GmCompleted(row.preset);

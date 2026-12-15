@@ -18,6 +18,8 @@ watched_files:
 
 保留每个事件一段缓存音效。相邻碰撞在采样内错开，避免被框架对同一 id 的 100 毫秒限频滤掉。调整时同听单次和密集触发，核对击碎与普通敲击、入账与购买的区分。
 
+每次入场由 `ScreenMine.ApplyAudio` 应用当前档音量和静音，局内仅在这两项变化时重写通道。静音或音量为零时 `PlaySound(AudioEnum)` 直接返回，避免无声播放占用限频记录。
+
 通用框架规范见 [system-audio](system-audio.md)。调整触发点时检查 [mine-trade](mine-trade.md) 与 [mine-settings](mine-settings.md)，保持每次反馈只有一个来源。
 
 交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。

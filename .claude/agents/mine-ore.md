@@ -8,6 +8,7 @@ watched_files:
   - Assets/Scripts/Mining/MineWorld.cs
   - Assets/Scripts/Mining/MineGame.cs
   - Assets/Scripts/Mining/UI/MineView.cs
+  - Assets/Scripts/Mining/UI/MineVeinGraphic.cs
   - Assets/Scripts/Mining/UI/MineSparkGraphic.cs
 ---
 
@@ -17,11 +18,15 @@ watched_files:
 
 追踪 `Place`、`Anchor`、`Sync` 和 `Strike`，使手动与自动开采共享矿点耐久及重生流程。开局、读档、扩容及重生都独立抽取所属边与沿边位置。允许同边或完全重叠，只保留 `Anchor` 的安全边距。单次点击只扣最前一块可见矿面一点耐久。矿脉和命中区共用本局倍率，默认显示原始美术的 4/5，冒出时按 `Depth` 判断可见范围，切屏或调节大小时只更新最终锚点，避免重播。
 
-贴边矿点由 `Place` 定位，地面散矿由 `Strike` 逐块抽取落点，相关规则见 [mine-loot](mine-loot.md)。矿块与矿点位置相交时，优先处理可拾取矿块。地面只命中 `Surface()` 返回的前景，背层记录和回抛中的矿块排除在点击目标外。新员工须完成出洞、翻滚和起身才能预订矿点。
+贴边矿点由 `Place` 定位，`AnimateVein` 登记冒出和受击动画，`VeinRevision` 通知矿面与耐久网格同步，地面散矿由 `Strike` 逐块抽取落点，相关规则见 [mine-loot](mine-loot.md)。新员工须完成出洞、翻滚和起身才能预订矿点。
+
+`Pointer` 先检查休息员工和可拾取矿块，地面用 `GroundHit` 读取附近的 `FrontAt` 前景。淡出矿、背层和回抛中的矿块不拦截点击。最后按三边矿面最大探出深度排除中间空白，再对贴边候选倒序执行 `Contains`。调整冒出峰值时核对 `EmergeVeins` 的峰值内外命中。
+
+招募后检查 [MineVeinGraphic.Sample](../../Assets/Scripts/Mining/UI/MineVeinGraphic.cs) 是否按工人总数后移矿面。矿面在所有工人身后，矿点之间的显示与点击顺序仍由矿点序号决定。
 
 敲击和击碎时，[MineSparkGraphic](../../Assets/Scripts/Mining/UI/MineSparkGraphic.cs) 在 GPU 上计算碎屑运动。碎屑只提供视觉反馈，不参与射线命中或库存结算。关闭特效后仍应能开采和拾取矿块。
 
-工人接近路径归 [mine-workers](mine-workers.md)，矿石碎裂后的轨迹归 [mine-loot](mine-loot.md)。改矿级时同步核对数值、精灵、文案和储存的货物等级。
+工人接近路径归 [mine-workers](mine-workers.md)，矿石碎裂后的轨迹归 [mine-loot](mine-loot.md)。改矿级时同步核对数值、精灵、文案和本局已掉落货物的等级。读档保留矿点等级，未售散矿不继承。
 
 检查 [研究](mine-talent.md) 的逐点升级。按稳定序号匹配 `oreTiers`，重生时保留原序号和等级，扩容只增加一级矿点。
 

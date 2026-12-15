@@ -5,6 +5,7 @@
 ### Key Architecture
 - 框架层（Assets/FrameWork/，git 子模块 UnityFrameWork）+ 游戏逻辑层（Assets/Scripts/）
 - [共享框架的使用约定](feedback_shared_framework.md) — 屏幕矿工专用需求优先在游戏层实现，适用于所有项目的通用 Bug 修复保留在共享框架中。
+- [矿石结算与存档](project_mine_save.md) — 矿石入车才记入余额，未售矿只留在本局，保存不清场，读档不补钱。语言、显示器和帧率为本机偏好。
 - Handler-Manager 配对模式：Handler=单例逻辑，Manager=MonoBehaviour 资源
 - 全局事件系统：EventHandler 单例 + BaseEvent 实例事件
 

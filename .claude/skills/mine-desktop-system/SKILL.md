@@ -1,11 +1,12 @@
 ---
 name: mine-desktop-system
-description: 修改 Windows 多屏切换、屏幕偏好、热插拔、透明窗口、置顶、鼠标穿透、工作区和矿场输入命中时使用。
+description: 修改 Windows 多屏切换、屏幕偏好、热插拔、透明窗口、置顶、鼠标穿透、工作区、矿场输入命中及固定目标帧率时使用。
 watched_files:
   - Assets/Scripts/Mining/DesktopOverlay.cs
   - Assets/Scripts/Mining/DesktopDisplays.cs
   - Assets/Scripts/Mining/ScreenMine.cs
   - Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs
+  - Assets/Editor/MineRenderTests.cs
 ---
 
 # 桌面窗口与鼠标输入维护
@@ -25,8 +26,14 @@ watched_files:
 
 1. `DesktopOverlay.Open` 只在 Windows 独立版调整本进程窗口。等待窗口建立，核对进程和显示器工作区，保存样式与边界，按纯黑色键透明并置顶，失败时复原。
 2. `ScreenMine.Resize` 将画布缩放、正交相机和矿场宽高一起更新，逻辑坐标以左下角为原点。`Pointer` 将桌面指针换算为客户区坐标。
-3. `Interactive` 根据按下、研究图拖动、`MineHud.HitTest` 和 `MineWorld.Pointer(point, false)` 控制穿透。`BindInput` 使用框架 Click、Point、ScrollWheel、ESC，实际按下在 `OnPick` 中派发一次。
+3. 启动阶段由当前可见的选档页或确认页拦截点击，切换后不保留上一页的命中范围。`Interactive` 根据按下、研究图拖动、`MineHud.HitTest` 和 `MineWorld.Pointer(point, false)` 控制穿透。`BindInput` 使用框架 Click、Point、ScrollWheel、ESC，实际按下在 `OnPick` 中派发一次。
 4. 保持 `Dispose` 恢复窗口。调整呈现设置时核对 Windows 窗口模式、后台运行和 D3D11，避免界面出现会被色键滤掉的纯黑色块。
+
+## 本机目标帧率
+
+- `ScreenMine.Awake` 调用 `InitializeFrameRate`。运行时保存原始垂直同步和目标帧率，关闭垂直同步，并从 `PlayerPrefs` 的 `ScreenMiner.FrameRate` 读取目标。缺失或无效时使用 60 帧。编辑器只有进入 Play 后才应用。
+- 设置页按只读列表 `DesktopOverlay.FrameRates` 展示 15、20、30、45、60、120 六档。`ScreenMine.ChangeFrameRate` 调用 `SetFrameRate`，变更时立即更新 `Application.targetFrameRate` 并保存偏好。重建 HUD 时按 `FrameRate` 回填。切换进度、失焦和挂机均保留玩家的选择。
+- 帧率设置不依赖窗口句柄。透明模式失败只调用 `RestoreWindow`。离开场景时由 `Dispose` 恢复进入前的帧率与垂直同步，保留下次启动用的本机偏好。
 
 ## 研究地图输入
 
@@ -43,6 +50,7 @@ watched_files:
 
 - 编辑器检查缩放后矿点和按钮对齐。空白处、透明边缘与只读计数器应允许桌面交互。箭头无论展开或收起都单独命中，车身以 `AdvanceCart` 更新后的矩形为准。出洞、矿块回抛途中切屏应保持相位，车斗继续接收货物。密集散矿跨屏重排后，复查矿车两侧的悬停与点击命中都和前景矿块一致。
 - 执行 `MineRulesTests.Run()` 验证选屏顺序、断开回退与切屏后的矿块拾取。Windows 编辑器可只读枚举，真实窗口迁移由用户在独立版手动检查。
+- [MineRenderTests.Run()](../../../Assets/Editor/MineRenderTests.cs) 只校验六档顺序、默认值和非法偏好回退。开发版切换档位后对照性能行的 FPS，检查切屏、切档及重启后设置页选中值，实际帧率受设备负载和系统调度影响。
 - 请用户在独立版手动核对任务栏可见、拖动不丢失、失焦后重新点中与退出恢复。
 
 配套流程见 [mine-cart-system](../mine-cart-system/SKILL.md)、[mine-session-system](../mine-session-system/SKILL.md)、[mine-ore-system](../mine-ore-system/SKILL.md)。按 [项目规范](../../../CLAUDE.md) 核对关注文件和用户手动 Play 项目。

@@ -19,49 +19,156 @@ internal sealed class MineSaveService : BaseDataService<MineSaveBean>
 {
     #region 槽位和预览
     internal const int SlotCount = 3;
+    private sealed class SlotPreview
+    {
+        internal string Path;
+        internal (DateTime time, long length)? Main, Backup;
+        internal MineSlotInfo Info;
+    }
+
+    private static readonly SlotPreview[] Previews = new SlotPreview[SlotCount] { new(), new(), new() };
+    private readonly SlotPreview preview;
     private bool recovered;
 
-    /// <summary>槽号从一开始，与菜单显示的编号相同。</summary>
+    /// <summary>在主线程构造服务，由基类取得存档目录。槽号从一开始。</summary>
     internal MineSaveService(int slot) : base(slot == 1 ? "ScreenMiner.json" : $"ScreenMiner_{slot}.json")
     {
         if (slot < 1 || slot > SlotCount) throw new ArgumentOutOfRangeException(nameof(slot));
+        preview = Previews[slot - 1];
     }
 
-    /// <summary>新建前只检查主档与备份是否存在，损坏的档位也必须确认覆盖。</summary>
+    /// <summary>主档或备份任意一份存在即占用槽位，包括无法读取的进度。</summary>
     internal bool Exists()
     {
         string path = Path.Combine(StoragePath, FileName);
-        return File.Exists(path) || File.Exists($"{path}_Backup");
+        lock (preview) return File.Exists(path) || File.Exists($"{path}_Backup");
     }
 
-    /// <summary>读取指定槽的摘要，允许编辑态回归测试使用隔离目录。</summary>
+    /// <summary>在主线程构造服务并读取指定槽的摘要，允许编辑态回归测试使用隔离目录。</summary>
     internal static MineSlotInfo Inspect(int slot, string folder = null)
     {
         var service = new MineSaveService(slot);
         if (folder != null) service.StoragePath = folder;
-        if (!service.Exists()) return default;
-        var save = service.Open();
-        if (save == null) return new MineSlotInfo { Exists = true };
-        string path = Path.Combine(service.StoragePath, service.FileName);
-        return new MineSlotInfo
+        return service.Inspect();
+    }
+
+    /// <summary>可在后台读取摘要。每槽仅缓存一份，主档或备份的路径、时间、长度变化即重读。</summary>
+    internal MineSlotInfo Inspect()
+    {
+        string path = Path.GetFullPath(Path.Combine(StoragePath, FileName));
+        lock (preview)
         {
-            Exists = true, Readable = true, Gold = save.gold, Miners = save.miners, Porters = save.porters,
-            Modified = File.GetLastWriteTime(service.recovered ? $"{path}_Backup" : path).ToString("yyyy-MM-dd HH:mm")
-        };
+            var main = Stamp(path);
+            var backup = Stamp($"{path}_Backup");
+            if (preview.Path == path && preview.Main == main && preview.Backup == backup) return preview.Info;
+            preview.Path = null;
+            if (main == null && backup == null) return default;
+            var save = ReadSlot(path, out bool fromBackup);
+            var source = fromBackup ? backup : main;
+            if (save == null || source == null) return new MineSlotInfo { Exists = true };
+            preview.Main = main;
+            preview.Backup = backup;
+            preview.Info = new MineSlotInfo
+            {
+                Exists = true, Readable = true, Gold = save.gold, Miners = save.miners, Porters = save.porters,
+                Modified = source.Value.time.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+            };
+            preview.Path = path;
+            return preview.Info;
+        }
+    }
+
+    /// <summary>从同一份文件元数据取最后写入时间与字节数，缺失的文件不与空文件混淆。</summary>
+    private static (DateTime time, long length)? Stamp(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists ? (file.LastWriteTimeUtc, file.Length) : null;
+    }
+    #endregion
+
+    #region 新建与删除
+    /// <summary>选档预览可能已过期。持有同槽锁复核主备均为空，再写入第一份进度。</summary>
+    internal bool Create(MineSaveBean data)
+    {
+        lock (preview)
+        {
+            if (Exists()) return false;
+            preview.Path = null;
+            recovered = false;
+            return Write(data);
+        }
+    }
+
+    /// <summary>通过基类调用时也清除本槽备份，避免下次读档又恢复旧进度。</summary>
+    public override void Delete() => TryDelete();
+
+    /// <summary>离场写入完成且玩家确认后清空本槽。与预览、读档和写入互斥，失败后重新检查磁盘。</summary>
+    internal bool TryDelete()
+    {
+        lock (preview)
+        {
+            preview.Path = null;
+            string path = Path.Combine(StoragePath, FileName);
+            string backup = $"{path}_Backup";
+            try
+            {
+                // 暂存同目录备份，主档被占用时保留两份原文件，损坏的主档仍可从备份恢复。
+                string pending = null;
+                if (File.Exists(backup))
+                {
+                    if ((File.GetAttributes(backup) & FileAttributes.ReadOnly) != 0) return false;
+                    pending = $"{backup}.{Guid.NewGuid():N}.tmp";
+                    File.Move(backup, pending);
+                }
+                try
+                {
+                    File.Delete(path);
+                    if (pending != null) File.Delete(pending);
+                }
+                catch
+                {
+                    if (pending != null) File.Move(pending, backup);
+                    throw;
+                }
+                recovered = false;
+                return !Exists();
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning($"矿场存档 {FileName} 删除失败。{e.Message}");
+                return false;
+            }
+        }
     }
     #endregion
 
     #region 存档恢复
-    /// <summary>只读取已有进度，主档和备份都无效时由菜单报告失败，禁止隐式开新档。</summary>
+    /// <summary>可在后台调用。每次实际读档都重新校验主档和备份，仅本次读取决定后续的备份保护。</summary>
     internal MineSaveBean Open()
     {
-        var save = Read(this);
-        recovered = save == null;
-        return save ?? Read(new BaseDataService<MineSaveBean>($"{FileName}_Backup") { StoragePath = StoragePath });
+        lock (preview) return ReadSlot(Path.Combine(StoragePath, FileName), out recovered);
+    }
+
+    /// <summary>先读主档。预览只使用返回的来源确定时间，不影响本局恢复状态。</summary>
+    private static MineSaveBean ReadSlot(string path, out bool fromBackup)
+    {
+        var save = Read(path);
+        fromBackup = save == null;
+        return save ?? Read($"{path}_Backup");
+    }
+
+    /// <summary>同一槽内与预览和实际读取互斥。即使替换前后文件时间、长度相同，也要废弃旧摘要。</summary>
+    public override bool SaveAtomic(MineSaveBean data)
+    {
+        lock (preview)
+        {
+            preview.Path = null;
+            return Write(data);
+        }
     }
 
     /// <summary>从备份恢复后的首次写入保留完好的备份，后续由框架正常轮换。</summary>
-    public override bool SaveAtomic(MineSaveBean data)
+    private bool Write(MineSaveBean data)
     {
         try
         {
@@ -88,21 +195,23 @@ internal sealed class MineSaveService : BaseDataService<MineSaveBean>
         }
     }
 
-    /// <summary>损坏的存档不可被当作初始进度，缺少旧版已有的等级数据时尝试另一份。</summary>
-    private static MineSaveBean Read(BaseDataService<MineSaveBean> service)
+    /// <summary>直接从文件流解析进度，跳过旧版库存。缺少等级或 JSON 损坏时尝试另一份。</summary>
+    private static MineSaveBean Read(string path)
     {
-        if (!File.Exists(Path.Combine(service.StoragePath, service.FileName))) return null;
+        if (!File.Exists(path)) return null;
         try
         {
-            var save = service.Load(false);
+            using var file = File.OpenText(path);
+            using var reader = new JsonTextReader(file);
+            var serializer = new JsonSerializer { CheckAdditionalContent = true };
+            var save = serializer.Deserialize<MineSaveBean>(reader);
             if (save?.levels == null || save.levels.Length == 0) return null;
-            if (!float.IsFinite(save.cartPosition)) save.cartPosition = 1f;
-            save.cartPosition = Mathf.Clamp01(save.cartPosition);
+            save.cartPosition = float.IsFinite(save.cartPosition) ? Math.Clamp(save.cartPosition, 0f, 1f) : 1f;
             return save;
         }
         catch (Exception e) when (e is IOException || e is JsonException || e is UnauthorizedAccessException)
         {
-            Debug.LogWarning($"无法读取矿场存档 {service.FileName}，将尝试恢复。{e.Message}");
+            Debug.LogWarning($"无法读取矿场存档 {Path.GetFileName(path)}，将尝试恢复。{e.Message}");
             return null;
         }
     }
@@ -122,7 +231,7 @@ internal sealed class MineSaveQueue
     /// <summary>绑定本局的存档服务，保留该服务从备份恢复后的首次写入状态。</summary>
     internal MineSaveQueue(Func<MineSaveBean, bool> write) => this.write = write;
 
-    /// <summary>复制本次提交的全部可变数据。锁只保护缓冲区交接，不覆盖序列化和文件操作。</summary>
+    /// <summary>只复制已结算进度、设置和当前车位。锁保护缓冲区交接，不覆盖序列化和文件操作。</summary>
     internal void Queue(MineSaveBean data, MineWorld world)
     {
         lock (gate)
@@ -138,14 +247,7 @@ internal sealed class MineSaveQueue
             snapshot.muted = data.muted;
             snapshot.effects = data.effects;
             snapshot.sizeMultiplier = data.sizeMultiplier;
-            if (world != null) world.Snapshot(snapshot);
-            else
-            {
-                snapshot.cartPosition = data.cartPosition;
-                snapshot.freeDropPositions = data.freeDropPositions;
-                snapshot.stock.Clear();
-                if (data.stock != null) snapshot.stock.AddRange(data.stock);
-            }
+            snapshot.cartPosition = world?.CartPosition ?? data.cartPosition;
             pending = snapshot;
             // GTask 的等待在主线程推进，文件任务需要独立线程且关停时不能依赖下一帧。
             writer ??= Task.Run(WritePending);

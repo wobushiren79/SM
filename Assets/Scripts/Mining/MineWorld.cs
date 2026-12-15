@@ -18,6 +18,7 @@ internal sealed partial class MineWorld
     internal const float Inset = 22f * ArtScale;
     internal const float ChunkSize = 24f * ArtScale;
     internal const float EmergeTime = 0.30f;
+    private const float EmergePeak = 1.12f;
     internal const float Wall = Inset + Body * 0.62f;
     internal const float Ceiling = Inset + Body * 1.33f;
     private const float Floor = 4f;
@@ -25,17 +26,21 @@ internal sealed partial class MineWorld
     private const float TossDuration = 0.42f;
     private const float FirstBounce = 0.2f;
     internal const float SettleTime = FirstBounce * 1.5f;
+    internal const float GroundLifetime = 60f;
+    internal const float FadeDuration = 1f;
     private const float CartGap = 84f;
     private const int VisibleDepth = 12;
-    private const int RestoreBatch = 8192;
     private readonly List<Column> columns = new();
     private readonly Stack<Column> spareColumns = new();
     private readonly List<Chunk> surface = new();
-    private readonly List<MineSaveBean.Stock> pending = new();
+    private List<Chunk> spareFront = new();
     private int surfaceRevision = -1;
+    private double groundTime;
+    private double nextGroundChange = double.PositiveInfinity;
     private int placedCount;
     private readonly MineGame game;
     private readonly System.Random random;
+    private readonly List<Vein> animatedVeins = new();
     internal readonly List<Vein> Veins = new List<Vein>();
     // 只为前景、已预订和在途矿块保留完整对象。库存总数见 StockCount。
     internal readonly List<Chunk> Chunks = new List<Chunk>();
@@ -78,8 +83,8 @@ internal sealed partial class MineWorld
     /// <summary>矿车在可拖动区间内的相对位置，0 靠左，1 靠右。</summary>
     internal float CartPosition { get; private set; }
 
-    /// <summary>画布坐标系中的矿车中心。</summary>
-    internal float CartX => CartAt(CartPosition);
+    /// <summary>画布坐标系中的矿车中心，仅拖车和切屏时重新换算。</summary>
+    internal float CartX { get; private set; } = 64f;
 
     /// <summary>将当前车位或员工离车时的车位换算到当前画布。</summary>
     private float CartAt(float normalized) => Mathf.Lerp(64f, Width - 64f, normalized);
@@ -87,16 +92,24 @@ internal sealed partial class MineWorld
     /// <summary>手动回收与搬运投递共用的入账位置。</summary>
     private Vector2 Basket => new Vector2(CartX, 36f);
 
-    /// <summary>落地矿物发生变化时通知显示层刷新。</summary>
+    /// <summary>前景结构变化或可见矿块开始淡出时通知显示层重新采样。</summary>
     internal int GroundRevision { get; private set; }
 
-    /// <summary>全部未售库存，包括隐藏、在途、待展开的矿块和员工手中货物。</summary>
+    /// <summary>车位、画布或倍率变化时，使显示层缓存的地面几何失效。</summary>
+    internal int GroundLayoutRevision { get; private set; }
+
+    /// <summary>最近一次合并的地面前景是否有需要更新透明度的矿块。</summary>
+    internal bool HasFadingGround { get; private set; }
+
+    /// <summary>贴边矿点的外观或位置变化时才通知显示层，包含动画结束时的复位。</summary>
+    internal int VeinRevision { get; private set; }
+
+    /// <summary>仅统计本局的地面、空中和手持矿块，包含被遮住的地面记录。</summary>
     internal long StockCount
     {
         get
         {
             long total = placedCount;
-            foreach (var stock in pending) total += stock.count;
             foreach (var worker in Workers) total += worker.Load;
             return total;
         }
@@ -107,6 +120,7 @@ internal sealed partial class MineWorld
         internal readonly MineWorld World;
         internal int Side, Tier, Hp;
         internal float Along, Flash, Age;
+        internal bool Animating;
         internal Vector2 Position;
         internal Worker Owner;
 
@@ -125,8 +139,8 @@ internal sealed partial class MineWorld
                 if (Age >= EmergeTime) return depth;
                 float t = Age / EmergeTime;
                 float rise = t < 0.65f
-                    ? Mathf.SmoothStep(0, 1.12f, t / 0.65f)
-                    : Mathf.SmoothStep(1.12f, 1, (t - 0.65f) / 0.35f);
+                    ? Mathf.SmoothStep(0, EmergePeak, t / 0.65f)
+                    : Mathf.SmoothStep(EmergePeak, 1, (t - 0.65f) / 0.35f);
                 return depth * rise;
             }
         }
@@ -134,24 +148,26 @@ internal sealed partial class MineWorld
         /// <summary>可见部分的中心，供火花和掉落使用。寻路始终使用最终锚点。</summary>
         internal Vector2 VisibleCenter => Position + Inward * (Depth * 0.5f - World.OreInset);
 
-        /// <summary>按当前探出长度和矿脉宽度判断点击，未出现的部分允许桌面穿透。</summary>
+        /// <summary>先排除超出横向宽度的点，再按实际探出长度判定桌面穿透。</summary>
         internal bool Contains(Vector2 point)
         {
             if (Age <= 0) return false;
             var offset = point - Position;
-            float distance = World.OreInset + Vector2.Dot(offset, Inward);
             float lateral = Side == 0 ? offset.x : offset.y;
-            return distance >= -0.0001f && distance <= Depth + 0.0001f && Mathf.Abs(lateral) <= World.OreWidth * 0.5f;
+            if (Mathf.Abs(lateral) > World.OreWidth * 0.5f) return false;
+            float distance = World.OreInset + Vector2.Dot(offset, Inward);
+            return distance >= -0.0001f && distance <= Depth + 0.0001f;
         }
     }
 
     internal enum Travel { Falling, Resting, Flying, Bouncing }
 
-    /// <summary>每块落地矿独立保留落点和矿级，隐藏且无人预订时释放运动和交互对象。</summary>
+    /// <summary>地面矿独立保留落点、矿级和淡出起点，隐藏且无人预订时释放运动和交互对象。</summary>
     internal struct GroundItem
     {
         internal float Lane;
         internal int Tier;
+        internal double FadeAt;
         internal Chunk Active;
     }
 
@@ -160,6 +176,12 @@ internal sealed partial class MineWorld
     {
         internal readonly MineWorld World;
         internal readonly List<GroundItem> Items = new();
+        internal List<Chunk> Front = new();
+        internal double NextChange = double.PositiveInfinity;
+        // 寻矿可先刷新列，待 Surface 合并后才清除待写标记。
+        internal bool Dirty = true;
+        internal bool FrontChanged, HasFading;
+        internal int PublishedCount;
         internal int Incoming;
 
         /// <summary>所有落点共享本局的地面高度和尺寸倍率。</summary>
@@ -172,11 +194,19 @@ internal sealed partial class MineWorld
         internal Vector2 Current, Origin;
         internal float Time, Duration, Arc;
         internal float Lane, GroundOffset;
-        internal int Tier, Index, Slot, VisibleAt;
+        internal int Tier, Index, Slot;
+        internal bool InFront;
         internal Column Landing;
         internal Worker Owner;
+        internal double FadeUntil;
 
-        /// <summary>库存恢复时，已抛出的矿块从起抛处落地。</summary>
+        /// <summary>淡出首帧即禁止拾取，不能用尚为 1 的透明度判断。</summary>
+        internal bool Fading => FadeUntil > 0;
+
+        /// <summary>从当前模拟时间求线性透明度，空中和受预订保护的矿块始终不透明。</summary>
+        internal float Opacity => Fading ? Mathf.Clamp01((float)((FadeUntil - Landing.World.groundTime) / FadeDuration)) : 1f;
+
+        /// <summary>按实时车位展开落点。已离开分区的回抛矿块沿用起抛横坐标。</summary>
         internal float TargetX => Landing == null ? Origin.x : Landing.World.GroundX(GroundOffset);
 
         /// <summary>在原落点弹跳，两跳的时长固定，高度与矿块同步缩放。</summary>
@@ -201,7 +231,7 @@ internal sealed partial class MineWorld
         }
     }
 
-    /// <summary>按原顺序恢复全部独立落点，旧档合堆只填满首批剩余容量，最后仅激活地面前景。</summary>
+    /// <summary>按进度创建矿点和员工并恢复车位，每次进入矿场都从空库存开始。</summary>
     internal MineWorld(MineGame game, MineSaveBean save, float width, float height, int? seed = null)
     {
         this.game = game;
@@ -212,58 +242,36 @@ internal sealed partial class MineWorld
         ResizeColumns();
         MoveCart(save.cartPosition);
         Sync();
-        if (save.stock == null) return;
-        bool oldGrid = !save.freeDropPositions && save.stock.Count > 1;
-        foreach (var stock in save.stock)
-        {
-            if (stock.tier < 1 || stock.tier > game.MaxLevel(Talent.Ore) ||
-                stock.count < 1 || !float.IsFinite(stock.x)) continue;
-            // 每个独立落点都必须进入原分区，不能截断长档中最新的前景。
-            int amount = stock.count == 1 ? 1 : Mathf.Min(stock.count, Mathf.Max(0, RestoreBatch - placedCount));
-            float x = CompactX(Mathf.Clamp01(stock.x) * Width);
-            for (int i = 0; i < amount; ++i)
-            {
-                float at = oldGrid || stock.count > 1 ? ScatterStock(x, stock.count) : x;
-                Restore(stock.tier, at);
-            }
-            if (amount < stock.count)
-            {
-                var remaining = stock;
-                remaining.count -= amount;
-                if (remaining.count == 1 && (oldGrid || stock.count > 1))
-                    remaining.x = GroundX(ScatterStock(x, stock.count)) / Width;
-                pending.Add(remaining);
-            }
-        }
-        Surface();
     }
 
-    /// <summary>旧版等距散矿在原位附近打散，合堆记录按数量展开，限制大堆的扩散半径。</summary>
-    private float ScatterStock(float x, int count)
-    {
-        float radius = count == 1 ? 2.5f * ChunkWidth : Mathf.Min(200f, (count - 1) * 0.7f * ChunkWidth);
-        return RandomNear(x, radius);
-    }
+#if UNITY_EDITOR
+    /// <summary>编辑器回归核对未入账便消失的矿块数。</summary>
+    internal long ExpiredCount { get; private set; }
 
-    /// <summary>从存档直接写入一条地面记录，待前景刷新时再创建需要交互的对象。</summary>
-    private void Restore(int tier, float x)
+    /// <summary>在指定画布横坐标布置一块刚落稳的矿，沿用正常寿命。批量布置后由测试调用 Surface。</summary>
+    internal void PlaceGroundForTest(int tier, float x)
     {
-        float lane = x / FreeWidth;
-        ColumnAt(Offset(lane)).Items.Add(new GroundItem { Lane = lane, Tier = tier });
+        float lane = CompactX(x) / FreeWidth;
+        AddGround(ColumnAt(Offset(lane)), lane, tier, null);
         ++placedCount;
-        ++GroundRevision;
     }
+#endif
 
     /// <summary>拖车只改变通道分界处，保留每块矿的落点和搬运预订。</summary>
     internal void MoveCart(float normalized)
     {
         float next = float.IsFinite(normalized) ? Mathf.Clamp01(normalized) : 1f;
         if (CartPosition == next) return;
+        // 只有新旧车位跨过的两列可能改变分层，其他列的横坐标由 TargetX 实时展开。
+        ColumnAt(CartX - CartGap).Dirty = true;
         CartPosition = next;
+        CartX = CartAt(next);
+        ColumnAt(CartX - CartGap).Dirty = true;
+        ++GroundLayoutRevision;
         ++GroundRevision;
     }
 
-    /// <summary>按当前尺寸复用地面分区，仅用于限制密集重叠时的绘制量。</summary>
+    /// <summary>按当前尺寸复用地面分区，供前景裁剪和搬运工寻矿共用。</summary>
     private void ResizeColumns()
     {
         int count = Mathf.Max(1, Mathf.CeilToInt(FreeWidth / ChunkWidth));
@@ -286,6 +294,7 @@ internal sealed partial class MineWorld
             if (vein.Tier == tier) continue;
             vein.Hp = Mathf.CeilToInt(vein.Hp * (float)game.OreHp(tier) / game.OreHp(vein.Tier));
             vein.Tier = tier;
+            ++VeinRevision;
         }
         while (Veins.Count < game.OreSlots)
         {
@@ -304,33 +313,6 @@ internal sealed partial class MineWorld
         {
             if (miners < game.Miners) Workers.Add(NewWorker(false, miners++));
             if (porters < game.Porters) Workers.Add(NewWorker(true, porters++));
-        }
-    }
-
-    /// <summary>按分区层级直接写出全部地面记录，再保存空中、待展开和手持库存，不提前计价。</summary>
-    internal void Snapshot(MineSaveBean save)
-    {
-        save.cartPosition = CartPosition;
-        save.freeDropPositions = true;
-        save.stock ??= new List<MineSaveBean.Stock>();
-        save.stock.Clear();
-        // 旧档未展开的矿堆只写一条记录，避免把异常数量当成列表容量。
-        int entries = placedCount + pending.Count;
-        foreach (var w in Workers) entries += w.Load;
-        if (entries > save.stock.Capacity)
-            save.stock.Capacity = Math.Max(entries, save.stock.Capacity + save.stock.Capacity / 2);
-        foreach (var column in columns)
-        {
-            foreach (var item in column.Items)
-                save.stock.Add(new MineSaveBean.Stock { x = GroundX(Offset(item.Lane)) / Width, tier = item.Tier, count = 1 });
-        }
-        foreach (var c in Airborne)
-            save.stock.Add(new MineSaveBean.Stock { x = c.TargetX / Width, tier = c.Tier, count = 1 });
-        save.stock.AddRange(pending);
-        foreach (var w in Workers)
-        {
-            for (int i = 0; i < w.Load; ++i)
-                save.stock.Add(new MineSaveBean.Stock { x = w.Position.x / Width, tier = w.Cargo, count = 1 });
         }
     }
 
@@ -354,8 +336,10 @@ internal sealed partial class MineWorld
         float sx = width / Width, sy = height / Height;
         Width = width;
         Height = height;
+        CartX = CartAt(CartPosition);
         SizeMultiplier = multiplier;
         foreach (var vein in Veins) vein.Position = Anchor(vein.Side, vein.Along);
+        ++VeinRevision;
         foreach (var w in Workers)
         {
             if (w.Entering)
@@ -382,18 +366,24 @@ internal sealed partial class MineWorld
         LayoutChunks(sx, sy);
     }
 
-    /// <summary>按原层级重排紧凑记录，只更新活跃对象的分区索引，保留预订和空中进度。</summary>
+    /// <summary>按原层级重排紧凑记录并重建分区期限，保留预订、淡出和空中进度。</summary>
     private void LayoutChunks(float sx, float sy)
     {
         var buffer = ArrayPool<GroundItem>.Shared.Rent(placedCount - Airborne.Count);
         try
         {
             int count = 0;
+            surface.Clear();
+            nextGroundChange = double.PositiveInfinity;
             foreach (var column in columns)
             {
                 column.Items.CopyTo(buffer, count);
                 count += column.Items.Count;
                 column.Items.Clear();
+                column.Front.Clear();
+                column.PublishedCount = 0;
+                column.NextChange = double.PositiveInfinity;
+                column.Dirty = true;
                 column.Incoming = 0;
             }
             ResizeColumns();
@@ -407,14 +397,17 @@ internal sealed partial class MineWorld
                     item.Active.GroundOffset = offset;
                     item.Active.Landing = column;
                     item.Active.Slot = column.Items.Count;
+                    column.Front.Add(item.Active);
                 }
                 column.Items.Add(item);
+                ScheduleGround(column, item.FadeAt);
             }
         }
         finally
         {
             ArrayPool<GroundItem>.Shared.Return(buffer, true);
         }
+        ++GroundLayoutRevision;
         ++GroundRevision;
         Vector2 ratio = new(sx, sy);
         foreach (var c in Airborne)
@@ -426,20 +419,20 @@ internal sealed partial class MineWorld
         }
     }
 
-    /// <summary>以不超过 1/30 秒的子步推进矿点冒出、受击和运动，工人完成出洞后再接单。</summary>
+    /// <summary>按不超过 1/30 秒的子步推进矿场，在派工前处理本步到期的散矿。</summary>
     internal void Advance(float seconds)
     {
         float speed = game.Current(Talent.Speed);
         float cadence = game.Current(Talent.Dig) / 60f;
+        int capacity = game.Current(Talent.Glove);
+        double end = groundTime + seconds;
         while (seconds > 0)
         {
             float step = Mathf.Min(seconds, 1f / 30f);
             seconds -= step;
-            foreach (var vein in Veins)
-            {
-                if (vein.Age < EmergeTime) vein.Age = Mathf.Min(EmergeTime, vein.Age + step);
-                vein.Flash = Mathf.Max(0, vein.Flash - step);
-            }
+            groundTime = end - seconds;
+            if (groundTime >= nextGroundChange) UpdateGround();
+            AdvanceVeins(step);
             MoveChunks(step);
             launchCooldown = Mathf.Max(0, launchCooldown - step);
             foreach (var w in Workers)
@@ -451,45 +444,67 @@ internal sealed partial class MineWorld
                 }
                 float work = WorkTime(w, step);
                 if (work <= 0) continue;
-                if (w.Porter) MovePorter(w, speed, work);
+                if (w.Porter) MovePorter(w, speed, work, capacity);
                 else MoveMiner(w, speed, cadence, work);
             }
         }
+        // 子步内可先刷新寻矿用到的分区，整步结束再合并本帧改变的前景。
+        if (surfaceRevision != GroundRevision) Surface();
     }
     #endregion
 
     #region 点击与开采
-    /// <summary>依次检查休息工人、散矿和矿脉。重叠矿脉按绘制顺序从前往后只命中一个，悬停不修改状态。</summary>
+    /// <summary>连续敲击或冒出期间再次受击也只登记一次，同帧点击立即标记外观变化。</summary>
+    private void AnimateVein(Vein vein)
+    {
+        ++VeinRevision;
+        if (vein.Animating) return;
+        vein.Animating = true;
+        animatedVeins.Add(vein);
+    }
+
+    /// <summary>只推进冒出和受击中的矿点。动画列表的移除顺序不影响绘制与点击层级。</summary>
+    private void AdvanceVeins(float step)
+    {
+        if (animatedVeins.Count == 0) return;
+        ++VeinRevision;
+        for (int i = animatedVeins.Count - 1; i >= 0; --i)
+        {
+            var v = animatedVeins[i];
+            v.Age = Mathf.Min(EmergeTime, v.Age + step);
+            v.Flash = Mathf.Max(0, v.Flash - step);
+            if (v.Age < EmergeTime || v.Flash > 0) continue;
+            v.Animating = false;
+            int last = animatedVeins.Count - 1;
+            animatedVeins[i] = animatedVeins[last];
+            animatedVeins.RemoveAt(last);
+        }
+    }
+
+    /// <summary>依次检查休息工人、空中矿、附近地面矿和贴边矿脉。中间空白区允许桌面穿透。</summary>
     internal bool Pointer(Vector2 point, bool press)
     {
         if (WakeAt(point, press)) return true;
+        float radius = PickupRadius;
         for (int i = Airborne.Count - 1; i >= 0; --i)
         {
             var c = Airborne[i];
-            if (c.State == Travel.Flying || (point - c.Position).sqrMagnitude > PickupRadius * PickupRadius) continue;
+            if (c.State == Travel.Flying || (point - c.Position).sqrMagnitude > radius * radius) continue;
             if (press) Collect(c);
             return true;
         }
-        if (Mathf.Abs(point.y - GroundY) <= PickupRadius)
+        if (placedCount > Airborne.Count && Mathf.Abs(point.y - GroundY) <= radius)
         {
-            // 先命中图元本身，只有点在空隙时才使用较宽的容错半径。
-            var visible = Surface();
-            Chunk hit = null;
-            for (int i = visible.Count - 1; i >= 0; --i)
-            {
-                var delta = point - visible[i].Position;
-                if (delta.sqrMagnitude > PickupRadius * PickupRadius) continue;
-                hit ??= visible[i];
-                if (Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.y)) > ChunkWidth * 0.5f) continue;
-                hit = visible[i];
-                break;
-            }
+            var hit = GroundHit(point, radius);
             if (hit != null)
             {
                 if (press) Collect(hit);
                 return true;
             }
         }
+        // 覆盖冒出峰值及像素坐标舍入，三边附近仍以每块矿脉实际的 Contains 为准。
+        float reach = 2f * OreInset * EmergePeak + 0.01f;
+        if (point.x > reach && point.x < Width - reach && point.y < Height - reach) return false;
         for (int i = Veins.Count - 1; i >= 0; --i)
         {
             var vein = Veins[i];
@@ -498,6 +513,29 @@ internal sealed partial class MineWorld
             return true;
         }
         return false;
+    }
+
+    /// <summary>倒序命中可拾取前景。精确图元优先，半径容错取最前一块，已预订矿仍可手捡。</summary>
+    private Chunk GroundHit(Vector2 point, float radius)
+    {
+        // 压缩车道只会缩短距离，拾取半径小于列宽，因此至多检查脚下列和左右各一列。
+        int center = ColumnIndex(CompactX(point.x));
+        int first = Mathf.Max(0, center - 1);
+        Chunk fallback = null;
+        for (int index = Mathf.Min(center + 1, columns.Count - 1); index >= first; --index)
+        {
+            var front = FrontAt(index);
+            for (int i = front.Count - 1; i >= 0; --i)
+            {
+                var c = front[i];
+                if (c.Fading) continue;
+                var delta = point - c.Position;
+                if (delta.sqrMagnitude > radius * radius) continue;
+                if (Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.y)) <= ChunkWidth * 0.5f) return c;
+                fallback ??= c;
+            }
+        }
+        return fallback;
     }
 
     /// <summary>顶边与侧边保留转角、操作入口和计数区的安全间距。</summary>
@@ -517,6 +555,7 @@ internal sealed partial class MineWorld
         vein.Hp = game.OreHp(vein.Tier);
         vein.Age = 0;
         vein.Flash = 0;
+        AnimateVein(vein);
     }
 
     /// <summary>鼠标与矿工共用破碎流程，返回是否挖完，仅自动开采的最后一镐触发休息判定。</summary>
@@ -526,7 +565,11 @@ internal sealed partial class MineWorld
         vein.Hp -= damage;
         vein.Flash = 0.14f;
         Hit?.Invoke(origin, vein.Hp <= 0);
-        if (vein.Hp > 0) return false;
+        if (vein.Hp > 0)
+        {
+            AnimateVein(vein);
+            return false;
+        }
         if (vein.Owner != null)
         {
             vein.Owner.Target = null;
@@ -575,8 +618,11 @@ internal sealed partial class MineWorld
     /// <summary>按当前画布和矿块尺寸将相对落点还原到扣除车道的连续地面。</summary>
     private float Offset(float lane) => Mathf.Clamp(lane * FreeWidth, ChunkMargin, FreeWidth - ChunkMargin);
 
+    /// <summary>将连续地面坐标夹在首末分区内，车道边界和点击位置共用。</summary>
+    private int ColumnIndex(float offset) => Mathf.Clamp((int)(offset / ChunkWidth), 0, columns.Count - 1);
+
     /// <summary>按连续地面坐标定位可见性分区。</summary>
-    private Column ColumnAt(float offset) => columns[Mathf.Min((int)(offset / ChunkWidth), columns.Count - 1)];
+    private Column ColumnAt(float offset) => columns[ColumnIndex(offset)];
 
     /// <summary>登记仍在下落或弹跳的矿块，已有库存不影响落点。</summary>
     private void Claim(Chunk chunk)
@@ -586,7 +632,7 @@ internal sealed partial class MineWorld
         ++chunk.Landing.Incoming;
     }
 
-    /// <summary>只在矿块露出时创建对象，已在前景或被预订的矿块继续使用原对象。</summary>
+    /// <summary>背层露出时沿用原期限和淡出进度，已在前景或被预订的矿块继续使用原对象。</summary>
     private void ShowChunk(Column column, int slot)
     {
         var item = column.Items[slot];
@@ -595,51 +641,96 @@ internal sealed partial class MineWorld
             item.Active = new Chunk
             {
                 State = Travel.Resting, Tier = item.Tier, Lane = item.Lane, GroundOffset = Offset(item.Lane),
+                FadeUntil = item.FadeAt <= groundTime ? item.FadeAt + FadeDuration : 0,
                 Landing = column, Slot = slot, Index = Chunks.Count
             };
             Chunks.Add(item.Active);
             column.Items[slot] = item;
         }
-        item.Active.VisibleAt = GroundRevision;
-        surface.Add(item.Active);
+        item.Active.InFront = true;
+        column.HasFading |= item.Active.Fading;
+        column.Front.Add(item.Active);
     }
 
-    /// <summary>地面变化时刷新各分区前景，绘制、点击和搬运共用可见对象，未预订的背层只留紧凑记录。</summary>
-    internal List<Chunk> Surface()
+    /// <summary>刷新单列前景并只回收本列新遮住的对象。已预订矿即便不可见也保留原对象。</summary>
+    private List<Chunk> FrontAt(int index)
     {
-        if (surfaceRevision == GroundRevision) return surface;
-        surface.Clear();
+        var column = columns[index];
+        if (!column.Dirty) return column.Front;
+        // 旧列表还包含刚落稳或重排进来的活跃矿。交换缓冲，避免遍历所有分区的活跃对象。
+        var previous = column.Front;
+        foreach (var c in previous) c.InFront = false;
+        column.Front = spareFront;
+        column.HasFading = false;
+        var items = column.Items;
         float split = CartX - CartGap;
-        int splitIndex = Mathf.FloorToInt(split / ChunkWidth);
-        for (int index = 0; index < columns.Count; ++index)
+        if (items.Count <= VisibleDepth || index != Mathf.FloorToInt(split / ChunkWidth))
         {
-            var column = columns[index];
-            var items = column.Items;
-            if (index != splitIndex || items.Count <= VisibleDepth)
-            {
-                for (int i = Mathf.Max(0, items.Count - VisibleDepth); i < items.Count; ++i)
-                    ShowChunk(column, i);
-                continue;
-            }
+            for (int i = Mathf.Max(0, items.Count - VisibleDepth); i < items.Count; ++i)
+                ShowChunk(column, i);
+        }
+        else
+        {
             // 只有横跨车位的那个分区会被通道切开，车身两侧各自保留前景。
-            int start = surface.Count, left = 0, right = 0;
+            int left = 0, right = 0;
             for (int i = items.Count - 1; i >= 0 && (left < VisibleDepth || right < VisibleDepth); --i)
             {
                 int depth = Offset(items[i].Lane) > split ? right++ : left++;
                 if (depth < VisibleDepth) ShowChunk(column, i);
             }
-            surface.Reverse(start, surface.Count - start);
+            column.Front.Reverse();
         }
-        // 只遍历现有对象。即使新矿盖住已预订的目标，搬运工仍须能取走原块。
-        for (int i = Chunks.Count - 1; i >= 0; --i)
+        foreach (var c in previous)
         {
-            var c = Chunks[i];
-            if (c.State != Travel.Resting || c.VisibleAt == GroundRevision || c.Owner != null) continue;
-            c.Landing.Items[c.Slot] = new GroundItem { Lane = c.Lane, Tier = c.Tier };
-            RemoveActive(c);
+            if (!c.InFront && c.Owner == null && c.State == Travel.Resting && c.Index >= 0) HideChunk(c);
+        }
+        previous.Clear();
+        spareFront = previous;
+        column.Dirty = false;
+        column.FrontChanged = true;
+        return column.Front;
+    }
+
+    /// <summary>按原层级合并待写的列；子步已刷新过的列也需同步。前景数量不变时直接原位覆盖。</summary>
+    internal List<Chunk> Surface()
+    {
+        if (surfaceRevision == GroundRevision) return surface;
+        HasFadingGround = false;
+        int start = 0;
+        for (int index = 0; index < columns.Count; ++index)
+        {
+            var column = columns[index];
+            if (column.Dirty) FrontAt(index);
+            HasFadingGround |= column.HasFading;
+            if (column.FrontChanged)
+            {
+                var front = column.Front;
+                if (column.PublishedCount == front.Count)
+                {
+                    for (int i = 0; i < front.Count; ++i) surface[start + i] = front[i];
+                }
+                else
+                {
+                    if (column.PublishedCount > 0) surface.RemoveRange(start, column.PublishedCount);
+                    if (front.Count > 0) surface.InsertRange(start, front);
+                    column.PublishedCount = front.Count;
+                }
+                column.FrontChanged = false;
+            }
+            start += column.PublishedCount;
         }
         surfaceRevision = GroundRevision;
         return surface;
+    }
+
+    /// <summary>释放被盖住的对象，保留原记录中的淡出起点。</summary>
+    private void HideChunk(Chunk c)
+    {
+        var items = c.Landing.Items;
+        var item = items[c.Slot];
+        item.Active = null;
+        items[c.Slot] = item;
+        RemoveActive(c);
     }
 
     /// <summary>建立独立的空中轨迹。起点、终点间的线性插值叠加重力抛物线。</summary>
@@ -708,14 +799,13 @@ internal sealed partial class MineWorld
         }
     }
 
-    /// <summary>将落稳矿块接入地面记录，沿用其下落对象供前景和预订使用。</summary>
+    /// <summary>弹跳结束才开始计算地面寿命，沿用原对象供前景和预订使用。</summary>
     private void Land(Chunk c)
     {
         c.State = Travel.Resting;
         --c.Landing.Incoming;
         c.Slot = c.Landing.Items.Count;
-        c.Landing.Items.Add(new GroundItem { Lane = c.Lane, Tier = c.Tier, Active = c });
-        ++GroundRevision;
+        AddGround(c.Landing, c.Lane, c.Tier, c);
     }
 
     /// <summary>取走一条独立散矿记录，释放预订并修正同列后续活跃对象的索引。</summary>
@@ -723,6 +813,7 @@ internal sealed partial class MineWorld
     {
         if (c.Owner != null) c.Owner.Reserved = null;
         c.Owner = null;
+        c.Landing.Dirty = true;
         var items = c.Landing.Items;
         // 通常只移动末尾几个可见项。跨过矿车或装走较早的预订时也保持其余层级。
         items.RemoveAt(c.Slot);
@@ -734,27 +825,21 @@ internal sealed partial class MineWorld
         ++GroundRevision;
     }
 
-    /// <summary>按尾元素补位移出活跃列表，不改变真实库存和同列矿块前后顺序。</summary>
+    /// <summary>按尾元素补位并标记已移除，防止刷新旧前景时二次回收。</summary>
     private void RemoveActive(Chunk c)
     {
         Chunks[c.Index] = Chunks[Chunks.Count - 1];
         Chunks[c.Index].Index = c.Index;
         Chunks.RemoveAt(Chunks.Count - 1);
+        c.Index = -1;
     }
 
-    /// <summary>装货或入账才移出地面与空中库存，低于首批容量时才补充旧堆。</summary>
+    /// <summary>搬运工装货或矿车入账时才从地面及空中库存移除一块矿。</summary>
     private void RemoveChunk(Chunk c)
     {
         if (c.State == Travel.Resting) Lift(c);
         RemoveActive(c);
         --placedCount;
-        if (pending.Count == 0 || placedCount >= RestoreBatch) return;
-        int last = pending.Count - 1;
-        var item = pending[last];
-        float x = CompactX(Mathf.Clamp01(item.x) * Width);
-        Restore(item.tier, item.count > 1 ? ScatterStock(x, item.count) : x);
-        if (--item.count == 0) pending.RemoveAt(last);
-        else pending[last] = item;
     }
 
     /// <summary>原地接管下落、弹跳或静止矿块，按距离和顶边余量计算回抛轨迹，到车斗再结算。</summary>
@@ -780,6 +865,115 @@ internal sealed partial class MineWorld
         float peak = Mathf.Min(Height - PickupRadius, Mathf.Max(from.y, to.y) + lift);
         float span = Mathf.Sqrt(Mathf.Max(0, peak - from.y)) + Mathf.Sqrt(peak - to.y);
         c.Arc = span * span;
+    }
+    #endregion
+
+    #region 地面寿命与淡出
+    /// <summary>登记独立落稳期限。测试布矿和真实落矿共用同一个时钟。</summary>
+    private void AddGround(Column column, float lane, int tier, Chunk active)
+    {
+        double fadeAt = groundTime + GroundLifetime;
+        column.Items.Add(new GroundItem { Lane = lane, Tier = tier, Active = active, FadeAt = fadeAt });
+        if (active != null) column.Front.Add(active);
+        ScheduleGround(column, fadeAt);
+        column.Dirty = true;
+        ++GroundRevision;
+    }
+
+    /// <summary>维护全场和单列最近期限。提前拾取只会让下次检查提前，不必立即重扫整列。</summary>
+    private void ScheduleGround(Column column, double time)
+    {
+        column.NextChange = Math.Min(column.NextChange, time);
+        nextGroundChange = Math.Min(nextGroundChange, time);
+    }
+
+    /// <summary>只在达到最近期限时检查各列，不逐帧遍历库存。</summary>
+    private void UpdateGround()
+    {
+        nextGroundChange = double.PositiveInfinity;
+        foreach (var column in columns)
+        {
+            if (column.NextChange <= groundTime) UpdateColumn(column);
+            nextGroundChange = Math.Min(nextGroundChange, column.NextChange);
+        }
+    }
+
+    /// <summary>批量移除淡完的散矿，按原层级压紧并修正索引。到期仍被预订的矿由解锁方重新登记。</summary>
+    private void UpdateColumn(Column column)
+    {
+        var items = column.Items;
+        double next = double.PositiveInfinity;
+        int kept = 0;
+        bool changed = false;
+        // 缩放、切屏合列后，堆叠顺序不一定与落稳时间一致。
+        for (int i = 0; i < items.Count; ++i)
+        {
+            var item = items[i];
+            var active = item.Active;
+            if (item.FadeAt > groundTime) next = Math.Min(next, item.FadeAt);
+            else if (active?.Owner == null)
+            {
+                double until = item.FadeAt + FadeDuration;
+                if (until <= groundTime)
+                {
+                    if (active != null)
+                    {
+                        RemoveActive(active);
+                        column.Dirty = true;
+                        changed = true;
+                    }
+                    continue;
+                }
+                if (active != null && !active.Fading)
+                {
+                    active.FadeUntil = until;
+                    column.HasFading = true;
+                    changed = true;
+                }
+                next = Math.Min(next, until);
+            }
+            if (kept != i)
+            {
+                items[kept] = item;
+                if (active != null) active.Slot = kept;
+            }
+            ++kept;
+        }
+        column.NextChange = next;
+        if (changed) ++GroundRevision;
+        int expired = items.Count - kept;
+        if (expired == 0) return;
+        items.RemoveRange(kept, expired);
+        placedCount -= expired;
+#if UNITY_EDITOR
+        ExpiredCount += expired;
+#endif
+    }
+
+    /// <summary>解除未取走的预订。若已过期，从解锁时开始完整淡出，不能再被抢先拾取或接单。</summary>
+    internal void ReleaseReservation(Worker worker)
+    {
+        var c = worker.Reserved;
+        if (c == null) return;
+        // 子步内可能刚落矿或移动过矿车，先在预订保护下确认目标是否仍在前景。
+        if (c.Landing.Dirty) FrontAt(ColumnIndex(c.GroundOffset));
+        worker.Reserved = null;
+        c.Owner = null;
+        var items = c.Landing.Items;
+        var item = items[c.Slot];
+        if (item.FadeAt <= groundTime)
+        {
+            item.FadeAt = groundTime;
+            items[c.Slot] = item;
+            c.FadeUntil = groundTime + FadeDuration;
+            ScheduleGround(c.Landing, c.FadeUntil);
+            if (c.InFront)
+            {
+                c.Landing.HasFading = true;
+                ++GroundRevision;
+            }
+        }
+        if (!c.InFront) HideChunk(c);
     }
     #endregion
 }

@@ -7,7 +7,7 @@ public sealed partial class MineHud
     #region 成就册
     private RectTransform achievements;
     private Text achievementProgress;
-    private (Text state, Image ore, Image edge)[] achievementRows;
+    private (RectTransform row, Image cover)[] achievementRows;
     private int displayedProgress = -1;
 
     /// <summary>管理页先显示当前档位进度，需要查看时才创建成就册。</summary>
@@ -20,50 +20,50 @@ public sealed partial class MineHud
         achievementProgress = Label(button, 212, 8, 66, 30, 16, Gold, TextAnchor.MiddleCenter);
     }
 
-    /// <summary>展示矿物图标、成就名、达成条件与文字状态，解锁后点亮对应矿物。</summary>
+    /// <summary>未解锁的成就只显示相同的纯黑奖杯，隐藏矿物轮廓和全部条目文字。</summary>
     private void OpenAchievements()
     {
         if (achievements == null)
         {
             achievements = Panel("AchievementList", 392, 328, 1085);
-            achievementRows = new (Text, Image, Image)[game.AchievementCount];
+            achievementRows = new (RectTransform, Image)[game.AchievementCount];
             for (int i = 0; i < achievementRows.Length; ++i)
             {
-                int tier = i + 2;
                 var row = Place(achievements, "Discovery", 16, 62 + i * 64, 360, 58);
                 Paint(row, Stone);
-                Block(row, 8, 7, 44, 44, Night);
-                var ore = Paint(Place(row, "Ore", 12, 11, 36, 36), Color.white);
-                ore.sprite = pixels.Chunk(tier);
-                Label(row, 64, 3, 196, 26, 17, Light, TextAnchor.MiddleLeft, AchievementName(tier));
-                tokens.Clear();
-                tokens[TextReplaceEnum.Name] = game.OreName(tier);
-                string target = TextHandler.Instance.GetTextReplace(game.Text(1087), tokens);
-                Label(row, 64, 28, 286, 24, 14, Muted, TextAnchor.MiddleLeft, target);
-                var state = Label(row, 264, 4, 86, 24, 14, Mint, TextAnchor.MiddleRight);
-                achievementRows[i] = (state, ore, Block(row, 0, 0, 3, 58, Steel));
+                var cover = Icon(row, "trophy", 164, 13, 32);
+                cover.color = Color.black;
+                achievementRows[i] = (row, cover);
             }
             displayedProgress = -1;
-            RefreshProgress();
         }
+        RefreshProgress();
         Show(achievements);
     }
 
-    /// <summary>只在新矿首次发现后刷新进度和已创建的成就册。</summary>
+    /// <summary>同一档内进度只增不减，首次打开或新增成就时才创建已达成条目的图文。</summary>
     private void RefreshProgress()
     {
         if (displayedProgress == game.EarnedAchievements) return;
+        int first = Mathf.Max(0, displayedProgress);
         displayedProgress = game.EarnedAchievements;
         achievementProgress.text = $"{displayedProgress} / {game.AchievementCount}";
         if (achievementRows == null) return;
-        for (int i = 0; i < achievementRows.Length; i++)
+        for (int i = first; i < displayedProgress; i++)
         {
-            var row = achievementRows[i];
-            bool unlocked = i < displayedProgress;
-            row.state.text = game.Text(unlocked ? 1092 : 1093);
-            row.state.color = unlocked ? Mint : Muted;
-            row.ore.color = unlocked ? Color.white : Steel;
-            row.edge.color = unlocked ? Gold : Steel;
+            var (row, cover) = achievementRows[i];
+            cover.gameObject.SetActive(false);
+            int tier = i + 2;
+            Block(row, 0, 0, 3, 58, Gold);
+            Block(row, 8, 7, 44, 44, Night);
+            var ore = Paint(Place(row, "Ore", 12, 11, 36, 36), Color.white);
+            ore.sprite = pixels.Chunk(tier);
+            Label(row, 64, 3, 196, 26, 17, Light, TextAnchor.MiddleLeft, AchievementName(tier));
+            tokens.Clear();
+            tokens[TextReplaceEnum.Name] = game.OreName(tier);
+            string target = TextHandler.Instance.GetTextReplace(game.Text(1087), tokens);
+            Label(row, 64, 28, 286, 24, 14, Muted, TextAnchor.MiddleLeft, target);
+            Label(row, 264, 4, 86, 24, 14, Mint, TextAnchor.MiddleRight, game.Text(1092));
         }
     }
 
@@ -81,9 +81,10 @@ public sealed partial class MineHud
     private int currentAchievement;
     private float toastAge;
 
-    /// <summary>首次解锁时创建提示。新矿依次解锁，正在播放时由最高矿级记录后续待播数量。</summary>
+    /// <summary>立即更新成就册，提示按解锁顺序播放。已有提示时由最高矿级记录后续待播数量。</summary>
     internal void ShowAchievement(int tier, float elapsed = 0f)
     {
+        RefreshProgress();
         if (currentAchievement != 0) return;
         if (toast == null)
         {

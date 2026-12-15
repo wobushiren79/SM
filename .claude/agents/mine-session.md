@@ -15,14 +15,16 @@ watched_files:
 
 维护 `ScreenMine` 绑定的 Worker 和正交相机、共用画布、输入与定时任务。将启动阶段和选档后的生产阶段分开，检查反复返回时是否残留对象或回调。
 
+「开始游戏」打开统一的三槽列表。点击空档由 `Enter` 调用 `Create` 复核并保存，点击可读档直接继续。删除经 [mine-hud](mine-hud.md) 确认后只在零号启动界面调用 `DeleteSlot`。取消、删除和进场失败都不应覆盖现有存档。保存并返回时卸载旧局后直接打开三槽列表。
+
 新建与读档都要安排全员出洞。核对 `WorkerLaunched` 和 `Collected` 的订阅与注销，确保基地弹动只影响当前局。
 
-桌面窗口及显示器状态在场景内共享。检查 `BuildHud` 重建时是否重新绑定切屏按钮、回填当前屏幕，窗口变化事件只订阅一次。
+桌面窗口及显示器状态在场景内共享。`Awake` 初始化本机固定帧率，`Update` 每帧用同一份时间推进矿场、显示和车身，随后检测桌面命中。检查 `BuildHud` 重建时是否重新绑定切屏与调帧按钮、回填当前屏幕和所选帧率，窗口变化事件只订阅一次。
 
-存档文件读写由 [mine-save](mine-save.md) 负责，启动页按钮和面板布局归 [mine-hud](mine-hud.md)。每局只绑定一个 `MineSaveQueue`。换语言继续沿用，切档前确认最终快照已写入，旧局的手动保存结果不能显示到新局。
+存档文件读写由 [mine-save](mine-save.md) 负责，启动页按钮和面板布局归 [mine-hud](mine-hud.md)。每局只绑定一个 `MineSaveQueue`。换语言继续沿用，切档前确认最终快照已写入，旧局的手动保存结果不能显示到新局。`Enter` 后台读取主档和备份，离开选档页取消回调。新开矿场始终没有未交付矿石。
 
 检查 `ChangeLanguage` 与 `BuildHud` 的订阅关系。`Resize` 及大小变化均调用 `AlignPerformance`，在画布上复用[游戏层性能条](../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs)，正式包不编译该组件。日常只检查配置，打包由用户发起。
 
-进场时绑定 `SizeChanged` 和 `AchievementUnlocked`，离场时成对解绑。换语言由新 HUD 接续庆祝，退出该档即结束。
+进场时绑定 `SizeChanged` 和 `AchievementUnlocked`，离场时成对解绑。每次进场用 `ApplyAudio` 应用当前档的音量与静音，避免沿用上一档。换语言由新 HUD 接续庆祝，退出该档即结束。
 
 交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。

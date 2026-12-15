@@ -37,6 +37,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     /// <summary>手动居中立即接管视口，节点解锁动画继续播放。</summary>
     internal void Center()
     {
+        CancelPress();
         following = false;
         SetView(1f, Vector2.zero);
     }
@@ -44,6 +45,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     /// <summary>固定鼠标下的图坐标，滚轮和加减按钮共用相同的缩放上下限。</summary>
     internal void Zoom(float direction, Vector2 anchor)
     {
+        CancelPress();
         if (Dragging) return;
         following = false;
         float scale = Mathf.Clamp(zoom + direction * 0.1f, MinZoom, MaxZoom);
@@ -83,6 +85,85 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     }
     #endregion
 
+    #region 节点按压
+    private const double HoldDuration = 0.4, TapDuration = 0.18;
+    private GTaskCancel holdCancel;
+    private double pressedAt;
+    private bool canBuyOnPress;
+    internal System.Action<bool> holdChanged;
+
+    /// <summary>正在按住的卡片。同一时间只跟踪一处，避免按住时随解锁动画移动。</summary>
+    internal MineResearchPress Pressed { get; private set; }
+
+    /// <summary>显示长按进度时临时预览按下的节点，不改变原选择。</summary>
+    internal MineResearchPress Holding { get; private set; }
+
+    /// <summary>玩家亲自点选的卡片。默认选中、自动跳级与关窗前的选择不作确认。</summary>
+    internal MineResearchPress Armed { get; set; }
+
+    /// <summary>按下时冻结视口跟随。不可购买的节点仍可点开详情。</summary>
+    internal void BeginPress(MineResearchPress card, double now)
+    {
+        following = false;
+        Pressed = card;
+        canBuyOnPress = card.canBuy;
+        pressedAt = now;
+        if (canBuyOnPress && Application.isPlaying) _ = PlayHold();
+    }
+
+    /// <summary>短按不闪进度条。使用未缩放时钟，进度满后停止刷新并等待同卡松手。</summary>
+    private async UniTaskVoid PlayHold()
+    {
+        if (holdCancel == null) holdCancel = GTask.NewCancel(gameObject);
+        else holdCancel.Reset();
+        do
+        {
+            await GTask.WaitFrame(holdCancel);
+        }
+        while (!SampleHold(Time.unscaledTimeAsDouble));
+    }
+
+    /// <summary>只在开始显示进度和进度满时刷新提示与预览，不在计时中提交研究。</summary>
+    internal bool SampleHold(double now)
+    {
+        double elapsed = now - pressedAt;
+        if (elapsed < TapDuration) return false;
+        float fill = Mathf.Clamp01((float)((elapsed - TapDuration) / (HoldDuration - TapDuration)));
+        Pressed.progress.localScale = new Vector3(fill, 1f, 1f);
+        bool ready = elapsed >= HoldDuration;
+        if (Holding == null || ready)
+        {
+            Holding = Pressed;
+            holdChanged(ready);
+        }
+        return ready;
+    }
+
+    /// <summary>只消费一次有效点击。进度出现后提前松手仅预览，即使该卡片已选中也不扣费。</summary>
+    internal bool TakeClick(MineResearchPress card, out bool buy)
+    {
+        buy = false;
+        if (Pressed != card) return false;
+        double elapsed = Time.unscaledTimeAsDouble - pressedAt;
+        buy = canBuyOnPress && card.canBuy && (elapsed >= HoldDuration || Armed == card && elapsed < TapDuration);
+        CancelPress();
+        Armed = card;
+        return true;
+    }
+
+    /// <summary>丢弃本次按压和计时，后续迟到的按钮点击也不会触发研究。</summary>
+    internal void CancelPress()
+    {
+        if (Pressed == null) return;
+        holdCancel?.Cancel();
+        Pressed.progress.localScale = new Vector3(0f, 1f, 1f);
+        Pressed = null;
+        if (Holding == null) return;
+        Holding = null;
+        holdChanged(false);
+    }
+    #endregion
+
     #region 研究解锁
     private const float RevealDuration = 0.58f;
     private GTaskCancel revealCancel;
@@ -91,15 +172,18 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     private float startScale, endScale;
     private bool following;
 
-    /// <summary>成交后让视口平滑跟随新分支，用同一进度推进节点和连线。只有空间不足时才缩小。</summary>
-    internal void Reveal(Vector2 min, Vector2 max, System.Action<float> draw)
+    /// <summary>新分支越界时才移动视口。尽可能保持当前倍率和鼠标下的卡片位置。</summary>
+    internal void Reveal(Vector2 min, Vector2 max, System.Action<float> draw, bool hasNewNodes)
     {
         Vector2 size = max - min;
         startScale = zoom;
         endScale = Mathf.Max(MinZoom, Mathf.Min(zoom, Mathf.Min(viewport.sizeDelta.x / size.x, viewport.sizeDelta.y / size.y)));
         startOffset = graph.anchoredPosition;
-        endOffset = -(min + max) * (endScale * 0.5f);
-        following = !Dragging && (startOffset != endOffset || startScale != endScale);
+        Vector2 edge = viewport.sizeDelta * 0.5f;
+        Vector2 lower = -edge - min * endScale, upper = edge - max * endScale;
+        endOffset = new Vector2(Mathf.Clamp(startOffset.x, lower.x, upper.x),
+            Mathf.Clamp(startOffset.y, lower.y, upper.y));
+        following = hasNewNodes && !Dragging && (startOffset != endOffset || startScale != endScale);
         drawUnlock = draw;
         SampleReveal(0f);
         if (Application.isPlaying) _ = PlayReveal();
@@ -120,7 +204,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     }
 
     /// <summary>前半段完成视口移动。玩家开始拖动、缩放或居中后只更新节点。</summary>
-    private void SampleReveal(float progress)
+    internal void SampleReveal(float progress)
     {
         if (following)
         {
@@ -146,6 +230,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     public void OnBeginDrag(PointerEventData data)
     {
         if (Dragging || data.button != PointerEventData.InputButton.Left) return;
+        CancelPress();
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(viewport, data.pressPosition,
             data.pressEventCamera, out previous)) return;
         following = false;
@@ -178,17 +263,27 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         Zoom(Mathf.Sign(data.scrollDelta.y), point - viewport.rect.center);
     }
 
-    /// <summary>关闭面板时解除捕获并完成本次解锁，重新打开时直接显示研究结果。</summary>
-    private void OnDisable()
+    /// <summary>关闭或失焦时解除捕获，恢复预览边框，防止切回时松手或首次点击误购。</summary>
+    internal void ResetInput()
     {
         pointer = null;
+        bool resetBorder = Armed != null && Holding == null;
+        Armed = null;
+        CancelPress();
+        if (resetBorder) holdChanged(false);
+    }
+
+    /// <summary>关闭面板时清除按压与点击确认，重新打开时只保留预览和研究结果。</summary>
+    private void OnDisable()
+    {
+        ResetInput();
         FinishReveal();
     }
 
-    /// <summary>窗口失焦时解除捕获。</summary>
+    /// <summary>窗口失焦时结束本次操作。</summary>
     private void OnApplicationFocus(bool focused)
     {
-        if (!focused) pointer = null;
+        if (!focused) ResetInput();
     }
     #endregion
 }

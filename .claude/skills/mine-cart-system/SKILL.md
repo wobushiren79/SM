@@ -16,7 +16,7 @@ watched_files:
 
 ## 输入和布局
 
-[MineHud](../../../Assets/Scripts/Mining/UI/MineHud.cs) 挂在铺满 Overlay 画布的节点上。矿车图和三个横杠组成的菜单角标都可点击或拖动。添加入口装饰时关闭其 `raycastTarget`，避免改变按下时的射线目标。
+[MineHud](../../../Assets/Scripts/Mining/UI/MineHud.cs) 挂在铺满 Overlay 画布的节点上。基地使用[独立矿车图](../mine-pixels-system/SKILL.md)，车斗居中，双轮贴底。车身和三个横杠组成的菜单角标都可点击或拖动。车身按 0.5 透明度阈值命中，轮间及矿石外的空白处不应拦截指针。
 
 1. `OnBeginDrag` 只接受矿车或角标上的左键。UGUI 超过拖动阈值后取消 `eligibleForClick`，保留发起拖动的指针编号与起始车位。
 2. `OnDrag` 把按下点与当前点转换成画布局部坐标。横向位移除以可移动宽度，叠加起始车位后限制在 0～1。`SetCart` 只布置界面，用户拖动才触发 `CartMoved`，恢复位置时不重复派发。
@@ -26,21 +26,21 @@ watched_files:
 
 ## 车身弹动
 
-- `WorkerLaunched` 经 `ScreenMine.LaunchWorker` 调用 `PulseCart(true)` 拉伸车身，`Collected` 经 `ReceiveOre` 调用 `PulseCart(false)` 下压车身。手动与自动抛投都在抵达时触发收货。
-- `AdvanceCart(dt)` 在每帧命中测试前更新。车底固定，0.08 秒到主形变，0.18 秒反弹，0.28 秒复原。连发从当前缩放继续，保持车斗坐标、角标、箭头和弹窗位置不变。
+- `WorkerLaunched` 经 `ScreenMine.LaunchWorker` 调用 `PulseCart(true)` 拉伸车身，`Collected` 经 `ReceiveOre` 调用 `PulseCart(false)` 下压车身。手动与自动抛投都在抵达时触发收货。过期消失没有收货、飘字或车身反馈。
+- `AdvanceCart(dt)` 在每帧命中测试前更新。低帧率下复查拖动松手、面板跟随与点选帧率按钮，调帧不应触发移车。车底固定，0.08 秒到主形变，0.18 秒反弹，0.28 秒复原。连发从当前缩放继续，保持车斗坐标、角标、箭头和弹窗位置不变。
 - 出洞时只读计数区快速降至 18% 不透明度，第 0.33 秒开始恢复，第 0.52 秒恢复完成。连续出洞可延长，收货不改变计时。核对收起计数器后出洞不会重新展开。
-- [MineHudAchievements.ShowAchievement](../../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 暂时隐藏 `stats`，计数器和箭头一起退出显示及命中。`AdvanceAchievement` 在最后一条播完后恢复父节点，保留原来展开或折叠的状态。分别检查连续解锁、播放中切换语言及隐藏箭头处的点击穿透。
+- [MineHudAchievements.ShowAchievement](../../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 先刷新成就册，再判断是否已有横幅在播。连续解锁时册内立即显示所有已达成项，未达成项保持纯黑奖杯。播放期间暂时隐藏 `stats`，计数器和箭头一起退出显示及命中。`AdvanceAchievement` 在最后一条播完后恢复父节点，保留原来展开或折叠的状态。分别检查连续解锁、播放中切换语言及隐藏箭头处的点击穿透。
 
 ## 世界与存档联动
 
 | 来源 | 处理方式 |
 | --- | --- |
-| `ScreenMine.MoveCart` | 启动阶段仅保留下一次新建的位置。游戏中调用 `world.MoveCart` 并标记待存档。调整分辨率时 `Resize` 将相同归一化位置应用到新尺寸。 |
-| [MineWorld](../../../Assets/Scripts/Mining/MineWorld.cs) | `CartX` 与 HUD 使用同一换算。`MoveCart` 给矿车左右各留 84 像素间隙，`GroundX` 在车位跨过某块矿时将它平移 168 像素，移回后复位。跨车位的分区在左右两侧分别取前景。移车或调整倍率后，紧凑存储的隐藏矿块仍保留独立落点和前后顺序，搬运预订继续有效。已抛出的矿块飞向实时车位，抵达后入账。 |
-| [MineWorldWorkers](../../../Assets/Scripts/Mining/MineWorldWorkers.cs) | `Camp` 根据左右空位安排待机位置，`MovePorter` 依据当前车位跟随、转向和抛投。 |
-| [MineView](../../../Assets/Scripts/Mining/UI/MineView.cs) | 地面和空中各用一张 [MineChunkGraphic](../../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 网格。车位改变会递增 `GroundRevision`，下一次绘制按 `Surface()` 重建地面网格。空中层逐帧采样 `Airborne`。两层都不拦截射线。 |
+| `ScreenMine.MoveCart` | 启动阶段仅保留下一次新建的位置。统一列表中空档以当前车位新建，继续游戏读取档内车位，取消或确认删除不移车。游戏中调用 `world.MoveCart` 并标记待存档。调整分辨率时 `Resize` 将相同归一化位置应用到新尺寸。 |
+| [MineWorld](../../../Assets/Scripts/Mining/MineWorld.cs) | `MoveCart` 和 `Layout` 更新 `CartX`，与 HUD 使用同一换算。`MoveCart` 给矿车左右各留 84 像素间隙，`GroundX` 在车位跨过某块矿时将它平移 168 像素，移回后复位。移动后仅标记新旧车位分界列刷新，`FrontAt` 在跨车位的分区左右两侧分别取前景。移车或调整倍率后，紧凑存储的隐藏矿块仍保留独立落点、前后顺序和淡出进度，搬运预订继续有效。已抛出的矿块飞向实时车位，抵达后入账。 |
+| [MineWorldWorkers](../../../Assets/Scripts/Mining/MineWorldWorkers.cs) | `Camp` 根据左右空位安排待机位置，`MovePorter` 依据当前车位跟随、转向和抛投。走回待命点和追车期间按剩余距离确定朝向，帧尾子步很短时也要保持方向。 |
+| [MineView](../../../Assets/Scripts/Mining/UI/MineView.cs) | 地面和空中各用一张 [MineChunkGraphic](../../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 网格。移车递增 `GroundRevision` 与 `GroundLayoutRevision`，下一次绘制只重算分界列的前景，但要按当前车位重算所有地面顶点，未变的矿级复用 UV。空中层逐帧采样 `Airborne`。两层都不拦截射线。 |
 | `MineView.CoinX` | 入账飘字上浮期间按实时车位更新横坐标。拖过屏幕中线时，飘字应移到矿车空位较宽的一侧，避开入口和计数器。 |
-| [MineSaveBean](../../../Assets/Scripts/Bean/Game/MineSaveBean.cs) | `Snapshot` 同时记录 `cartPosition` 和对应车位下的未售矿块。提交快照后继续拖车，下一次保存应捕获新车位，已提交的快照保持不变。读档恢复该槽的位置，旧档缺字段时默认靠右。 |
+| [MineSaveBean](../../../Assets/Scripts/Bean/Game/MineSaveBean.cs) | `MineSaveQueue.Queue` 从 `world.CartPosition` 读取车位，未绑定矿场时沿用进度的 `cartPosition`。未售矿块只保留在当前矿场。提交快照后继续拖车，下一次保存应捕获新车位，已提交的快照保持不变。读档恢复该槽的位置，旧档缺字段时默认靠右。 |
 
 从[设置页](../mine-settings-system/SKILL.md)切换显示器时，`RefreshDisplay` 只更新屏幕信息。实际窗口大小改变后由 `ScreenMine.Resize` 和 `OnRectTransformDimensionsChange` 重新定位。以画布宽度换算车位，保留原归一化值。切换到同分辨率的其他屏幕时也需核对指针命中，特别是副屏位于主屏左侧的情况。
 

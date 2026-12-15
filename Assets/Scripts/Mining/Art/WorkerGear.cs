@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-/// <summary>工人的职业帽和手持道具。复用 Worker 的棚拍光、墨线和遮挡通道。</summary>
+/// <summary>工人的职业帽和手持道具。由顶点色选择色材，保留 Worker 的棚拍光与墨线。</summary>
 internal static class WorkerGear
 {
     #region 模型缓存
@@ -10,6 +10,7 @@ internal static class WorkerGear
 
     private const int Metal = 0, Leather = 1, Trim = 2;
     private const int Crown = 0, Band = 1, Badge = 2;
+    private const float OutlineWidth = 0.013f;
     private static readonly Mesh[,] Models = new Mesh[(int)Kind.Cap + 1, 5];
     private static readonly Material[][] Palettes = new Material[5][];
     private static Material[] helmet, cap;
@@ -20,27 +21,72 @@ internal static class WorkerGear
     };
 
     private static int users;
+    private static bool singleSlot;
+    private static MaterialPropertyBlock instanceProperties;
 
-    /// <summary>在首位工人出现时，以已有角色材质为模板创建共用调色板。</summary>
+    /// <summary>首位工人绑定时选择装备绘制方式。实例化模板只用作开关，源材质始终只读。</summary>
     internal static void Retain(Material skin)
     {
         if (++users != 1) return;
-        Material leather = Tint(skin, new Color32(130, 69, 42, 255), 0.01f);
-        Material trim = Tint(skin, new Color32(255, 217, 115, 255), 0.085f);
+        Shader shader = LoadResourcesUtil.SyncLoadData<Shader>("MineGear");
+        singleSlot = shader && shader.isSupported;
+        Color32 leather = new(130, 69, 42, 255), trim = new(255, 217, 115, 255);
+        Color32 navy = new(28, 45, 74, 255), enamel = new(255, 251, 204, 255), teal = new(35, 173, 201, 255);
+        if (!singleSlot)
+        {
+            Material grip = Tint(skin, leather, 0.01f), detail = Tint(skin, trim, 0.085f);
+            for (int i = 0; i < Colors.Length; ++i)
+                Palettes[i] = new[] { Tint(skin, Colors[i], 0.08f), grip, detail };
+            helmet = new[] { Palettes[2][Metal], Tint(skin, navy, 0.025f), Tint(skin, enamel, 0.09f) };
+            cap = new[] { Tint(skin, teal, 0.015f), helmet[Band], helmet[Badge] };
+            return;
+        }
+
+        Material template = LoadResourcesUtil.SyncLoadData<Material>("MineGearInstanced");
+        if (template && template.shader == shader && template.enableInstancing && SystemInfo.supportsInstancing)
+        {
+            // 仅实例化组使用属性块，让该组退出 SRP Batcher。属性必须在着色器的实例缓冲区中声明。
+            instanceProperties = new MaterialPropertyBlock();
+            instanceProperties.SetFloat("_GearOutlineScale", 1f);
+        }
+
+        Color ink = skin.GetColor("_InkColor");
         for (int i = 0; i < Colors.Length; ++i)
-            Palettes[i] = new[] { Tint(skin, Colors[i], 0.08f), leather, trim };
-        Material navy = Tint(skin, new Color32(28, 45, 74, 255), 0.025f);
-        Material enamel = Tint(skin, new Color32(255, 251, 204, 255), 0.09f);
-        helmet = new[] { Palettes[2][Metal], navy, enamel };
-        cap = new[] { Tint(skin, new Color32(35, 173, 201, 255), 0.015f), navy, enamel };
+            Palettes[i] = Palette(shader, ink, Paint(Colors[i], 0.08f), Paint(leather, 0.01f), Paint(trim, 0.085f));
+        helmet = Palette(shader, ink, Paint(Colors[2], 0.08f), Paint(navy, 0.025f), Paint(enamel, 0.09f));
+        cap = Palette(shader, ink, Paint(teal, 0.015f), Paint(navy, 0.025f), Paint(enamel, 0.09f));
     }
 
-    /// <summary>创建一种色材，线宽适配较细的镐柄和指节。</summary>
+    /// <summary>不透明装备使用颜色的透明通道存放光泽系数，RGB 仍按材质颜色的规则转换色彩空间。</summary>
+    private static Color Paint(Color32 tint, float sheen)
+    {
+        Color color = tint;
+        color.a = sheen;
+        return color;
+    }
+
+    /// <summary>每个工具等级和职业帽各用一份共享材质，由三个顶点色通道选取对应的颜色与光泽。</summary>
+    private static Material[] Palette(Shader shader, Color ink, Color metal, Color leather, Color trim)
+    {
+        Material material = new(shader)
+        {
+            hideFlags = HideFlags.HideAndDontSave,
+            enableInstancing = instanceProperties != null
+        };
+        material.SetColor("_Metal", metal);
+        material.SetColor("_Leather", leather);
+        material.SetColor("_Trim", trim);
+        material.SetColor("_InkColor", ink);
+        material.SetFloat("_OutlineWidth", OutlineWidth);
+        return new[] { material };
+    }
+
+    /// <summary>装备着色器不可用时，从角色材质创建三槽回退所需的单色色材。</summary>
     private static Material Tint(Material skin, Color32 color, float sheen)
     {
         Material material = new(skin) { hideFlags = HideFlags.HideAndDontSave };
         material.SetColor("_BaseColor", color);
-        material.SetFloat("_OutlineWidth", 0.013f);
+        material.SetFloat("_OutlineWidth", OutlineWidth);
         material.SetFloat("_Sheen", sheen);
         return material;
     }
@@ -50,11 +96,18 @@ internal static class WorkerGear
     {
         if (--users != 0) return;
         Dispose(cap[Crown]);
-        Dispose(cap[Band]);
-        Dispose(cap[Badge]);
+        if (singleSlot) Dispose(helmet[Crown]);
+        else
+        {
+            // 三槽时帽壳复用金色工具材质，帽带、帽章和工具辅色各只释放一次。
+            Dispose(cap[Band]);
+            Dispose(cap[Badge]);
+            Dispose(Palettes[0][Leather]);
+            Dispose(Palettes[0][Trim]);
+        }
         helmet = cap = null;
-        Dispose(Palettes[0][Leather]);
-        Dispose(Palettes[0][Trim]);
+        instanceProperties = null;
+        singleSlot = false;
         for (int i = 0; i < Colors.Length; ++i)
         {
             Dispose(Palettes[i][Metal]);
@@ -78,12 +131,20 @@ internal static class WorkerGear
     /// <summary>仅矿镐和手套按等级建模，同职业的帽子和同类矿块共用网格。</summary>
     internal static Transform Equip(Transform parent, Transform item, Kind kind, int tier = 1)
     {
+        MeshRenderer renderer;
         if (!item)
         {
             item = new GameObject($"{kind}", typeof(MeshFilter), typeof(MeshRenderer)).transform;
             item.SetParent(parent, false);
             item.gameObject.layer = parent.gameObject.layer;
+            renderer = item.GetComponent<MeshRenderer>();
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.lightProbeUsage = LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            if (instanceProperties != null) renderer.SetPropertyBlock(instanceProperties);
         }
+        else renderer = item.GetComponent<MeshRenderer>();
 
         int index = tier - 1;
         ref Mesh mesh = ref Models[(int)kind, kind is Kind.Pick or Kind.Glove ? index : 0];
@@ -101,18 +162,19 @@ internal static class WorkerGear
             }
             mesh = builder.Finish($"{kind} {tier}");
         }
-        item.GetComponent<MeshFilter>().sharedMesh = mesh;
-        MeshRenderer renderer = item.GetComponent<MeshRenderer>();
-        renderer.shadowCastingMode = ShadowCastingMode.Off;
-        renderer.receiveShadows = false;
-        renderer.lightProbeUsage = LightProbeUsage.Off;
-        renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-        renderer.sharedMaterials = kind switch
+        MeshFilter filter = item.GetComponent<MeshFilter>();
+        if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
+        Material[] palette = kind switch
         {
             Kind.Helmet => helmet,
             Kind.Cap => cap,
             _ => Palettes[index]
         };
+        if (renderer.sharedMaterial != palette[0])
+        {
+            if (singleSlot) renderer.sharedMaterial = palette[0];
+            else renderer.sharedMaterials = palette;
+        }
         return item;
     }
     #endregion
@@ -124,28 +186,28 @@ internal static class WorkerGear
         /// <summary>以 Head 为原点的矿工安全帽，带弧形帽脊、深色灯带和朝向负 Z 的头灯。</summary>
         internal void Helmet()
         {
-            Loft(Crown, Vector3.zero, Quaternion.identity, 1, 16,
+            Loft(Crown, Vector3.zero, Quaternion.identity, 1, 12,
                 new(0, 0.41f, 0.502f), new(0, 0.53f, 0.48f), new(0, 0.65f, 0.414f),
                 new(0, 0.746f, 0.3f), new(0, 0.795f, 0.18f), new(0, 0.81f, 0.08f));
             Loft(Crown, Vector3.zero, 0, 6.5f, new(0, 0.55f, 0.074f), new(0, 0.71f, 0.059f),
                 new(0, 0.83f, 0.032f), new(0, 0.845f, 0.019f));
-            Loft(Crown, new Vector3(0, 0, -0.028f), Quaternion.identity, 1.03f, 16,
+            Loft(Crown, new Vector3(0, 0, -0.028f), Quaternion.identity, 1.03f, 12,
                 new(0, 0.39f, 0.53f), new(0, 0.407f, 0.559f), new(0, 0.445f, 0.535f));
-            Loft(Band, Vector3.zero, Quaternion.identity, 1, 16, new(0, 0.448f, 0.512f), new(0, 0.516f, 0.497f));
+            Loft(Band, Vector3.zero, Quaternion.identity, 1, 12, new(0, 0.448f, 0.512f), new(0, 0.516f, 0.497f));
             Vector3 lamp = new(0, 0.56f, -0.418f);
             Quaternion forward = Quaternion.AngleAxis(-90, Vector3.right);
-            Loft(Band, lamp, forward, 1, 12, new(0, -0.08f, 0.139f), new(0, 0.093f, 0.155f), new(0, 0.13f, 0.135f));
-            Loft(Badge, lamp, forward, 1, 12, new(0, 0.128f, 0.108f), new(0, 0.15f, 0.101f), new(0, 0.174f, 0.074f));
+            Loft(Band, lamp, forward, 1, 8, new(0, -0.08f, 0.139f), new(0, 0.093f, 0.155f), new(0, 0.13f, 0.135f));
+            Loft(Badge, lamp, forward, 1, 8, new(0, 0.128f, 0.108f), new(0, 0.15f, 0.101f), new(0, 0.174f, 0.074f));
         }
 
         /// <summary>搬运工的青蓝布帽，前伸深色帽檐，帽顶与帽章采用亮色点缀。</summary>
         internal void Cap()
         {
-            Loft(Crown, Vector3.zero, Quaternion.identity, 1, 16,
+            Loft(Crown, Vector3.zero, Quaternion.identity, 1, 12,
                 new(0, 0.414f, 0.496f), new(0, 0.52f, 0.472f), new(0, 0.673f, 0.379f),
                 new(0, 0.757f, 0.259f), new(0, 0.785f, 0.071f));
-            Loft(Band, Vector3.zero, Quaternion.identity, 1, 16, new(0, 0.39f, 0.506f), new(0, 0.46f, 0.497f));
-            Loft(Band, new Vector3(0, 0.43f, -0.415f), Quaternion.AngleAxis(-11, Vector3.right), 0.75f, 16,
+            Loft(Band, Vector3.zero, Quaternion.identity, 1, 12, new(0, 0.39f, 0.506f), new(0, 0.46f, 0.497f));
+            Loft(Band, new Vector3(0, 0.43f, -0.415f), Quaternion.AngleAxis(-11, Vector3.right), 0.75f, 12,
                 new(0, -0.043f, 0.374f), new(0, -0.018f, 0.41f), new(0, 0.027f, 0.384f));
             Rod(Badge, 0, 0.776f, 0.836f, 0.083f);
             Loft(Badge, new Vector3(0, 0.595f, -0.431f), Quaternion.AngleAxis(-58, Vector3.right), 1, 4,
@@ -257,7 +319,9 @@ internal static class WorkerGear
         #region 网格构造
         private readonly List<Vector3> vertices = new();
         private readonly List<Color32> masks = new();
-        private readonly List<int>[] indices = { new(), new(), new() };
+        private readonly List<int>[] indices = singleSlot
+            ? new List<int>[] { new() }
+            : new List<int>[] { new(), new(), new() };
 
         /// <summary>生成两端切角的杆件或箍带。</summary>
         private void Rod(int slot, float x, float y0, float y1, float radius, float depth = 1)
@@ -267,15 +331,23 @@ internal static class WorkerGear
                 new(0, y1 - bevel, radius), new(0, y1, radius - bevel));
         }
 
-        /// <summary>按屏幕平面内的偏转角生成八边形截面的工具零件。</summary>
+        /// <summary>六边形最深处位于 60°，补偿该处深度以保留原工具的握点、宽度与厚度。</summary>
         private void Loft(int slot, Vector3 origin, float angle, float depth, params Vector3[] rings)
         {
-            Loft(slot, origin, Quaternion.AngleAxis(angle, Vector3.forward), depth, 8, rings);
+            const float depthScale = 1.15470054f; // 1 / sin(60°)
+            Loft(slot, origin, Quaternion.AngleAxis(angle, Vector3.forward), depth * depthScale, 6, rings);
         }
 
         /// <summary>各截面依次给出横向偏移、轴向距离、半径，允许自定义朝向和切面数。反向壳由角色着色器外扩描边。</summary>
         private void Loft(int slot, Vector3 origin, Quaternion rotation, float depth, int sides, params Vector3[] rings)
         {
+            // Worker 回退路径的绿、蓝通道表示体宽和面部，不能直接写入装备分色。
+            Color32 mask = (singleSlot ? slot : Metal) switch
+            {
+                Leather => new Color32(0, 255, 0, 255),
+                Trim => new Color32(0, 0, 255, 255),
+                _ => new Color32(255, 0, 0, 255)
+            };
             int first = vertices.Count;
             foreach (Vector3 ring in rings)
             {
@@ -284,13 +356,13 @@ internal static class WorkerGear
                     float a = Mathf.PI * 2 * i / sides;
                     Vector3 point = new(ring.x + ring.z * Mathf.Cos(a), ring.y, ring.z * depth * Mathf.Sin(a));
                     vertices.Add(origin + rotation * point);
-                    masks.Add(new Color32(255, 0, 0, 255));
+                    masks.Add(mask);
                 }
             }
 
             int count = vertices.Count - first;
             int last = first + count - sides;
-            List<int> triangles = indices[slot];
+            List<int> triangles = indices[singleSlot ? 0 : slot];
             int start = triangles.Count;
             for (int r = first; r < last; r += sides)
             {
@@ -325,7 +397,7 @@ internal static class WorkerGear
             target.Add(c);
         }
 
-        /// <summary>生成三种材质的子网格，并在上传后释放 CPU 端顶点副本。</summary>
+        /// <summary>正常路径只提交一个子网格，回退时按三种色材分别提交。上传后释放 CPU 端副本。</summary>
         internal Mesh Finish(string name)
         {
             Mesh mesh = new() { name = name, hideFlags = HideFlags.HideAndDontSave };

@@ -16,7 +16,7 @@ watched_files:
 
 1. [MineBuildWindow](../../../Assets/Editor/MineBuildWindow.cs) 使用 `BuildOptions.Development`。入口、刷新、[面板](../../../Assets/Scripts/Mining/UI/MineHudGm.cs) 和 [指令](../../../Assets/Scripts/Mining/MineGm.cs) 统一用 `#if UNITY_EDITOR || DEVELOPMENT_BUILD`，不提供运行时解锁方式。正式包可以共享语言表，但游戏程序集不含 GM 操作。
 2. [MineHud.BuildMenu](../../../Assets/Scripts/Mining/UI/MineHud.cs) 在进入存档后创建按钮。开发版管理页高 384，正式版高 334。首次打开时构造 396×390 的 GM 面板。沿用 `Show`、`SlotIndicator`、`SetCart` 和 `HitTest`。中英文使用 [1094～1103](../mine-text-system/SKILL.md)，保留当前存档的修改提醒。
-3. `RefreshGm` 更新余额及三个预设的完成状态。达到目标后禁用对应按钮，避免重复招募、播放成就或写盘。加金币按钮可连点。
+3. 面板可见时沿用矿车计数器的余额文本。开窗或 `ProgressRevision` 变化时 `RefreshGm` 检查三个预设，零费用的 `Pay(0)` 也会触发。达到目标后禁用对应按钮，避免重复招募、播放成就或写盘。加金币按钮可连点。
 
 ## 进度与保存
 
@@ -31,6 +31,6 @@ watched_files:
 
 ## 核验
 
-- [MineGmTests.Verify](../../../Assets/Editor/MineGmTests.cs) 由 [MineRulesTests.Run](../../../Assets/Editor/MineRulesTests.cs) 载入成长表后调用。检查零余额、饱和、预设隔离、一次提交、重复执行、库存和全员出洞。涉及存档时运行 [MineSaveTests](../../../Assets/Editor/MineSaveTests.cs)。
+- [MineGmTests.Verify](../../../Assets/Editor/MineGmTests.cs) 由 [MineRulesTests.Run](../../../Assets/Editor/MineRulesTests.cs) 载入成长表后调用。检查零余额、饱和、预设隔离、一次提交、重复执行、局内库存和全员出洞。通过 `PlaceGroundForTest` 预置矿块，检查应用预设和提交进度都不会移走未售矿。涉及存档时运行 [MineSaveTests](../../../Assets/Editor/MineSaveTests.cs)。
 - 分别检查编辑器、开发包与正式包编译条件，正式程序集应无 `GmPreset`、`GmApply`、`OpenGm` 等成员。开发包状态提示与 [用户打包入口](../mine-build-system/SKILL.md) 保持一致。不要自动打包。
-- 手动 Play 时检查开发版入口、两个语言下的槽号及提醒。执行一键最强后等员工出洞和成就提示结束，收起菜单观察性能浮层，再返回选档检查其他档位。
+- 手动 Play 时检查开发版入口、两个语言下的槽号及提醒。执行一键最强后等员工出洞和成就提示结束，在设置中分别选定低帧率与默认 60 FPS，收起菜单观察性能浮层，再返回选档检查其他档位。

@@ -27,9 +27,13 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     private RectTransform counterToggle, arrow;
     private CanvasGroup counters;
     private Text coins, miners, porters;
+    private long displayedGold = -1;
+    private int displayedRevision = -1;
+    private (int miners, int porters, int capacity) displayedCrew;
     private HireRow minerRow, porterRow;
     private Slider volume, sizeSlider;
     private Text volumeValue, sizeValue, muteState, effectsState;
+    private (float volume, float size, bool muted, bool effects) displayedSettings;
 
     /// <summary>两种招募按钮共用的价格区。</summary>
     private sealed class HireRow
@@ -37,6 +41,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         public Button button;
         public Image coin;
         public Text price;
+        public long cost;
     }
     #endregion
 
@@ -86,7 +91,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
                cart.IsRaycastLocationValid(screenPoint, null);
     }
 
-    /// <summary>点击矿洞或菜单角标都能打开管理面板或收起任意子页面。</summary>
+    /// <summary>点击矿车或菜单角标都能打开管理面板或收起任意子页面。</summary>
     private void ToggleMenu() => Show(visible == null ? menu : null);
 
     /// <summary>关闭当前面板，保留计数器的展开状态与矿车。</summary>
@@ -95,6 +100,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     /// <summary>切换矿车的局部视图，不创建全屏射线遮罩。</summary>
     private void Show(RectTransform panel)
     {
+        if (slots != null && visible == slots) SlotReads.Cancel();
         if (visible != null) visible.gameObject.SetActive(false);
         visible = panel;
         if (visible == null) return;
@@ -105,26 +111,56 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         }
         SetCart(cartPosition);
         visible.gameObject.SetActive(true);
-        Refresh();
+        Refresh(true);
     }
 
-    /// <summary>同步金币与人数，包括暂时收起的计数器，并更新已打开的经营面板。</summary>
-    public void Refresh()
+    /// <summary>经营状态变化时更新当前界面，包括暂时收起的计数器。</summary>
+    public void Refresh() => Refresh(false);
+
+    /// <summary>开窗或成交后同步面板内容。只入账时复用价格，跨过购买门槛才更新按钮。</summary>
+    private void Refresh(bool opening)
     {
         if (game == null) return;
-        coins.text = Amount(game.Gold);
-        miners.text = $"{game.Miners}/{game.Capacity}";
-        porters.text = $"{game.Porters}/{game.Capacity}";
+        bool balance = displayedGold != game.Gold;
+        if (balance)
+        {
+            displayedGold = game.Gold;
+            coins.text = Amount(displayedGold);
+        }
+        bool progress = displayedRevision != game.ProgressRevision;
+        if (progress)
+        {
+            displayedRevision = game.ProgressRevision;
+            int capacity = game.Capacity;
+            if (displayedCrew != (game.Miners, game.Porters, capacity))
+            {
+                displayedCrew = (game.Miners, game.Porters, capacity);
+                miners.text = $"{game.Miners}/{capacity}";
+                porters.text = $"{game.Porters}/{capacity}";
+            }
+        }
+        if (visible == null) return;
+        bool refreshPanel = opening || progress;
         if (visible == menu)
         {
-            RefreshProgress();
-            RefreshHire(minerRow, false, game.Miners);
-            RefreshHire(porterRow, true, game.Porters);
+            if (refreshPanel) RefreshProgress();
+            if (!refreshPanel && !balance) return;
+            RefreshHire(minerRow, false, game.Miners, refreshPanel);
+            RefreshHire(porterRow, true, game.Porters, refreshPanel);
         }
-        else if (visible == tree) RefreshTree();
-        else if (visible == settings) RefreshSettings();
+        else if (visible == tree)
+        {
+            if (researching) return;
+            if (refreshPanel) RefreshTree();
+            else if (balance) RefreshResearchPrices();
+        }
+        else if (visible == settings) RefreshSettings(opening);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-        else if (visible == gmPanel && gmPanel != null) RefreshGm();
+        else if (visible == gmPanel)
+        {
+            if (opening || balance) gmGold.text = coins.text;
+            if (refreshPanel) RefreshGm();
+        }
 #endif
     }
     #endregion
@@ -241,15 +277,20 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         };
     }
 
-    /// <summary>满员时隐藏价格，余额不足时保留下次招募的金币需求。</summary>
-    private void RefreshHire(HireRow row, bool porter, int count)
+    /// <summary>招募价和满员状态只随进度更新。入账时仅检查缓存的下一人价格。</summary>
+    private void RefreshHire(HireRow row, bool porter, int count, bool refreshPrice)
     {
-        bool full = count >= game.Capacity;
-        long cost = full ? 0 : game.HireCost(porter);
-        row.button.interactable = !full && cost > 0 && game.Gold >= cost;
-        row.coin.enabled = !full;
-        row.price.text = full ? game.Text(1006) : Amount(cost);
-        row.price.color = full ? Mint : row.button.interactable ? Gold : Coral;
+        if (refreshPrice)
+        {
+            bool full = count >= game.Capacity;
+            row.cost = full ? 0 : game.HireCost(porter);
+            row.coin.enabled = !full;
+            row.price.text = full ? game.Text(1006) : Amount(row.cost);
+        }
+        bool canHire = row.cost > 0 && displayedGold >= row.cost;
+        if (!refreshPrice && canHire == row.button.interactable) return;
+        row.button.interactable = canHire;
+        row.price.color = !row.coin.enabled ? Mint : canHire ? Gold : Coral;
     }
     #endregion
 
@@ -263,6 +304,9 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     #region 设置
     /// <summary>请求切换本机界面语言，true 为英语。</summary>
     internal event System.Action<bool> LanguageRequested;
+    /// <summary>请求应用本机帧率上限，各存档共用。</summary>
+    internal event System.Action<int> FrameRateRequested;
+    private (Button button, Text label, Image marker)[] frameRateButtons;
     /// <summary>用于语言切换前后保持计数器的展开状态。</summary>
     internal bool CountersExpanded => counters.gameObject.activeSelf;
     /// <summary>设置页最近一次保存结果。尚未保存时为空。</summary>
@@ -281,47 +325,83 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     private Button switchDisplay;
     private Text displayName, displayPrimary, displaySize, displayUnavailable, displayAction, displayHint;
 
-    /// <summary>并排保留音量、大小、视觉反馈、显示器、语言和存档操作，最小画布无需滚动。</summary>
+    /// <summary>保留两条全宽滑杆，帧率、显示器和语言各占一行，最小画布无需滚动。</summary>
     private void BuildSettings()
     {
         settings = Panel("Settings", 360, 398, 1005);
         SlotIndicator(settings);
-        Icon(settings, "sound", 20, 60, 16);
-        Label(settings, 44, 55, 154, 26, 16, Light, TextAnchor.MiddleLeft, game.Text(1007));
-        volumeValue = Label(settings, 248, 55, 90, 26, 16, Gold, TextAnchor.MiddleRight);
-        volume = SettingSlider("Volume", 82, 0, 1, false, value => game.Volume = value);
+        Icon(settings, "sound", 20, 57, 16);
+        Label(settings, 44, 54, 154, 22, 16, Light, TextAnchor.MiddleLeft, game.Text(1007));
+        volumeValue = Label(settings, 248, 54, 90, 22, 16, Gold, TextAnchor.MiddleRight);
+        volume = SettingSlider("Volume", 76, 0, 1, false, value => game.Volume = value);
 
-        Icon(settings, "miner", 20, 114, 16);
-        Label(settings, 44, 109, 176, 26, 16, Light, TextAnchor.MiddleLeft, game.Text(1083));
-        sizeValue = Label(settings, 220, 109, 56, 26, 16, Gold, TextAnchor.MiddleRight);
-        var reset = ActionBar(settings, "ResetSize", 284, 109, 60, 26, Stone, () => game.SizeMultiplier = 1f);
-        Label(reset, 2, 0, 56, 24, 14, Light, TextAnchor.MiddleCenter, game.Text(1084));
-        sizeSlider = SettingSlider("Size", 136, MineGame.MinSize * 100, MineGame.MaxSize * 100, true,
+        Icon(settings, "miner", 20, 104, 16);
+        Label(settings, 44, 101, 176, 22, 16, Light, TextAnchor.MiddleLeft, game.Text(1083));
+        sizeValue = Label(settings, 220, 101, 56, 22, 16, Gold, TextAnchor.MiddleRight);
+        var reset = ActionBar(settings, "ResetSize", 284, 100, 60, 24, Stone, () => game.SizeMultiplier = 1f);
+        Label(reset, 2, 0, 56, 22, 14, Light, TextAnchor.MiddleCenter, game.Text(1084));
+        sizeSlider = SettingSlider("Size", 125, MineGame.MinSize * 100, MineGame.MaxSize * 100, true,
             value => game.SizeMultiplier = value / 100f);
 
         muteState = Switch("Mute", 16, 1008, () => game.Muted = !game.Muted);
         effectsState = Switch("Effects", 184, 1009, () => game.Effects = !game.Effects);
+        BuildFrameRates();
         BuildDisplay();
-        Label(settings, 20, 264, 112, 36, 16, Light, TextAnchor.MiddleLeft, game.Text(1069));
+        Label(settings, 20, 280, 112, 32, 16, Light, TextAnchor.MiddleLeft, game.Text(1069));
         LanguageButton(144, false);
         LanguageButton(248, true);
-        var save = ActionBar(settings, "Save", 16, 306, 130, 36, Pine, () => SaveRequested?.Invoke());
-        Label(save, 6, 2, 118, 30, 16, Mint, TextAnchor.MiddleCenter, game.Text(1053));
-        saveMessage = Label(settings, 152, 308, 192, 30, 15, Mint, TextAnchor.MiddleCenter);
-        var home = ActionBar(settings, "Home", 16, 348, 178, 38, Stone, () => HomeRequested?.Invoke());
-        Icon(home, "back", 12, 10, 16);
-        Label(home, 34, 3, 134, 30, 16, Light, TextAnchor.MiddleCenter, game.Text(1054));
-        var exit = ActionBar(settings, "Quit", 200, 348, 144, 38, Stone, () => game.Quit());
-        Icon(exit, "quit", 12, 10, 16);
-        Label(exit, 34, 3, 100, 30, 16, Coral, TextAnchor.MiddleCenter, game.Text(1012));
+        var save = ActionBar(settings, "Save", 16, 318, 130, 32, Pine, () => SaveRequested?.Invoke());
+        Label(save, 6, 0, 118, 30, 16, Mint, TextAnchor.MiddleCenter, game.Text(1053));
+        saveMessage = Label(settings, 152, 318, 192, 30, 15, Mint, TextAnchor.MiddleCenter);
+        var home = ActionBar(settings, "Home", 16, 356, 178, 32, Stone, () => HomeRequested?.Invoke());
+        Icon(home, "back", 12, 7, 16);
+        Label(home, 34, 0, 134, 30, 16, Light, TextAnchor.MiddleCenter, game.Text(1054));
+        var exit = ActionBar(settings, "Quit", 200, 356, 144, 32, Stone, () => game.Quit());
+        Icon(exit, "quit", 12, 7, 16);
+        Label(exit, 34, 0, 100, 30, 16, Coral, TextAnchor.MiddleCenter, game.Text(1012));
+    }
+
+    /// <summary>按窗口层支持的帧率排列按钮。点击只发出选择，当前档位由入口回填。</summary>
+    private void BuildFrameRates()
+    {
+        Label(settings, 20, 192, 42, 32, 16, Light, TextAnchor.MiddleLeft, game.Text(1104));
+        var rates = DesktopOverlay.FrameRates;
+        frameRateButtons = new (Button, Text, Image)[rates.Count];
+        const int left = 66, gap = 4;
+        int width = (344 - left + gap) / rates.Count - gap;
+        for (int i = 0; i < rates.Count; ++i)
+        {
+            int fps = rates[i];
+            var rect = ActionBar(settings, $"Fps{fps}", left + i * (width + gap), 192, width, 32,
+                Stone, () => FrameRateRequested?.Invoke(fps));
+            var button = rect.GetComponent<Button>();
+            var colors = button.colors;
+            colors.disabledColor = Pine;
+            button.colors = colors;
+            var label = Label(rect, 0, 0, width, 30, 16, Light, TextAnchor.MiddleCenter, fps.ToString());
+            frameRateButtons[i] = (button, label, Block(rect, 0, 29, width, 3, Mint));
+        }
+    }
+
+    /// <summary>点亮当前帧率并防止重复选择，切换语言或存档时不触发写入。</summary>
+    internal void SetFrameRate(int fps)
+    {
+        for (int i = 0; i < frameRateButtons.Length; ++i)
+        {
+            var (button, label, marker) = frameRateButtons[i];
+            bool selected = DesktopOverlay.FrameRates[i] == fps;
+            button.interactable = !selected;
+            label.color = selected ? Mint : Light;
+            marker.enabled = selected;
+        }
     }
 
     /// <summary>共用整条可点的滑杆。大小以整数百分比调整，中线标出原始的 100%。</summary>
     private Slider SettingSlider(string key, int y, float min, float max, bool percent, UnityAction<float> apply)
     {
-        var control = Paint(Place(settings, key, 16, y, 328, 26), Night);
+        var control = Paint(Place(settings, key, 16, y, 328, 22), Night);
         control.raycastTarget = true;
-        var track = Block(control.rectTransform, 10, 9, 308, 8, Steel);
+        var track = Block(control.rectTransform, 10, 7, 308, 8, Steel);
         var fill = Block(track.rectTransform, 0, 0, 0, 0, percent ? Gold : Mint);
         if (percent) Block(track.rectTransform, 153, -3, 2, 14, Light);
         var handle = Block(track.rectTransform, 0, 0, 14, 10, Light);
@@ -342,30 +422,30 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     private void LanguageButton(int x, bool english)
     {
         bool active = TextHandler.Instance.MineEnglish == english;
-        var button = ActionBar(settings, english ? "English" : "Chinese", x, 264, 96, 36,
+        var button = ActionBar(settings, english ? "English" : "Chinese", x, 280, 96, 32,
             active ? Pine : Stone, () => LanguageRequested?.Invoke(english));
-        if (active) Block(button, 0, 33, 96, 3, Mint);
-        Label(button, 4, 2, 88, 30, 16, active ? Mint : Light, TextAnchor.MiddleCenter, game.Text(english ? 1071 : 1070));
+        if (active) Block(button, 0, 29, 96, 3, Mint);
+        Label(button, 4, 0, 88, 30, 16, active ? Mint : Light, TextAnchor.MiddleCenter, game.Text(english ? 1071 : 1070));
     }
 
     /// <summary>并排显示两个独立开关，整块可点，右侧显示状态。</summary>
     private Text Switch(string key, int x, int id, UnityAction toggle)
     {
-        var row = ActionBar(settings, key, x, 168, 160, 40, Stone, toggle);
-        Label(row, 10, 4, 98, 30, 16, Light, TextAnchor.MiddleLeft, game.Text(id));
-        Block(row, 112, 5, 40, 28, Night);
-        return Label(row, 112, 5, 40, 28, 16, Mint, TextAnchor.MiddleCenter);
+        var row = ActionBar(settings, key, x, 152, 160, 34, Stone, toggle);
+        Label(row, 10, 1, 98, 30, 16, Light, TextAnchor.MiddleLeft, game.Text(id));
+        Block(row, 112, 4, 40, 24, Night);
+        return Label(row, 112, 4, 40, 24, 16, Mint, TextAnchor.MiddleCenter);
     }
 
     /// <summary>左侧显示当前设备，右侧按钮保留独立的切换结果提示。</summary>
     private void BuildDisplay()
     {
-        var info = Block(settings, 16, 214, 178, 44, Ink).rectTransform;
+        var info = Block(settings, 16, 230, 178, 44, Ink).rectTransform;
         displayName = Label(info, 10, 0, 92, 22, 16, Light);
         displayPrimary = Label(info, 104, 0, 64, 22, 14, Gold, TextAnchor.MiddleRight, game.Text(1065));
         displaySize = Label(info, 10, 21, 158, 22, 14, Muted);
         displayUnavailable = Label(info, 5, 0, 168, 44, 14, Muted, TextAnchor.MiddleCenter, game.Text(1067));
-        var button = ActionBar(settings, "SwitchDisplay", 200, 214, 144, 44, Pine, () => SwitchDisplayRequested?.Invoke());
+        var button = ActionBar(settings, "SwitchDisplay", 200, 230, 144, 44, Pine, () => SwitchDisplayRequested?.Invoke());
         switchDisplay = button.GetComponent<Button>();
         displayAction = Label(button, 4, 10, 136, 22, 16, Mint, TextAnchor.MiddleCenter, game.Text(1063));
         displayHint = Label(button, 4, 22, 136, 19, 13, Muted, TextAnchor.MiddleCenter);
@@ -394,18 +474,31 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         displayHint.text = failed ? game.Text(1068) : count == 1 ? game.Text(1066) : "";
     }
 
-    /// <summary>无回调回填滑条，静音时保留原音量。</summary>
-    private void RefreshSettings()
+    /// <summary>打开时回填全部设置，之后只同步有变化的控件，避免入账打断滑条操作。</summary>
+    private void RefreshSettings(bool opening)
     {
-        volume.SetValueWithoutNotify(game.Volume);
-        int percent = Mathf.RoundToInt(game.SizeMultiplier * 100f);
-        sizeSlider.SetValueWithoutNotify(percent);
-        sizeValue.text = $"{percent}%";
-        volumeValue.text = $"{Mathf.RoundToInt(game.Volume * 100f)}%";
-        muteState.text = game.Text(game.Muted ? 1010 : 1011);
-        muteState.color = game.Muted ? Mint : Muted;
-        effectsState.text = game.Text(game.Effects ? 1010 : 1011);
-        effectsState.color = game.Effects ? Mint : Muted;
+        if (opening || displayedSettings.volume != game.Volume)
+        {
+            volume.SetValueWithoutNotify(game.Volume);
+            volumeValue.text = $"{Mathf.RoundToInt(game.Volume * 100f)}%";
+        }
+        if (opening || displayedSettings.size != game.SizeMultiplier)
+        {
+            int percent = Mathf.RoundToInt(game.SizeMultiplier * 100f);
+            sizeSlider.SetValueWithoutNotify(percent);
+            sizeValue.text = $"{percent}%";
+        }
+        if (opening || displayedSettings.muted != game.Muted)
+        {
+            muteState.text = game.Text(game.Muted ? 1010 : 1011);
+            muteState.color = game.Muted ? Mint : Muted;
+        }
+        if (opening || displayedSettings.effects != game.Effects)
+        {
+            effectsState.text = game.Text(game.Effects ? 1010 : 1011);
+            effectsState.color = game.Effects ? Mint : Muted;
+        }
+        displayedSettings = (game.Volume, game.SizeMultiplier, game.Muted, game.Effects);
     }
     #endregion
 

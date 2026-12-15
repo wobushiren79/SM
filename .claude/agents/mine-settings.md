@@ -1,6 +1,6 @@
 ---
 name: mine-settings
-description: 修改矿车设置页、音量与角色矿物大小滑条、静音、特效开关、中英文切换、多显示器切换与保存返回操作。
+description: 修改矿车设置页、音量与角色矿物大小滑条、静音、特效开关、手动帧率、中英文切换、多显示器切换与保存返回操作。
 tools: Read, Write, Edit, Glob, Grep, Bash
 skill: mine-settings-system
 watched_files:
@@ -17,11 +17,11 @@ watched_files:
 
 先读 [mine-settings-system](../skills/mine-settings-system/SKILL.md)，从 [MineHud.cs](../../Assets/Scripts/Mining/UI/MineHud.cs) 开始定位。
 
-确认 `BuildSettings` 读写当前档位的 `MineGame`，并让音量、静音和特效在运行时立即生效。预览与初始化不能意外修改进度。
+确认 `BuildSettings` 读写当前档位的 `MineGame`，并让音量、静音和特效在运行时立即生效。开窗回填全部设置，之后只更新变化项。入账时保留滑条、保存提示及声音通道。预览与初始化不能意外修改进度。
 
-`BuildDisplay` 和 `SetDisplay` 处理局内屏幕信息、按钮可用性和错误提示。屏幕选择属于本机偏好。窗口移动、热插拔和设备记忆由 [mine-desktop](mine-desktop.md) 负责。
+`BuildDisplay` 和 `SetDisplay` 处理局内屏幕信息、按钮可用性和错误提示。屏幕选择和目标帧率是独立的本机偏好。`BuildFrameRates` 提供 15、20、30、45、60、120 FPS。点击即时应用，默认 60，换语言、换档和重启沿用当前值。窗口移动、热插拔和设备记忆由 [mine-desktop](mine-desktop.md) 负责。
 
-存档返回能力归 [mine-save](mine-save.md)，短音通道归 [mine-audio](mine-audio.md)。手动保存时核对当前槽的设置、可见及隐藏库存和 `freeDropPositions`。更换屏幕或重置大小不触发旧库存迁移。修改面板尺寸时保留最小画布上的完整操作空间。
+存档返回能力归 [mine-save](mine-save.md)，短音通道归 [mine-audio](mine-audio.md)。手动保存时核对当前槽的设置与车位，未交付矿块继续留在本局。保存并返回后直接显示三槽列表。删除只清除该槽进度与档内设置，本机语言、帧率和显示器不变。重开时从空地面开始。修改面板尺寸时保留最小画布上的完整操作空间。
 
 金币与人数的收起箭头由 [mine-hud](mine-hud.md) 独立管理。折叠时保持设置页与当前存档提示。
 

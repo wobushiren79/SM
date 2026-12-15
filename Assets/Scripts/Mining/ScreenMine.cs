@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -32,6 +33,7 @@ public sealed class ScreenMine : MonoBehaviour
     private GTaskCancel lifetime;
     private bool dirty;
     private bool reportingSave;
+    private (float volume, bool muted) appliedAudio;
 
     /// <summary>初始化桌面和矿车，选定进度前不创建矿场或写入存档。</summary>
     private void Awake()
@@ -44,6 +46,7 @@ public sealed class ScreenMine : MonoBehaviour
         }
 
         Application.runInBackground = true;
+        desktop.InitializeFrameRate();
         lifetime = GTask.NewCancel(gameObject);
         pixels = new MinePixels();
         font = Font.CreateDynamicFontFromOSFont(new[]
@@ -70,7 +73,7 @@ public sealed class ScreenMine : MonoBehaviour
         _ = AutoSave();
     }
 
-    /// <summary>根据当前进度创建矿车入口。零号代表仅显示启动菜单。</summary>
+    /// <summary>根据当前进度创建矿车入口。只在零号启动界面绑定选档和删除操作。</summary>
     private void BuildHud(int slot)
     {
         if (hud)
@@ -83,16 +86,20 @@ public sealed class ScreenMine : MonoBehaviour
         hud.Initialize(game, pixels, font);
         hud.SetCart(cartPosition);
         hud.CartMoved += MoveCart;
-        hud.SlotChosen += Enter;
-        hud.QuitRequested += Quit;
+        if (slot == 0)
+        {
+            hud.SlotChosen += (chosen, create) => _ = Enter(chosen, create);
+            hud.DeleteRequested += DeleteSlot;
+            hud.QuitRequested += Quit;
+            return;
+        }
         hud.SaveRequested += SaveNow;
         hud.HomeRequested += ReturnHome;
-        if (slot != 0)
-        {
-            hud.LanguageRequested += ChangeLanguage;
-            hud.SwitchDisplayRequested += desktop.SwitchDisplay;
-            RefreshDisplay();
-        }
+        hud.LanguageRequested += ChangeLanguage;
+        hud.FrameRateRequested += ChangeFrameRate;
+        hud.SetFrameRate(desktop.FrameRate);
+        hud.SwitchDisplayRequested += desktop.SwitchDisplay;
+        RefreshDisplay();
     }
 
     /// <summary>只重建界面文字，保留矿场、已选档位、计数器显隐和正在查看的保存反馈。</summary>
@@ -109,6 +116,13 @@ public sealed class ScreenMine : MonoBehaviour
         hud.ResumeAchievement(previous);
     }
 
+    /// <summary>立即应用本机帧率并回填当前选择，保持本局和存档状态不变。</summary>
+    private void ChangeFrameRate(int fps)
+    {
+        desktop.SetFrameRate(fps);
+        hud.SetFrameRate(desktop.FrameRate);
+    }
+
     /// <summary>切屏只刷新设置状态。实际分辨率变化由 Update 统一调整画布、角色和矿物。</summary>
     private void RefreshDisplay()
     {
@@ -118,23 +132,48 @@ public sealed class ScreenMine : MonoBehaviour
             desktop.DisplayCount, desktop.SwitchFailed);
     }
 
-    /// <summary>新建或读取成功后重建矿场并绑定本局的出洞和收矿反馈，失败时停在选档页。</summary>
-    private void Enter(int slot, bool create)
+    /// <summary>确认后仅删除指定槽并刷新列表。游戏进行中不能删除任何档位。</summary>
+    private void DeleteSlot(int slot)
+    {
+        if (world != null) return;
+        bool deleted = new MineSaveService(slot).TryDelete();
+        hud.OpenSlots(deleted ? 0 : 1043);
+    }
+
+    /// <summary>空槽复核并落盘，旧档在后台重新校验主档和备份。失败只刷新列表，不覆盖原进度。</summary>
+    private async UniTaskVoid Enter(int slot, bool create)
     {
         if (world != null) return;
         var selected = new MineSaveService(slot);
-        var progress = create ? new MineSaveBean { cartPosition = cartPosition } : selected.Open();
-        if (progress == null || (create && !selected.SaveAtomic(progress)))
+        MineSaveBean progress;
+        if (create)
         {
-            hud.SaveResult(false);
-            return;
+            progress = new MineSaveBean { cartPosition = cartPosition };
+            if (!selected.Create(progress))
+            {
+                hud.OpenSlots(1056);
+                return;
+            }
+        }
+        else
+        {
+            var source = hud;
+            var read = Task.Run(selected.Open);
+            await GTask.WaitUntil(() => read.IsCompleted, source.SlotReads);
+            if (!this || !source || !source.isActiveAndEnabled || source != hud || world != null) return;
+            if (read.IsFaulted)
+                Debug.LogWarning($"读取矿场进度失败。{read.Exception.GetBaseException().Message}");
+            progress = read.IsFaulted ? null : read.Result;
+            if (progress == null)
+            {
+                hud.OpenSlots(1057);
+                return;
+            }
         }
         saves = new MineSaveQueue(selected.SaveAtomic);
         data = progress;
         game = new MineGame(data);
         world = new MineWorld(game, data, width / canvas.scaleFactor, height / canvas.scaleFactor);
-        // 库存已由矿场接管，释放旧档的原始列表。之后只向独立快照写库存。
-        data.stock = null;
         cartPosition = world.CartPosition;
         minerals = Layer("矿物");
         models = new GameObject("工人").transform;
@@ -150,7 +189,7 @@ public sealed class ScreenMine : MonoBehaviour
         world.Hit += Strike;
         world.WorkerLaunched += LaunchWorker;
         world.Collected += ReceiveOre;
-        AudioHandler.Instance.SetMineVolume(game.Volume, game.Muted);
+        ApplyAudio();
         AlignPerformance();
         dirty = false;
         view.Draw(0);
@@ -165,7 +204,7 @@ public sealed class ScreenMine : MonoBehaviour
         dirty = true;
     }
 
-    /// <summary>先保存再卸载整座矿场，防止返回选档时残留角色、粒子或回调。</summary>
+    /// <summary>保存并卸载整座矿场后直接刷新三槽列表，防止旧局残留角色、粒子或回调。</summary>
     private void ReturnHome()
     {
         if (world == null || !SaveCurrent()) return;
@@ -190,6 +229,7 @@ public sealed class ScreenMine : MonoBehaviour
         data = null;
         AlignPerformance();
         BuildHud(0);
+        hud.OpenSlots();
     }
 
     /// <summary>统一换算画布和模型，开发版的性能行避开顶部矿点。</summary>
@@ -267,20 +307,24 @@ public sealed class ScreenMine : MonoBehaviour
         Flush();
     }
 
-    /// <summary>更新金币、人物计数、菜单与正在播放的音量。</summary>
+    /// <summary>每次入场应用该槽的音量与静音，局内只在两者变化时写入声音通道。</summary>
+    private void ApplyAudio()
+    {
+        appliedAudio = (game.Volume, game.Muted);
+        AudioHandler.Instance.SetMineVolume(appliedAudio.volume, appliedAudio.muted);
+    }
+
+    /// <summary>每次变更均标记待保存，声音和当前界面按需更新。</summary>
     private void RefreshStatus()
     {
         dirty = true;
-        AudioHandler.Instance.SetMineVolume(game.Volume, game.Muted);
+        if (appliedAudio != (game.Volume, game.Muted)) ApplyAudio();
         hud.Refresh();
     }
 
-    /// <summary>根据是否破碎播放敲击或碎裂音。</summary>
-    private void Strike(Vector2 position, bool broken)
-    {
-        if (broken) dirty = true;
+    /// <summary>碎矿只影响本局，等矿石进车入账再标记存档变更。</summary>
+    private void Strike(Vector2 position, bool broken) =>
         AudioHandler.Instance.PlaySound(broken ? AudioEnum.MineBreak : AudioEnum.MineHit);
-    }
     #endregion
 
     #region 框架输入
@@ -333,7 +377,7 @@ public sealed class ScreenMine : MonoBehaviour
         }
     }
 
-    /// <summary>手动保存包括实时车位和运输中库存，等待写盘时矿场继续运转。</summary>
+    /// <summary>手动保存进度与实时车位，未入账的矿石留在当前矿场继续运输。</summary>
     private void SaveNow()
     {
         if (world == null) return;

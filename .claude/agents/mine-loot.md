@@ -1,6 +1,6 @@
 ---
 name: mine-loot
-description: 维护碎矿轨迹、随机落点、触地弹跳、独立散矿、密集库存、空中点击和旧档矿堆恢复。
+description: 维护碎矿轨迹、随机落点、触地弹跳、独立散矿、地面寿命和淡出、局内密集库存、空中点击和重开时的库存清空。
 tools: Read, Write, Edit, Glob, Grep, Bash
 skill: mine-loot-system
 watched_files:
@@ -14,15 +14,15 @@ watched_files:
 
 先读 [mine-loot-system](../skills/mine-loot-system/SKILL.md)，从 [MineWorld.cs](../../Assets/Scripts/Mining/MineWorld.cs) 开始定位。
 
-从可见矿面掉下的每块矿都有独立的连续落点，同批、跨批均可重叠。默认边长 19.2 只决定图元大小和可见性分区。核对空地与已有库存下的落点、移车与缩放往返、同位点击及搬运。旧档首次恢复在原位附近打散，保存后 `freeDropPositions` 为真，再读档保留坐标。
+从可见矿面掉下的每块矿都有独立的连续落点，同批、跨批均可重叠。默认边长 19.2 也作为可见性与寻矿分区的宽度。`FrontAt` 按需刷新单列前景并回收本列被遮住的无主对象。`GroundHit` 只查鼠标所在列与相邻列，保持整场倒序和图元优先。`Surface` 将变动列写回绘制列表，搬运和点击提前刷新过的列也要合并。用 `CheckGroundSearch` 对照全扫。保存不影响局内库存，重开时忽略旧档矿块，未入车部分不补钱。
 
-跟踪单块矿从 `Launch` 到 `Land`、`Collect` 或 `RemoveChunk`。触地后按 `Chunk.BounceHeight` 衰减弹跳两次，落稳后才开放搬运。地面按原层级逐块保留 `GroundItem`。前景和预订矿保留 `Active`，其余背层只存落点和矿级。用 `StockCount` 或快照核对总量，`Chunks.Count` 只统计活跃对象。
+跟踪单块矿从 `Launch` 到 `Land`、`Collect` 或 `RemoveChunk`。触地后按 `Chunk.BounceHeight` 衰减弹跳两次，落稳后才开放搬运。地面按原层级逐块保留 `GroundItem`。前景和预订矿保留 `Active`，其余背层保留落点、矿级和到期时间。落稳 60 秒后用 1 秒淡出，首帧起不可拾取或预订，完全消失时清除库存，不给金币。已预订矿保留至取走或解除预订，超时解除时从头淡出。用 `StockCount` 核对局内总量，`Chunks.Count` 只统计活跃对象。
 
-点击下落、弹跳或落稳的矿块时，沿用原对象从当前位置抛向实时车斗。立即归还落点或释放搬运预订，抵达后只结算一次。用 `CompactStock` 核对超过 8192 个独立落点的读档、移车、缩放和前景补位，用 `RestoreLegacy` 确认重开不会重复展开旧堆。
+点击下落、弹跳或落稳的矿块时，沿用原对象从当前位置抛向实时车斗。立即归还落点或释放搬运预订，抵达后只结算一次。用 `CompactStock` 和 `DenseStock` 核对密集库存的移车、缩放和前景补位，用 `RestartEmpty` 核对重开时余额不变、库存清空。
 
-[MineChunkGraphic](../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 分别绘制地面和空中两张网格。地面按 `GroundRevision` 更新，空中逐帧采样。每块矿保留自己的坐标、矿级和绘制顺序，点击和搬运预订仍由矿场逐块处理。
+[MineChunkGraphic](../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 分别绘制地面和空中两张网格。地面按 `GroundRevision` 更新，移车、切屏和调节倍率还会推进 `GroundLayoutRevision`，使原坐标失效。纯淡出帧只改顶点颜色，空中逐帧采样。每块矿保留自己的坐标、矿级和绘制顺序，点击和搬运预订仍由矿场逐块处理。
 
-搬运与投掷归 [mine-haul](mine-haul.md)，网格绘制归 [mine-view](mine-view.md)，跨档恢复归 [mine-save](mine-save.md)。
+搬运与投掷归 [mine-haul](mine-haul.md)，网格绘制归 [mine-view](mine-view.md)，进度保存归 [mine-save](mine-save.md)。
 
 交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。
 

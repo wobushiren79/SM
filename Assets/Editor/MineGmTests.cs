@@ -4,18 +4,18 @@ using System;
 internal static class MineGmTests
 {
     #region 开发包指令回归
-    /// <summary>分别检查加钱、单独满编和成就、扩容补齐，以及新档直接一键最强。</summary>
+    /// <summary>检查加钱、满编、成就和扩容时保留本局散矿，重开只继承经营进度。</summary>
     internal static void Verify()
     {
         var save = new MineSaveBean { gold = 8, sizeMultiplier = 1.25f, cartPosition = 0.25f };
-        save.stock.Add(new MineSaveBean.Stock { x = 0.8f, tier = 1, count = 1 });
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 1280, 720, 47);
+        world.PlaceGroundForTest(1, 0.8f * world.Width);
         var first = world.Workers[0];
-        var chunk = world.Chunks[0];
+        var chunk = world.Surface()[0];
         int changes = 0, commits = 0, awards = 0;
         game.Changed += () => changes++;
-        game.Purchased += () => { world.Sync(); world.Snapshot(save); commits++; };
+        game.Purchased += () => { world.Sync(); commits++; };
         game.AchievementUnlocked += tier =>
         {
             awards++;
@@ -47,10 +47,12 @@ internal static class MineGmTests
         game.GmApply(GmPreset.MaxAll);
         Check(commits == 5 && changes == commits && awards == game.AchievementCount && game.Gold == long.MaxValue &&
             game.GmCompleted(GmPreset.MaxAll), "批量扩容未补满矿级、重复发奖或产生额外交易");
-        Check(world.Chunks.Count == 1 && world.Chunks[0] == chunk && chunk.Tier == 1 && save.stock.Count == 1 &&
+        Check(world.Chunks.Count == 1 && world.Chunks[0] == chunk && chunk.Tier == 1 && world.StockCount == 1 &&
             game.SizeMultiplier == 1.25f && world.CartPosition == 0.25f, "原有库存、大小或车位被重置");
         var restored = new MineGame(save);
-        Check(restored.GmCompleted(GmPreset.MaxAll), "测试进度无法从存档恢复");
+        var reopened = new MineWorld(restored, save, 1280, 720, 48);
+        Check(restored.GmCompleted(GmPreset.MaxAll) && reopened.StockCount == 0 && restored.Gold == long.MaxValue,
+            "重开后开发指令进度丢失或残留局内矿块");
 
         var fresh = new MineSaveBean();
         var instant = new MineGame(fresh);

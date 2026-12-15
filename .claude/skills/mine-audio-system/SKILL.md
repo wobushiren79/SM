@@ -18,8 +18,9 @@ watched_files:
 
 1. `PrepareMine` 绑定相机上的监听器，按 `PathSound` 和枚举名注册到 `dicSoundData`。声音为运行时合成，启动一次准备，切换槽位沿用。
 2. `Synthesize(AudioEnum)` 创建 24 kHz 单声道片段。`NoteSamples` 保留敲击、点击和购买的短音。`CoinSamples` 用四次强弱不同的碰撞衬托上行四度，`FractureSamples` 叠加石裂、短促晶响与不等距的碎片声。调共鸣用 `AddRing`，调接触噪声用 `AddGrain`。噪声使用独立的固定种子，避免影响游戏随机序列。
-3. 鼠标和矿工共用 `MineWorld.Strike`，由 `ScreenMine.Strike` 根据是否破碎选择 `MineHit` 或 `MineBreak`。手动和自动回收都在矿块抵达车斗时合并同帧入账，`MineGame.Deposit` 触发 `MineCoin`。购买、入账和菜单音走 `MineGame.Sound`。
+3. 鼠标和矿工共用 `MineWorld.Strike`，由 `ScreenMine.Strike` 根据是否破碎选择 `MineHit` 或 `MineBreak`。手动和自动回收都在矿块抵达车斗时按模拟子步合并入账，`MineGame.Deposit` 触发 `MineCoin`。购买、入账和菜单音走 `MineGame.Sound`。
 4. `MineHit` 至 `MineBuy` 的 id 为 1～5。新增时核对音频源表和枚举后导出。播放走 `AudioHandler.PlaySound(AudioEnum)`，音量与静音走 `SetMineVolume`。框架按 id 独立限制 100 毫秒内的重放，单次事件的多次碰撞都合成进同一段采样。
+5. `ScreenMine.ApplyAudio` 在每次进场和局内音量或静音变化时调用 `SetMineVolume`，同时更新音效通道和 `mineSilent`。静音或音量为零时在枚举入口返回，跳过框架限频、取片与协程。恢复后仍走原有倍率和限频。
 
 ## 验证
 

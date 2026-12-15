@@ -19,7 +19,7 @@ watched_files:
 ## 修改步骤
 
 1. `MineGame` 从存档取得金币与人数。新进度已有两职各一人，招募查询 `900 + 矿工目标人数` 或 `1000 + 搬运工目标人数` 对应的 cost。只调价格时使用 [excel-io](../excel-io/SKILL.md) 更新源表并导出。
-2. `RefreshHire` 负责展示。`Hire` 独立校验余额、价格、职业上限并增加对应人数。`Pay` 先扣款，再派发 `Changed`、成交音效与 `Purchased`。`ScreenMine.Purchase` 同步世界后立即保存。招募只给新员工排队出洞，升级不重播出洞动画。
+2. `RefreshHire` 在管理页打开及经营进度变化时取价，普通收款只对照报价更新按钮。`Hire` 独立校验余额、价格、职业上限并增加对应人数。`Pay` 扣款并递增 `ProgressRevision`，再派发 `Changed`、成交音效与 `Purchased`。`ScreenMine.Purchase` 同步世界后立即保存。招募只给新员工排队出洞，升级不重播出洞动画。
 3. 点击与自动抛出的矿块都只在抵达车斗后调用 `Deposit`。按货物实际等级计算售价，长整型余额接近上限时饱和处理。`Collected` 触发飘字与[车身弹动](../mine-cart-system/SKILL.md)。收起计数器再交付，展开后余额应与实际到账金额一致。
 
 ## 研究扣费
@@ -40,7 +40,7 @@ watched_files:
 
 - 检查余额刚好足够、少一枚、招募到顶、人数研究扩容，以及多次快速购买。
 - 在[设置页](../mine-settings-system/SKILL.md)切换显示器时，确认切换操作仅发出 `SwitchDisplayRequested`，无误购或拾取。重新打开矿车后核对两种招募按钮的价格和人数，余额可随运输交付正常增长。
-- 编辑态验证 `UpgradeAndHire` 和 `IdleHour`，确认未交付库存未提前计入。
-- 旧档打散落点后立即招募，核对[存档快照](../mine-save-system/SKILL.md)只更新本槽的 `freeDropPositions` 和对应库存。未售矿块仍按原数量、原等级保留，余额只扣招募费。
+- 编辑态验证 `UpgradeAndHire` 和 `IdleHour`，确认未交付库存未提前计入。开局每秒 34 逻辑像素，按当前速度预留运输时间，价格和每块售价单独检查。`MineChunkGraphicTests` 另按每档目标帧率检查点击回抛途中和抵达时的余额。
+- 带未售矿块时立即招募，核对[存档快照](../mine-save-system/SKILL.md)只扣招募费，未售矿继续在本局运输。重开前未到车斗的货物不恢复、不补款。
 
 配套流程见 [mine-talent-system](../mine-talent-system/SKILL.md)、[mine-hud-system](../mine-hud-system/SKILL.md)、[mine-haul-system](../mine-haul-system/SKILL.md)。按 [项目规范](../../../CLAUDE.md) 核对关注文件和用户手动 Play 项目。

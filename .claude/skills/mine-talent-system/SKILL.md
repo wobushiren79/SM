@@ -8,6 +8,7 @@ watched_files:
   - Assets/Scripts/Mining/UI/MineHud.cs
   - Assets/Scripts/Mining/UI/MineHudResearch.cs
   - Assets/Scripts/Mining/UI/MineResearchMap.cs
+  - Assets/Scripts/Mining/UI/MineResearchPress.cs
   - Assets/Data/Excel/excel_mine_step[矿场成长].xlsx
   - Assets/Resources/JsonText/MineStepInfo.txt
   - Assets/Scripts/Bean/MVC/Game/MineStepInfoBean.cs
@@ -23,7 +24,7 @@ watched_files:
 ## 修改步骤
 
 1. `MineStepInfo` 的 id 为组号乘 100 加目标等级。第 1～8 组依次为 Speed、Dig、Ore、Crew、Veins、Pick、Glove、Drop。保持组内等级从 1 连续，cost 是到达该级的费用，amount 是效果。矿物另读 hp 和 coins。
-2. 移速 101～108 的 amount 为每秒 105、125、148、173、200、230、263、300 逻辑像素。`Advance` 直接读表，两职共用。挖速按每分钟镐数配置。调数值后导出并逐行比对。
+2. 移速 101～108 的 amount 为每秒 34、56、88、128、176、230、263、300 逻辑像素。`Advance` 直接读表，两职共用。手动帧率仅调整更新频率，按秒计算移动和挖掘进度。挖速按每分钟镐数配置。调数值后导出并逐行比对。
 3. 新档唯一入口是移速二级，价格 15。完成后可见移速三级及挖速、人数、矿级、手套二级。`ParentOf` 决定分支入口。挖速二级揭示矿镐，人数二级揭示矿点，首次提升一处矿点至二级揭示掉落。旧档已开启分支由 `Unlocked` 保留。
 4. 改分支时同步 `levels`、`maxLevels`、`TalentIcons`、`NodePoint`、标题和说明。旧枚举只追加。`Visible` 包含已研究等级和当前下一步，`Completed` 判断完成情况。`Upgrade(t, level)` 校验可见性、`NextLevel` 和余额，防止跨级及重复购买。
 
@@ -38,15 +39,19 @@ watched_files:
 - `oreTiers` 按矿点序号保存等级。`RestoreOreTiers` 让旧档继承原统一矿级，扩容时仅新增一级矿点。`Level(Ore)` 是最高等级，`NextLevel(Ore)` 取最低等级加一，全部完成后返回等级上限加一。
 - `OreSlot` 返回最低级中序号最小的矿点，编号从 1 开始，满级返回 0。`OreCountAtLeast(level) / OreSlots` 显示完成度。每次仅改造一处，单价由 `Cost` 将目标等级价格按初始矿点数均摊并向上取整。研究扩容后仍按初始数量计算单价。
 - 矿级历史节点在扩容后可能暂未完成，只有当前目标等级可买。尚未开始的更高一级可暂时隐藏，已出现的掉落分支继续开放。
-- [旧库存迁移](../mine-save-system/SKILL.md)按本槽的 `freeDropPositions` 判断。落点打散与逐点矿级迁移相互独立，研究或扩容时保留已掉落矿块的等级。
+- [存档](../mine-save-system/SKILL.md)只保存研究和逐点矿级等进度，忽略旧档落矿。局内研究或扩容时保留已掉落矿块的等级。
 
 ## 面板与连线
 
-[MineHudResearch](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs) 以研究项和目标等级定位节点。`NodePoint` 给出图坐标，`Previous` 取前一级或分支入口，`Connect` 在线路层绘制直角连接。选中只刷新固定底栏，使用 1025～1032 预览上一级到目标等级的变化。矿点编号用 1072，未补齐时用 1016 提示先研究的等级。
+[MineHudResearch](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs) 以研究项和目标等级定位节点。`NodePoint` 给出图坐标，`Previous` 取前一级或分支入口，`Connect` 在线路层绘制直角连接。首击用 1025～1032 在底栏预览上一级到目标等级的变化。矿点编号用 1072，未补齐时用 1016 提示先研究的等级。
 
-研究成功后自动选中同分支的下一步。`Reveal` 把已购买节点与新揭示分支一起放入[研究视口](../../../Assets/Scripts/Mining/UI/MineResearchMap.cs)。仅交付收入或点选节点时保持视口。裁剪和手势见 [HUD](../mine-hud-system/SKILL.md)。
+再点同一张卡片、长按 0.4 秒后松开或点击底栏按钮均走 `Research` 和 `Upgrade(t, level)`。[卡片](../../../Assets/Scripts/Mining/UI/MineResearchPress.cs) 在按下与点击时均需可买，长按期间只展示进度、目标与单价。每次最多扣费一次。同级矿点可原地连买，自动选中下一等级时清除 `Armed`，不替玩家确认。关窗和失焦也清除确认。
 
-`Upgrade` 会经 `Changed` 同步刷新界面。`Research` 先结束上一轮并记录各卡片的 `wasVisible`，成功后对比可见性，收集本次新增或重新开放的节点。`DrawUnlock` 让购买卡片放大 8% 再回弹，`DrawPath` 依父节点到子节点的顺序展开直线或三段折线，随后新节点错峰淡入。矿点部分升级和满级时保留购买反馈。单纯刷新、读档和购买失败均不启动动画。
+`Reveal` 仅在新增节点越界时移动[研究视口](../../../Assets/Scripts/Mining/UI/MineResearchMap.cs)，尽可能保留原倍率和位置。无新增节点的逐点改造、满级、交付收入和选中预览均不移动镜头。裁剪和手势见 [HUD](../mine-hud-system/SKILL.md)。
+
+`Research` 先结束上一轮并记录各卡片的 `wasVisible`。`Upgrade` 经 `Changed` 同步刷新计数器，树等选好下一目标后再统一刷新一次。成功后对比可见性，收集本次新增或重新开放的节点。`DrawUnlock` 让购买卡片放大 8% 再回弹，`DrawPath` 依父节点到子节点的顺序展开直线或三段折线，随后新节点错峰淡入。矿点部分升级和满级时保留购买反馈。单纯刷新、读档和购买失败均不启动动画。
+
+`RefreshTree` 在 `pricedNodes` 留下各分支有正价的下一张卡。单纯入账时 `RefreshResearchPrices` 比较余额，仅在跨价位时更新购买资格、颜色及预览按钮。`RefreshSelection` 单独处理首击、长按和取消，核对按下时余额不足而松开前入账的卡片仍只预览。
 
 ## 新矿成就
 

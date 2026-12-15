@@ -16,15 +16,15 @@ watched_files:
 
 先读 [mine-trade-system](../skills/mine-trade-system/SKILL.md)，从 [MineGame.cs](../../Assets/Scripts/Mining/MineGame.cs) 开始定位。
 
-维护 `HireCost`、`Hire`、`Pay` 与 `Deposit` 的交易边界。修改每个职业的下一人价格时核对招募后的人数、余额、上限及即时保存。
+维护 `HireCost`、`Hire`、`Pay` 与 `Deposit` 的交易边界。`Pay` 成交时递增 `ProgressRevision`，包括零费用预设。普通收款保留该版本，按缓存报价更新购买资格。修改每个职业的下一人价格时核对招募后的人数、余额、上限及即时保存。
 
-招募只给新员工排队出洞。手动拾取和自动交付均在矿块抵达车斗时结算，并由 [mine-cart](mine-cart.md) 播放收货反馈。计数器收起时也应更新余额。
+招募只给新员工排队出洞。手动拾取和自动交付均在矿块抵达车斗时结算，并由 [mine-cart](mine-cart.md) 播放收货反馈。计数器收起时也应更新余额。手动调整帧率不改变进车结算条件。
 
 排查跨屏操作导致的误购时，核对 [设置页](mine-settings.md) 的切换按钮、[矿车](mine-cart.md) 命中和招募回调是否独立。
 
-调整 [成长表](../../Assets/Data/Excel/excel_mine_step%5B矿场成长%5D.xlsx) 后导出 JSON，数值只在源表维护。研究价格与前置归 [mine-talent](mine-talent.md)，运输规则归 [mine-haul](mine-haul.md)。
+调整 [成长表](../../Assets/Data/Excel/excel_mine_step%5B矿场成长%5D.xlsx) 后导出 JSON，数值只在源表维护。移速第 1～5 级只调 `amount`，首个移速研究仍需 15 金币。研究价格与前置归 [mine-talent](mine-talent.md)，运输规则归 [mine-haul](mine-haul.md)。
 
-研究交易按节点检查前置。矿级研究分矿点计价，扩容后新增矿点从最低级开始，旧矿块按自身等级入账。旧库存首次打散时保持数量、等级和余额，各档的 `freeDropPositions` 与库存一起写入。
+研究交易按节点检查前置。矿级研究分矿点计价，扩容后新增矿点从最低级开始，旧矿块按自身等级入账。存档只记录已结算余额，旧档中的未售矿石直接忽略，不补发金币。
 
 首次研究新矿种在交易完成后才发出成就事件，成就本身没有额外扣款或奖励。入账音统一使用 [mine-audio](mine-audio.md) 的金币碰撞声。
 

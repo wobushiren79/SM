@@ -40,6 +40,8 @@ public sealed partial class MineGame
 
     /// <summary>当前可以消费的金币。</summary>
     public long Gold => data.gold;
+    /// <summary>招募、研究或零费用预设成交时递增，普通入账和设置不改变经营进度。</summary>
+    internal int ProgressRevision { get; private set; }
     /// <summary>在岗矿工人数。</summary>
     public int Miners => data.miners;
     /// <summary>在岗搬运工人数。</summary>
@@ -257,10 +259,11 @@ public sealed partial class MineGame
         return true;
     }
 
-    /// <summary>购买后统一刷新在场对象和界面，并通知存档。</summary>
+    /// <summary>成交后先更新余额和进度版本，再通知界面、在场对象与存档。</summary>
     private void Pay(long cost)
     {
         data.gold -= cost;
+        ++ProgressRevision;
         Changed?.Invoke();
         Sound?.Invoke(AudioEnum.MineBuy);
         Purchased?.Invoke();

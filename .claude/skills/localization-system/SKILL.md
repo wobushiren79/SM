@@ -134,7 +134,7 @@ BaseLauncher.Start()
 
 矿场的 `MineGame.Text` 调用 `TextHandler.MineText`。中英文表 `Language_UIText_cn.txt`、`Language_UIText_en.txt` 各在首次使用时解析一次。缺表、解析失败、缺少 ID 或指定内容为空时，查询另一种语言的相同字段。两者均缺失返回空串。
 
-启动、三槽选择、覆盖确认、拖动提示及保存反馈使用 1041～1062。`MineHudStart.cs` 中的 `MineHud.SlotText` 在创建 MineGame 前即可调用 `TextHandler.Instance.MineText`，1046、1050、1062 将存档编号填入 `{Value}`。两份 UIText 工作表须按相同 ID 升序更新。
+启动、三槽选择、删除确认、拖动提示及保存反馈使用 1041～1062。1042 统一进入选档，1043 用于删除失败。1059～1061 分别为新建、删除和继续。`MineHudStart.cs` 中的 `MineHud.SlotText` 在创建 MineGame 前即可调用 `TextHandler.Instance.MineText`，1046、1050、1062 将存档编号填入 `{Value}`。两份 UIText 工作表须按相同 ID 升序更新。
 
 切换屏幕的设置项使用 1063～1068。用 `TextReplaceEnum.Value` 替换 1064 的屏幕编号，按显示器的主屏属性决定是否显示 1065。1066～1068 分别说明只有一台显示器、平台不支持和切换失败。详见 [矿场文案维护](../mine-text-system/SKILL.md)。
 
@@ -145,6 +145,10 @@ BaseLauncher.Start()
 1083、1084 用于角色与矿石大小及重置。1085、1086 是成就列表标题和达成提示，1088～1091 是四个成就标题，1092、1093 是状态。成就说明共用 1087，将对应等级的 `MineGame.OreName` 填入 `TextReplaceEnum.Name`。英文保留 `Unlock {Name} for the first time` 的词间空格，中文使用 `首次解锁{Name}`。
 
 开发版 GM 的 1094～1103 沿用两种语言的 UIText 表。1094 为标题，1095 为增加金币，1096～1098 与 1099～1101 按相同顺序提供三个操作名称和效果说明。1102 提示改动会保存到当前存档。1103「已完成 / Done」表示操作结束，1073「已研究 / Completed」仅表示研究状态。
+
+帧率设置使用 UIText 1104「帧率 / FPS」。该 ID 只提供标题，切换语言不改变帧率数值。
+
+[研究节点](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs)使用 1105 提示再次点击或长按，1106 提示长按完成后松开研究。两条提示与平移缩放说明 1035 分开维护。
 
 ### 通过ID获取文本
 

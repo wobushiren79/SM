@@ -19,6 +19,12 @@ watched_files:
 - `OutputRoot` 默认为项目下的 `Builds`，使用 `EditorPrefs` 按工程记住选择。`Destination` 使用版本类型和时间戳，同名文件、目录或 ZIP 存在时追加序号。不要清理历史目录。
 - `BuildReport` 成功后核对开发标志、`ScreenMiner.exe` 与 `ScreenMiner_Data`。`Archive` 保留运行文件的目录结构，跳过 Unity 标记的调试目录，临时文件写完后才改名。压缩失败时保留完整程序。
 
+## 开发包帧率
+
+[MinePerformanceOverlay](../../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs) 按实际经过的时间和 `Time.frameCount` 差值计算一秒平均 FPS。CPU、GPU 和内存沿用框架采样，画布停用时释放 `PerformanceUtil`。
+
+开发包和正式包共用[本机目标帧率](../mine-desktop-system/SKILL.md)，正式包排除性能行。用户在开发包调整设置页档位后，用 FPS 核对实际表现，再重启检查本机选择。打包工具本身不修改运行时档位或项目设置。
+
 ## 开发包 GM
 
 [GM 维护说明](../mine-gm-system/SKILL.md) 列出菜单与测试指令。开发包使用 `DEVELOPMENT_BUILD`，编辑器另有 `UNITY_EDITOR`。正式版不编入 GM 入口与方法。切换构建类型时检查说明与编译条件一致，窗口不会自行执行测试指令。

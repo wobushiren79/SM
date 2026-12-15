@@ -21,7 +21,7 @@ watched_files:
 ## 修改步骤
 
 1. 先在 `Colors` 查调色板。点号表示透明，井号为深色外轮廓。矩阵区分大小写，所有行与第一行等宽。调整共用颜色时检查其他使用同一字符的图标。
-2. 修改矿车时保留右上角 9×9 像素的透明区域，供 [MineHud](../../../Assets/Scripts/Mining/UI/MineHud.cs) 单独布置 18×18 菜单角标。矿车图使用 0.5 的透明度命中阈值。保持纹理可读，详见 [mine-cart-system](../mine-cart-system/SKILL.md)。
+2. `DrawCart` 只绘制满载矿车，车斗居中对齐入车落点，双轮贴底。车身外和轮间透明，右上角 9×9 像素留给 [MineHud](../../../Assets/Scripts/Mining/UI/MineHud.cs) 单独布置 18×18 菜单角标。矿车图使用 0.5 的透明度命中阈值。保持纹理可读，详见 [mine-cart-system](../mine-cart-system/SKILL.md)。
 3. 修改矿物时在 `DrawOres` 同步维护矿脉和对应矿块。煤、铜、金、翡翠、紫晶依次为 1～5 级，以 `tier - 1` 访问数组。默认岩层在上、晶簇朝下，左右旋转交给 [mine-view-system](../mine-view-system/SKILL.md)。工人手持的立体矿块另见 [mine-gear-system](../mine-gear-system/SKILL.md)。
 4. 新增图标时在 `DrawIcons` 中使用唯一的键。当前 21 个图标格已满。增加第 22 个之前调整布局或图集尺寸。`Icon(key)` 直接索引字典，改名后核对 [mine-hud-system](../mine-hud-system/SKILL.md) 的调用处及 `TalentIcons` 顺序。
 
@@ -34,7 +34,7 @@ watched_files:
 
 ## 矿脉材质
 
-`VeinMaterial` 使用项目始终包含的 `Sprites/Default`，交给工人后方的 `SpriteRenderer.sharedMaterial`。保持原切片、居中轴心与 100 PPU。[MineView](../../../Assets/Scripts/Mining/UI/MineView.cs) 按本局 `OreWidth`、`OreInset`、`ChunkWidth` 控制贴边冒出与矿物尺寸。表中默认显示尺寸对应 100%，矿物在 50%～150% 范围等比变化，调整倍率不重建图集。矿车和图标沿用原尺寸。
+`VeinMaterial` 使用项目始终包含的 `Sprites/Default`，交给工人后方的 `MeshRenderer.sharedMaterial`。`MineVeinGraphic.Initialize` 通过材质属性块一次绑定图集的 `_MainTex`，每个矿面由网格 UV 选取切片。保持原切片、居中轴心与 100 PPU。[MineView](../../../Assets/Scripts/Mining/UI/MineView.cs) 按本局 `OreWidth`、`OreInset`、`ChunkWidth` 控制贴边冒出与矿物尺寸。表中默认显示尺寸对应 100%，矿物在 50%～150% 范围等比变化，调整倍率不重建图集。矿车和图标沿用原尺寸。
 
 ## 生命周期与验证
 

@@ -51,3 +51,7 @@ blender --background --factory-startup --python ArtSource/Worker/ExportWorker.py
 ```
 
 脚本在源文件旁输出 `Worker.fbx`，自动减面并生成反向描边层。确认成果后用它替换 Unity 目录里的同名 FBX，保留原有 `.meta`。表情贴图可直接在 Unity 中替换。预览中的地面与接触阴影只用于展示。
+
+## 矿场使用的轻量网格
+
+换模后，在 Unity 编辑态执行「游戏 → 屏幕矿工 → 重建工人轻量网格」。[生成工具](../../Assets/Editor/MineWorkerMeshes.cs) 从预制体读取原模型，更新 `Assets/Resources/MineWorkerBody.asset` 和 `MineWorkerHair.asset`。身体保留脸部、脚底、反向描边和四权重蒙皮。游戏只在绑定矿场工人时换用这两张共享网格，直接预览预制体仍可看到原模型。更换发型节点或骨骼时同时核对 [WorkerRig.BindMeshes](../../Assets/Scripts/Mining/Art/WorkerRig.cs)。

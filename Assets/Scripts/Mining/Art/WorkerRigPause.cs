@@ -10,6 +10,7 @@ public sealed partial class WorkerRig
     private int expressionFrame;
     private MaterialPropertyBlock pauseFace;
     private SpriteRenderer[] marks;
+    private Transform[] markTransforms;
 
     /// <summary>只在状态切换时更换贴图和开关标记。同一动作恢复时也要还原原有表情和脚步。</summary>
     private bool SetPause(bool resting, bool stunned, float seconds)
@@ -42,7 +43,7 @@ public sealed partial class WorkerRig
         return true;
     }
 
-    /// <summary>表情沿用原模型的脸部 UV。标记取头骨位置，始终面向相机，避免随转头变窄。</summary>
+    /// <summary>随骨骼采样更新表情和标记。标记沿用模型根的位移，采样时按头部位置重算浮动。</summary>
     private void UpdatePauseMarks()
     {
         int frame = dizzy ? (int)(elapsed * 12) % 4 : Mathf.RoundToInt(1.5f + 1.5f * breath);
@@ -56,7 +57,7 @@ public sealed partial class WorkerRig
         float scale = transform.lossyScale.y;
         Vector3 anchor = head.TransformPoint(0, 0.41f, -0.02f);
         anchor.z = transform.position.z - scale;
-        for (int i = 0; i < marks.Length; i++)
+        for (int i = 0; i < markTransforms.Length; i++)
         {
             float x, y, size;
             if (dizzy)
@@ -74,7 +75,7 @@ public sealed partial class WorkerRig
                 y = 0.61f + 0.19f * i + wave * 0.055f;
                 size = 0.68f + 0.19f * i + wave * 0.08f;
             }
-            var symbol = marks[i].transform;
+            var symbol = markTransforms[i];
             symbol.SetPositionAndRotation(anchor + new Vector3(x, y, 0) * scale, Quaternion.identity);
             symbol.localScale = Vector3.one * size;
         }
@@ -88,18 +89,19 @@ public sealed partial class WorkerRig
         pauseInset = inset * Height / workerHeight;
     }
 
-    /// <summary>击碎矿石后收腕垂镐，远手与高脚继续撑在墙上。起身时沿用侧墙的收镐过渡。</summary>
-    private WallFrame RestWall(in WallFrame hit)
+    /// <summary>贴回墙面才松肩打盹，镐留在背上，保持远手和高脚支撑。</summary>
+    private WallFrame RestWall(in WallFrame climb)
     {
         var rest = new WallFrame
         {
-            Torso = new(0.46f + 0.03f * breath, 0.04f, -6 + 4 * breath, 4),
-            Look = new(60, -2 + 4 * breath, 49),
-            NearArm = new(1, 37 + 9 * breath, 23, 4), FarArm = new(77, 124, 10, -10),
-            NearLeg = new(62 + 6 * breath, -16, 24), FarLeg = new(105, 38, 53),
-            Tool = new(1, -114 - 7 * breath)
+            Offset = ClimbOffset,
+            Torso = new(0.46f + 0.03f * breath, 0.095f, 1 + breath, 4),
+            Look = new(80, -2 + 4 * breath, 44),
+            NearArm = new(1, 37 + 9 * breath, 23, 4), FarArm = new(77, 114, 10, -10),
+            NearLeg = new(62 + 6 * breath, -16, 24), FarLeg = new(95, 64, 24),
+            Tool = new(0, 51 + 3 * breath)
         };
-        return WallFrame.Blend(hit, rest, elapsed / 0.26f);
+        return WallFrame.Blend(climb, rest, elapsed / 0.26f);
     }
 
     /// <summary>从仰挖收回手臂，靠远手单绳悬挂。身体随呼吸起伏，双腿错开摆动。</summary>
@@ -163,10 +165,12 @@ public sealed partial class WorkerRig
         pauseFace = new MaterialPropertyBlock();
         body.GetPropertyBlock(pauseFace);
         marks = new SpriteRenderer[3];
+        markTransforms = new Transform[marks.Length];
         for (int i = 0; i < marks.Length; i++)
         {
             var mark = new GameObject("工人状态") { layer = gameObject.layer };
-            mark.transform.SetParent(transform, false);
+            markTransforms[i] = mark.transform;
+            markTransforms[i].SetParent(transform, false);
             marks[i] = mark.AddComponent<SpriteRenderer>();
             marks[i].sharedMaterial = markMaterial;
             marks[i].sortingOrder = 1;

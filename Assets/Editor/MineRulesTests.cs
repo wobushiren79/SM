@@ -7,7 +7,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
 {
     #region 运行入口
 
-    /// <summary>显式运行矿场规则、散矿落点及库存迁移回归。临时加载内置成长表，避免创建 Mod 单例。</summary>
+    /// <summary>显式运行矿场规则、局内库存与重开回归。临时加载内置成长表，避免创建 Mod 单例。</summary>
     public static string Run()
     {
         Check(!Application.isPlaying, "仅支持在编辑态执行矿场规则测试");
@@ -23,13 +23,17 @@ public sealed class MineRulesTests : MineStepInfoCfg
             EmergeVeins();
             SizeAndHits();
             ScaleDuringWork();
+            GroundStride();
             ClickAndCollect();
             AssignMiners();
             DescendWalls();
             ScatterSides();
             FreeDropLayout();
-            MigrateDrops();
+            RestartEmpty();
             BounceBeforePickup();
+            GroundExpiry();
+            ReservedExpiry();
+            HiddenExpiry();
             ClearCounters();
             ResearchProgress();
             MineAchievementTests.Verify();
@@ -42,10 +46,10 @@ public sealed class MineRulesTests : MineStepInfoCfg
             FillGloves();
             MoveBase();
             SwitchDisplays();
-            RestoreLegacy();
+            DenseStock();
             CompactStock();
-            long produced = IdleHour();
-            return $"矿场规则 28 组通过。满级模拟 1 小时，共产出 {produced} 块矿石，销售与库存相符。";
+            var (produced, expired) = IdleHour();
+            return $"矿场规则 32 组通过。满级模拟 1 小时，产出 {produced} 块矿石，过期 {expired} 块，销售、过期与库存总量相符。";
         }
         finally
         {
@@ -76,9 +80,9 @@ public sealed class MineRulesTests : MineStepInfoCfg
     private static void LaunchCrew()
     {
         var save = new MineSaveBean();
-        save.stock.Add(new MineSaveBean.Stock { tier = 1, count = 1, x = 0.5f });
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 1280, 720, 13);
+        world.PlaceGroundForTest(1, 0.5f * world.Width);
         int launched = 0;
         world.WorkerLaunched += () => ++launched;
         Check(world.Workers.Count == 2 && world.Workers.TrueForAll(w => w.Entering), "开局员工未进入出场队列");
@@ -283,10 +287,8 @@ public sealed class MineRulesTests : MineStepInfoCfg
             world.Pointer(rock.Position, true), "缩放时弹跳高度或空中拾取异常");
         current = rock.Position;
         game.SizeMultiplier = 1.5f;
-        world.Snapshot(save);
-        var restored = new MineWorld(new MineGame(save), save, 1280, 720);
-        Check(rock.Position == current && rock.Landing == null && game.Gold == 0 && restored.SizeMultiplier == 1.5f &&
-            restored.Chunks.Count == 1 && restored.Chunks[0].Position.y == restored.GroundY, "在途缩放改变余额或恢复库存异常");
+        Check(rock.Position == current && rock.Landing == null && game.Gold == 0, "在途缩放改变位置、落点或余额");
+        VerifyRestart(world, game, save, rock.Tier, 1);
         world.Advance(1f);
         Check(game.Gold == game.OreValue(rock.Tier) && world.Chunks.Count == 0, "调整尺寸后回抛未准确入账");
     }
@@ -295,9 +297,9 @@ public sealed class MineRulesTests : MineStepInfoCfg
     private static void ScaleDuringWork()
     {
         var save = new MineSaveBean { cartPosition = 0.5f };
-        save.stock.Add(new MineSaveBean.Stock { x = 0.95f, tier = 2, count = 1 });
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 760, 560, 144);
+        world.PlaceGroundForTest(2, 0.95f * world.Width);
         ArrangeEdges(world);
         game.SizeChanged += world.SetSize;
         var miner = world.Workers[0];
@@ -323,10 +325,11 @@ public sealed class MineRulesTests : MineStepInfoCfg
             "调整尺寸丢失落镐位置、相位或双向预订");
         world.Advance(0.02f);
         Check(miner.Swing > 0.4f && miner.Pose == WorkerPose.WallMine, "调整倍率后原地开采被打断");
+        miner.Pose = WorkerPose.WallClimb;
         miner.Pause = MineWorld.PauseKind.Rest;
         miner.PauseTime = 0.7f;
         game.SizeMultiplier = 1.5f;
-        Vector2 head = miner.Position + Vector2.up * (world.WorkerHeight * 0.95f);
+        Vector2 head = miner.Position + new Vector2(world.PauseInset(miner), world.WorkerHeight * 0.95f);
         Check(miner.PauseTime == 0.7f && !world.Pointer(head + Vector2.right * (world.WorkerHeight * 0.37f), false) &&
             world.Pointer(head, true) && !miner.Resting, "员工唤醒点击区或暂停时钟未保持");
     }
@@ -363,6 +366,12 @@ public sealed class MineRulesTests : MineStepInfoCfg
         Check(first.Depth == depth && world.Pointer(first.VisibleCenter, false), "切屏重播了冒出动画");
         world.Advance(MineWorld.EmergeTime * 0.4f);
         Check(world.Veins.TrueForAll(v => v.Depth > 2f * MineWorld.Inset), "矿点缺少冒出后的回落");
+        foreach (var vein in world.Veins)
+        {
+            var tip = vein.Position + vein.Inward * (vein.Depth - world.OreInset);
+            Check(world.Pointer(tip - vein.Inward * 0.01f, false) && !world.Pointer(tip + vein.Inward * 0.01f, false),
+                "三边矿面预筛遗漏冒出峰值或拦截了外侧空白");
+        }
         world.Advance(MineWorld.EmergeTime);
         foreach (var vein in world.Veins)
         {
@@ -380,6 +389,66 @@ public sealed class MineRulesTests : MineStepInfoCfg
         world.Advance(MineWorld.EmergeTime + 0.01f);
         Check(first.VisibleCenter == first.Position && world.Veins[3].VisibleCenter == world.Veins[3].Position,
             "重生或扩容后没有停在最终锚点");
+    }
+
+    /// <summary>核对变帧时的搬运朝向、不同身高下两职的初始位移和空手、抱矿时的脚掌接地距离。</summary>
+    private static void GroundStride()
+    {
+        CheckPorterHeading();
+        foreach (float size in new[] { 0.5f, 1f, 1.5f })
+        foreach (bool carrying in new[] { false, true })
+        {
+            var save = new MineSaveBean { sizeMultiplier = size };
+            var game = new MineGame(save);
+            var world = new MineWorld(game, save, 1280, 720, 17);
+            ArrangeEdges(world);
+            foreach (var w in world.Workers)
+            {
+                w.Waiting = false;
+                w.Position = new Vector2(800, 4);
+                if (w.Porter && carrying) w.Cargo = w.Load = 1;
+            }
+            world.Advance(0.1f);
+            float step = 0.354f * Mathf.Sin(62f * Mathf.Deg2Rad) * world.WorkerHeight / WorkerRig.Height;
+            foreach (var w in world.Workers)
+            {
+                float distance = Mathf.Abs(w.Position.x - 800);
+                Check(w.Pose == (w.Porter && carrying ? WorkerPose.Carry : WorkerPose.Walk) &&
+                    Mathf.Abs(distance - 3.4f) < 0.01f && Mathf.Abs(distance - w.Phase * 2f * step) < 0.02f,
+                    $"倍率 {size} 下 {w.Pose} 的初始移速或步幅不匹配");
+            }
+        }
+    }
+
+    /// <summary>在模拟子步边界两侧交替改变帧时长，回待命点、取矿和抱矿返程均须保持行进朝向。</summary>
+    private static void CheckPorterHeading()
+    {
+        foreach (int direction in new[] { -1, 1 })
+        foreach (int fps in new[] { 30, 15, 60 })
+        foreach (var (task, pickup, carrying) in new[] { ("待命", false, false), ("取矿", true, false), ("返程", false, true) })
+        {
+            var save = new MineSaveBean { cartPosition = direction > 0 ? 1f : 0f };
+            var game = new MineGame(save);
+            var world = new MineWorld(game, save, 1280, 720, 17);
+            var porter = world.Workers.Find(w => w.Porter);
+            porter.Waiting = false;
+            porter.Position = new Vector2(640, 4);
+            if (pickup)
+            {
+                world.PlaceGroundForTest(1, 640 + direction * 260);
+                world.Surface();
+            }
+            if (carrying) porter.Cargo = porter.Load = 1;
+            var pose = carrying ? WorkerPose.Carry : WorkerPose.Walk;
+            for (int frame = 0; frame < 30; ++frame)
+            {
+                float before = porter.Position.x;
+                world.Advance(1f / fps + (frame % 2 == 0 ? -0.00015f : 0.00015f));
+                Check((porter.Reserved != null) == pickup && porter.Load == (carrying ? 1 : 0), $"搬运工{task}途中目标或负载变化");
+                Check((porter.Position.x - before) * direction > 0 && porter.Pose == pose && porter.Facing == direction,
+                    $"搬运工{task}途中转向异常，{fps} FPS 第 {frame + 1} 帧，位置 {before} → {porter.Position.x}，动作 {porter.Pose}，朝向 {porter.Facing}");
+            }
+        }
     }
 
     /// <summary>明确布置三条边，检查最近路径、逐次点击、抢先挖完和空中拾取。</summary>
@@ -400,7 +469,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
         world.Advance(0.5f);
         Vector2 moved = miner.Position - start;
         float distance = Mathf.Abs(moved.x) + Mathf.Abs(moved.y);
-        Check(game.Current(Talent.Speed) == 105 && Mathf.Abs(distance - 52.5f) < 0.1f, "初始移速不符");
+        Check(Mathf.Abs(distance - game.Current(Talent.Speed) * 0.5f) < 0.1f, "实际移速与成长表不符");
         var vein = miner.Target;
         Check(vein != null && vein.Side == 1 && vein.Owner == miner, "本例中右墙矿点路径最短");
         Vector2 point = vein.Position;
@@ -412,7 +481,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
         Check(world.Veins.Count == 3 && vein.Hp == game.OreHp(1) && vein.Age == 0 &&
             vein.Position == world.Anchor(vein.Side, vein.Along), "矿点没有恢复耐久或在随机锚点重新冒出");
         Check(world.Chunks.Count == 1 && world.Chunks[0].State == MineWorld.Travel.Falling, "碎矿应先下落");
-        VerifySnapshot(world, game, save, 1, 1);
+        VerifyRestart(world, game, save, 1, 1);
         world.Advance(0.1f);
         Check(world.Chunks[0].Position != point, "空中拾取用例应避开原始破碎点");
         DeliverByClick(world, game, save);
@@ -433,7 +502,8 @@ public sealed class MineRulesTests : MineStepInfoCfg
         var right = world.Veins.Find(v => v.Side == 1);
         int hp = right.Hp;
         bool wall = false, ceiling = false;
-        for (int i = 0; i < 900 && !(wall && ceiling); ++i)
+        float timeout = (world.Width + world.Height) / game.Current(Talent.Speed) + 2f;
+        for (int i = 0; i < 30 * timeout && !(wall && ceiling); ++i)
         {
             world.Advance(1f / 30f);
             if (!wall && right.Hp != hp)
@@ -446,30 +516,41 @@ public sealed class MineRulesTests : MineStepInfoCfg
         Check(wall && ceiling, "矿工未完成侧墙和顶部开采");
     }
 
-    /// <summary>左右两侧同样面朝墙壁，换到较低和较高的目标时使用不同的攀爬动作。</summary>
+    /// <summary>双墙升降按真实行程换手，变速、缩放和跨周期后原路返回同一抓点。</summary>
     private static void DescendWalls()
     {
         foreach (int side in new[] { -1, 1 })
+        foreach (float size in new[] { MineGame.MinSize, 1f, MineGame.MaxSize })
+        foreach (bool fastest in new[] { false, true })
         {
-            var save = new MineSaveBean();
-            var world = new MineWorld(new MineGame(save), save, 1280, 720, 79);
+            var save = new MineSaveBean { sizeMultiplier = size };
+            var game = new MineGame(save);
+            if (fastest) save.levels[(int)Talent.Speed] = game.MaxLevel(Talent.Speed);
+            var world = new MineWorld(game, save, 1280, 720, 79);
             ArrangeEdges(world);
             world.Workers.RemoveAll(w => w.Porter);
             world.Veins.RemoveAll(v => v.Side != side);
             WaitForCrew(world);
             var miner = world.Workers[0];
             var vein = world.Veins[0];
-            float x = side < 0 ? MineWorld.Wall : world.Width - MineWorld.Wall;
+            float x = side < 0 ? world.WallInset : world.Width - world.WallInset;
             miner.Position = new Vector2(x, 350f);
+            const float startPhase = 0.17f;
+            miner.Phase = startPhase;
             vein.Position.y = 226f;
             world.Advance(0.25f);
             Check(miner.Pose == WorkerPose.WallDescend && miner.Facing == side && miner.Position.y < 350f &&
                 Mathf.Abs(miner.Position.x - x) < 0.01f, $"侧墙 {side} 未朝墙向下攀爬");
-            float lower = miner.Position.y, phase = miner.Phase;
+            float distance = 350f - miner.Position.y;
+            float expected = startPhase - distance / (world.WorkerHeight * MineWorld.WallStride);
+            Check(Mathf.Abs(distance - game.Current(Talent.Speed) * 0.25f) < 0.02f &&
+                Mathf.Abs(Mathf.DeltaAngle(miner.Phase * 360f, expected * 360f)) < 0.1f,
+                $"侧墙 {side} 倍率 {size} 下爬速度或换手距离不符");
             vein.Position.y = 550f;
             world.Advance(0.25f);
-            Check(miner.Pose == WorkerPose.WallClimb && miner.Facing == side && miner.Position.y > lower &&
-                miner.Phase != phase && miner.Target == vein, $"侧墙 {side} 转为上爬时朝向、步幅或目标异常");
+            Check(miner.Pose == WorkerPose.WallClimb && miner.Facing == side && miner.Target == vein &&
+                Mathf.Abs(miner.Position.y - 350f) < 0.02f && Mathf.Abs(miner.Phase - startPhase) < 0.001f,
+                $"侧墙 {side} 倍率 {size} 转为上爬后未回到原抓点");
         }
     }
 
@@ -497,7 +578,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
             Check(chunk.State == MineWorld.Travel.Bouncing && Mathf.Abs(first - MineWorld.Ground - 8.9f) < 0.01f &&
                 chunk.Landing.Incoming == 1 && chunk.Owner == null && porter.Reserved == null &&
                 world.Surface().Count == 0 && world.Pointer(chunk.Position, false), "首跳高度、落点占用或拾取状态异常");
-            VerifySnapshot(world, game, save, chunk.Tier, 1);
+            VerifyRestart(world, game, save, chunk.Tier, 1);
             if (click)
             {
                 world.Resize(1024, 600);
@@ -607,7 +688,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
         }
     }
 
-    /// <summary>同种子下空地和已有散矿时的落点应逐块一致。拖车、缩放和重开不能吸附网格或导致错误遮挡。</summary>
+    /// <summary>同种子下空地和已有散矿时的落点应逐块一致。拖车、缩放和切屏不能吸附网格或导致错误遮挡。</summary>
     private static void FreeDropLayout()
     {
         var save = new MineSaveBean();
@@ -616,11 +697,12 @@ public sealed class MineRulesTests : MineStepInfoCfg
         empty.Workers.Clear();
         DropFive(empty, 0);
         var positions = empty.Chunks.ConvertAll(c => c.Position.x / empty.Width);
-        empty.Snapshot(save);
-        Check(save.freeDropPositions && save.stock.Count == 5, "新库存没有保留独立落点标记");
+        Check(empty.StockCount == 5, "首批库存数量错误");
 
         var world = new MineWorld(new MineGame(save), save, 1280, 720, 93);
         world.Workers.Clear();
+        foreach (float x in positions) world.PlaceGroundForTest(1, x * world.Width);
+        world.Surface();
         DropFive(world, 0);
         positions.AddRange(positions.ToArray());
         CheckPositions(world, positions);
@@ -636,43 +718,53 @@ public sealed class MineRulesTests : MineStepInfoCfg
         world.Resize(760, 560);
         world.Resize(1280, 720);
         CheckPositions(world, positions);
-        world.Snapshot(save);
-        Check(save.gold == 0 && save.stock.TrueForAll(item => item.count == 1 && item.tier == 1), "重叠散矿提前入账、合并或变级");
-        var restored = new MineWorld(new MineGame(save), save, 1920, 1080, 157);
-        CheckPositions(restored, positions);
+        Check(save.gold == 0 && world.StockCount == 10 && world.Chunks.TrueForAll(c => c.Tier == 1),
+            "重叠散矿提前入账、合并或变级");
         CheckDropVisibility();
         CheckDropOrder();
+        CheckGroundSearch();
     }
 
-    /// <summary>矿车两侧共用分区时各自限制可见数量。相邻矿块的拾取范围相交时，优先取点击中心的矿。</summary>
+    /// <summary>矿车分界列两侧各有前景，解锁时回收新遮挡的对象。相邻图元重叠时优先精确命中。</summary>
     private static void CheckDropVisibility()
     {
-        var split = new MineSaveBean { cartPosition = 0.5f, freeDropPositions = true };
-        split.stock.Add(new MineSaveBean.Stock { tier = 1, count = 1, x = 290f / 760f });
-        for (int i = 0; i < 12; ++i)
-            split.stock.Add(new MineSaveBean.Stock { tier = 5, count = 1, x = 468f / 760f });
+        var split = new MineSaveBean { cartPosition = 0.5f };
         var world = new MineWorld(new MineGame(split), split, 760, 560, 82);
+        world.PlaceGroundForTest(1, 290f);
+        for (int i = 0; i < 12; ++i) world.PlaceGroundForTest(5, 468f);
         Check(world.CartX == 380f && world.Surface().Count == 13 && world.Surface().Contains(world.Chunks[0]) &&
             world.Pointer(new Vector2(290f, world.GroundY), false), "右侧密集散矿遮住了车斗左侧的独立矿块");
 
-        var nearby = new MineSaveBean { freeDropPositions = true };
-        nearby.stock.Add(new MineSaveBean.Stock { tier = 1, count = 1, x = 100f / 760f });
-        nearby.stock.Add(new MineSaveBean.Stock { tier = 2, count = 1, x = 112f / 760f });
+        var reserved = world.Surface()[1];
+        var porter = new MineWorld.Worker { Porter = true, Reserved = reserved };
+        reserved.Owner = porter;
+        world.PlaceGroundForTest(3, 468f);
+        world.ReleaseReservation(porter);
+        // 解锁和寻矿均发生在合并之前，同长度的前景也必须写回。
+        porter.Position = new Vector2(468f, 4f);
+        var target = world.FindAvailable(porter);
+        Check(target != null && target.Tier == 3 && world.Surface()[12] == target && world.Chunks.Count == 13 &&
+            !world.Chunks.Contains(reserved) && world.StockCount == 14, "子步刷新后未回收已解锁的背层或前景没有原位更新");
+
+        var nearby = new MineSaveBean();
         world = new MineWorld(new MineGame(nearby), nearby, 760, 560, 83);
+        world.PlaceGroundForTest(1, 100f);
+        world.PlaceGroundForTest(2, 112f);
         Check(world.Pointer(new Vector2(100f, world.GroundY), true) && world.Airborne.Count == 1 &&
             world.Airborne[0] == world.Chunks[0] && world.Chunks[1].State == MineWorld.Travel.Resting,
             "点击矿块正中却取走了相邻矿块");
     }
 
-    /// <summary>取走第一块后，库存尾块补位不应改变其在同位矿块中的层级。缩放和读档都应保持原前景。</summary>
+    /// <summary>取走远处矿后，尾块补位和连续缩放不应颠倒同位矿块的层级和点击顺序。</summary>
     private static void CheckDropOrder()
     {
-        var save = new MineSaveBean { freeDropPositions = true };
-        save.stock.Add(new MineSaveBean.Stock { tier = 3, count = 1, x = 0.15f });
-        save.stock.Add(new MineSaveBean.Stock { tier = 1, count = 1, x = 0.5f });
-        save.stock.Add(new MineSaveBean.Stock { tier = 5, count = 1, x = 0.5f });
+        var save = new MineSaveBean();
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 1280, 720, 84);
+        world.PlaceGroundForTest(3, 192f);
+        world.PlaceGroundForTest(1, 640f);
+        world.PlaceGroundForTest(5, 640f);
+        world.Surface();
         world.Workers.Clear();
         game.SizeChanged += world.SetSize;
         var front = world.Chunks[2];
@@ -683,16 +775,74 @@ public sealed class MineRulesTests : MineStepInfoCfg
         {
             game.SizeMultiplier = size;
             Check(world.Surface().Count == 2 && world.Surface()[1] == front, "库存补位或缩放改变了同位矿块的前后顺序");
-            world.Snapshot(save);
-            var reopened = new MineWorld(new MineGame(save), save, 1280, 720, 85);
-            var point = new Vector2(640f, reopened.GroundY);
-            Check(reopened.Surface().Count == 2 && reopened.Surface()[1].Tier == 5 && reopened.Pointer(point, true) &&
-                reopened.Airborne.Count == 1 && reopened.Airborne[0].Tier == 5 && reopened.Surface()[0].Tier == 1,
-                "读档后同位矿块遮挡或点击顺序颠倒");
+        }
+        Check(world.Pointer(front.Position, true) && world.Airborne.Count == 1 && world.Airborne[0] == front &&
+            front.Tier == 5 && world.Surface()[0].Tier == 1, "缩放后同位矿块遮挡或点击顺序颠倒");
+    }
+
+    /// <summary>对照全前景倒序拾取。悬停先按列刷新，再合并前景，实际点击应取走同一个对象。</summary>
+    private static void CheckGroundSearch()
+    {
+        var save = new MineSaveBean { cartPosition = 0.5f };
+        var world = new MineWorld(new MineGame(save), save, 760, 560, 85);
+        world.Workers.Clear();
+        var random = new System.Random(85);
+        for (int i = 0; i < 600; ++i) world.PlaceGroundForTest(i % 5 + 1, random.Next(20, 740));
+        foreach (float size in new[] { 1f, 0.5f, 1.5f })
+        {
+            int beforeSize = world.GroundLayoutRevision;
+            bool resized = world.SizeMultiplier != size;
+            world.SetSize(size);
+            Check((world.GroundLayoutRevision != beforeSize) == resized, "尺寸变化未正确更新地面布局版本");
+            int beforeResize = world.GroundLayoutRevision;
+            float width = size == 0.5f ? 1280 : 760;
+            bool switched = world.Width != width;
+            world.Resize(width, 560);
+            Check((world.GroundLayoutRevision != beforeResize) == switched, "切屏未正确更新地面布局版本");
+            foreach (float cart in new[] { 0f, 0.5f, 1f })
+            {
+                int layout = world.GroundLayoutRevision;
+                world.MoveCart(cart);
+                Check(world.GroundLayoutRevision != layout, "移车没有通知地面几何失效");
+                layout = world.GroundLayoutRevision;
+                for (int i = 0; i < 48; ++i)
+                {
+                    float x = i < 3 ? world.CartX + (i - 1) * 84f : (float)random.NextDouble() * world.Width;
+                    var point = new Vector2(x, world.GroundY + (i % 5 - 2) * 0.31f * world.ChunkWidth);
+                    int before = world.Airborne.Count;
+                    bool hover = world.Pointer(point, false);
+                    var expected = FullGroundHit(world, point);
+                    Check(hover == (expected != null) && world.Airborne.Count == before &&
+                        world.Pointer(point, true) == hover && world.Airborne.Count == before + (hover ? 1 : 0) &&
+                        (!hover || world.Airborne[before] == expected), $"分区拾取与全扫不符，倍率 {size}，车位 {cart}，样本 {i}");
+                }
+                world.Advance(1f);
+                Check(world.GroundLayoutRevision == layout && world.Chunks.Count == world.Surface().Count &&
+                    world.Chunks.TrueForAll(c => c.Landing.Items[c.Slot].Active == c && world.Chunks[c.Index] == c),
+                    "局部取矿误改布局版本、残留遮挡对象或破坏分区索引");
+            }
         }
     }
 
-    /// <summary>先核对每块的库存及空间索引，再按横坐标排序比较落点，允许快照按前后层级重排。</summary>
+    /// <summary>保留原全量拾取规则作为对照。逆序遍历所有可见矿，图元命中优先于半径容错。</summary>
+    private static MineWorld.Chunk FullGroundHit(MineWorld world, Vector2 point)
+    {
+        var visible = world.Surface();
+        float radius = 17f * world.Scale;
+        MineWorld.Chunk hit = null;
+        for (int i = visible.Count - 1; i >= 0; --i)
+        {
+            var c = visible[i];
+            if (c.Fading) continue;
+            var delta = point - c.Position;
+            if (delta.sqrMagnitude > radius * radius) continue;
+            hit ??= c;
+            if (Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.y)) <= world.ChunkWidth * 0.5f) return c;
+        }
+        return hit;
+    }
+
+    /// <summary>先核对每块的库存及空间索引，再按横坐标排序比较落点。</summary>
     private static void CheckPositions(MineWorld world, List<float> positions, float shift = 0f)
     {
         Check(world.Chunks.Count == positions.Count && world.Airborne.Count == 0, "散矿重排时丢失或重复计数");
@@ -709,29 +859,23 @@ public sealed class MineRulesTests : MineStepInfoCfg
         }
     }
 
-    /// <summary>单块旧档保留原位，旧等距散矿及合堆在原处附近打散。保存后换种子重开，不重复迁移。</summary>
-    private static void MigrateDrops()
+    /// <summary>重开保留经营进度和车位，不带入地面、背层、已预订和回抛矿，也不折算金币。</summary>
+    private static void RestartEmpty()
     {
-        var single = new MineSaveBean();
-        single.stock.Add(new MineSaveBean.Stock { tier = 2, x = 0.321f, count = 1 });
-        CheckPositions(new MineWorld(new MineGame(single), single, 1280, 720, 14), new List<float> { 0.321f });
-        foreach (bool stacked in new[] { false, true })
-        {
-            var save = new MineSaveBean();
-            for (int i = 0; i < (stacked ? 1 : 12); ++i)
-            {
-                float x = (MineWorld.Inset + (18 + i) * MineWorld.ChunkSize) / 1280f;
-                save.stock.Add(new MineSaveBean.Stock { tier = 5, x = x, count = stacked ? 12 : 1 });
-            }
-            var world = new MineWorld(new MineGame(save), save, 1280, 720, 141);
-            Check(world.Chunks.Count == 12 && world.Chunks.TrueForAll(c => c.Tier == 5), "旧档散矿迁移改变了数量或矿级");
-            var positions = world.Chunks.ConvertAll(c => c.Position.x / world.Width);
-            Check(HasUnevenGaps(world.Chunks), stacked ? "旧档合堆没有打散" : "旧档仍按固定间距排列");
-            world.Snapshot(save);
-            Check(save.freeDropPositions && save.stock.Count == 12 && save.stock.TrueForAll(s => s.count == 1 && s.tier == 5),
-                "迁移后未按单块保存矿物");
-            CheckPositions(new MineWorld(new MineGame(save), save, 1280, 720, 22), positions);
-        }
+        var save = new MineSaveBean { gold = 137, cartPosition = 0.25f };
+        var game = new MineGame(save);
+        var world = new MineWorld(game, save, 1280, 720, 141);
+        for (int i = 0; i < 30; ++i) world.PlaceGroundForTest(2, 820f);
+        var visible = world.Surface();
+        var porter = world.Workers.Find(w => w.Porter);
+        var reserved = visible[0];
+        porter.Reserved = reserved;
+        reserved.Owner = porter;
+        Check(visible.Count == 12 && world.Pointer(visible[11].Position, true) && world.Airborne.Count == 1,
+            "重开用例没有同时保留在途、前景和背层库存");
+        VerifyRestart(world, game, save, 2, 30);
+        Check(game.Gold == 137 && porter.Reserved == reserved && reserved.Owner == porter && world.Airborne.Count == 1,
+            "新矿场影响了原矿场的预订、在途矿或余额");
     }
 
     /// <summary>按最小、默认和最大倍率验证散矿拾取半径，在左右两端按近、中、远距离回抛，确认从计数板下方入车。</summary>
@@ -742,12 +886,12 @@ public sealed class MineRulesTests : MineStepInfoCfg
         foreach (float offset in new[] { 96f, 346f, 910f, 1700f })
         {
             var save = new MineSaveBean { cartPosition = side, sizeMultiplier = size };
-            float x = (64f + offset) / 1920f;
-            save.stock.Add(new MineSaveBean.Stock { x = side == 0 ? x : 1f - x, count = 1, tier = 1 });
             var game = new MineGame(save);
             var world = new MineWorld(game, save, 1920, 1080, 71);
             world.Workers.Clear();
-            var chunk = world.Chunks[0];
+            float x = 64f + offset;
+            world.PlaceGroundForTest(1, side == 0 ? x : world.Width - x);
+            var chunk = world.Surface()[0];
             Check(world.Pointer(chunk.Position + Vector2.up * (13.6f * size - 0.1f), false) &&
                 !world.Pointer(chunk.Position + Vector2.up * (13.6f * size + 0.1f), false), "散矿拾取半径未跟随倍率");
             Check(world.Pointer(chunk.Position, true), "未能发起地面回抛");
@@ -763,7 +907,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
         }
     }
 
-    /// <summary>跟踪最前一块矿从点击处回抛，拖动车斗后核对轨迹、快照和单次入账。</summary>
+    /// <summary>跟踪最前一块矿从点击处回抛，拖动车斗后核对轨迹、重开和单次入账。</summary>
     private static void DeliverByClick(MineWorld world, MineGame game, MineSaveBean save)
     {
         int count = world.Chunks.Count;
@@ -794,7 +938,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
         Vector2 basket = new Vector2(world.CartX, 36f);
         Vector2 middle = (start + basket) * 0.5f;
         Check(Mathf.Abs(chunk.Position.x - middle.x) < 0.1f && chunk.Position.y > middle.y, "回抛未沿弧线追踪当前车斗");
-        VerifySnapshot(world, game, save, chunk.Tier, count);
+        VerifyRestart(world, game, save, chunk.Tier, count);
         world.Advance(chunk.Duration * 0.45f);
         Check(game.Gold == balance && receipts == 0 && world.Chunks.Contains(chunk), "抵达前提前出售矿石");
         world.Advance(0.2f);
@@ -804,6 +948,153 @@ public sealed class MineRulesTests : MineStepInfoCfg
             "单击一块矿应只扣除该块库存");
     }
 
+    #endregion
+
+    #region 地面寿命与淡出
+
+    /// <summary>精确跨过可拾取与淡出的边界，再以真实落矿验证两跳不计时、已拾取的在途矿照常出售。</summary>
+    private static void GroundExpiry()
+    {
+        Check(MineWorld.GroundLifetime == 60f && MineWorld.FadeDuration == 1f, "地面寿命应为落稳 60 秒后淡出 1 秒");
+        var save = new MineSaveBean();
+        var game = new MineGame(save);
+        var world = new MineWorld(game, save, 1280, 720, 151);
+        world.Workers.Clear();
+        int receipts = 0;
+        world.Collected += (_, _) => ++receipts;
+        world.PlaceGroundForTest(1, 200f);
+        var chunk = world.Surface()[0];
+        var column = chunk.Landing;
+        var porter = new MineWorld.Worker { Porter = true, Position = chunk.Position };
+        int before = world.GroundRevision;
+        // 1/32 秒能用二进制精确表示，避免把帧时长的累计舍入误差当成到期时差。
+        for (int i = 0; i < 60 * 32 - 1; ++i) world.Advance(1f / 32f);
+        Check(!chunk.Fading && chunk.Opacity == 1f && world.GroundRevision == before &&
+            world.Pointer(chunk.Position, false) && world.FindAvailable(porter) == chunk, "60 秒前提前淡出或无法拾取");
+        world.Advance(1f / 32f);
+        int fading = world.GroundRevision;
+        Check(fading != before && world.HasFadingGround && chunk.Fading && chunk.Opacity == 1f &&
+            !world.Pointer(chunk.Position, false) && !world.Pointer(chunk.Position, true) && world.FindAvailable(porter) == null,
+            "淡出首帧应仍完全可见，但禁止悬停、点击和预订");
+        for (int i = 1; i <= 3; ++i)
+        {
+            world.Advance(0.25f);
+            Check(world.GroundRevision == fading && world.Surface().Count == 1 && world.Surface()[0] == chunk &&
+                world.StockCount == 1 && world.ExpiredCount == 0 && Mathf.Abs(chunk.Opacity - (1f - i * 0.25f)) < 0.001f &&
+                !world.Pointer(chunk.Position, true) && world.FindAvailable(porter) == null, $"淡出第 {i} 个四分之一秒状态异常");
+        }
+        world.Advance(0.25f);
+        Check(world.GroundRevision != fading && !world.HasFadingGround && world.Surface().Count == 0 &&
+            world.StockCount == 0 && world.ExpiredCount == 1 && world.Chunks.Count == 0 && column.Items.Count == 0 &&
+            receipts == 0 && game.Gold == 0, "第 61 秒未清空地面记录，或错误触发收货");
+
+        ArrangeEdges(world);
+        var vein = world.Veins[1];
+        for (int hp = vein.Hp; hp > 0; --hp) world.Pointer(vein.Position, true);
+        var drop = world.Airborne[0];
+        world.Advance(drop.Duration + 0.2f);
+        Check(drop.State == MineWorld.Travel.Bouncing, "未进入落稳前的弹跳阶段");
+        world.Advance(0.15f);
+        world.Advance(59.8f);
+        Check(drop.State == MineWorld.Travel.Resting && !drop.Fading && world.Pointer(drop.Position, true),
+            "把下落或弹跳时间计入了地面寿命");
+        world.Advance(0.25f);
+        Check(drop.State == MineWorld.Travel.Flying && drop.Opacity == 1f && receipts == 0, "临近到期拾取导致回抛中途淡出或提前入账");
+        world.Advance(1f);
+        Check(receipts == 1 && game.Gold == game.OreValue(drop.Tier) && world.ExpiredCount == 1 && world.StockCount == 0,
+            "已拾取的矿块未按原价出售一次");
+    }
+
+    /// <summary>真实搬运路程超过地面寿命。超时仍保护预订，分别验证正常取走、人工抢收和被迫解锁。</summary>
+    private static void ReservedExpiry()
+    {
+        foreach (var action in new[] { "搬运", "抢收", "解锁" })
+        {
+            var save = new MineSaveBean();
+            save.levels[(int)Talent.RestTime] = 6;
+            var game = new MineGame(save);
+            float speed = game.Current(Talent.Speed);
+            var world = new MineWorld(game, save, speed * 65f + 700f, 720, 152);
+            world.Workers.RemoveAll(w => !w.Porter);
+            WaitForCrew(world);
+            var porter = world.Workers[0];
+            world.PlaceGroundForTest(3, 100f);
+            var target = world.Surface()[0];
+            world.Advance(0.25f);
+            // 让另一块同位矿盖住已锁定的目标。点击时应跳过正在淡出的上层。
+            bool overlap = action == "抢收";
+            if (overlap) world.PlaceGroundForTest(2, 100f);
+            world.Advance(overlap ? 60.5f : 64.75f);
+            Check(porter.Reserved == target && target.Owner == porter && !target.Fading && target.Opacity == 1f &&
+                world.StockCount == (overlap ? 2 : 1) && world.ExpiredCount == 0 && world.Pointer(target.Position, false),
+                "预订超时后矿块提前失效");
+            if (action == "解锁")
+            {
+                world.ReleaseReservation(porter);
+                Check(porter.Reserved == null && target.Owner == null && target.Fading && target.Opacity == 1f &&
+                    !world.Pointer(target.Position, true) && world.FindAvailable(porter) == null, "超时解锁后未立即进入淡出");
+                world.Advance(0.5f);
+                Check(porter.Reserved == null && world.StockCount == 1 && Mathf.Abs(target.Opacity - 0.5f) < 0.001f,
+                    "超时解锁后未从头淡出，或被搬运工再次预订");
+                world.Advance(0.5f);
+                Check(world.StockCount == 0 && world.ExpiredCount == 1 && game.Gold == 0, "超时解锁后未按期清除或产生收益");
+                continue;
+            }
+            if (overlap)
+            {
+                Check(world.Surface()[1].Fading && world.Pointer(target.Position, true) &&
+                    target.State == MineWorld.Travel.Flying && !target.Fading && !world.Pointer(target.Position, true),
+                    "同位淡出矿拦截了抢收或仍可拾取");
+            }
+            else
+            {
+                world.Advance(Mathf.Abs(porter.Position.x - target.TargetX) / speed + 0.2f);
+                Check(porter.Load == 1 && porter.Cargo == target.Tier, "搬运工未能取走超时预订矿");
+            }
+            Check(porter.Reserved == null && target.Owner == null && world.StockCount == (overlap ? 2 : 1) && game.Gold == 0,
+                $"{action}后未解除双向预订，或提前结算");
+            world.Advance(world.Width / speed + 1f);
+            Check(world.StockCount == 0 && world.ExpiredCount == (overlap ? 1 : 0) && game.Gold == game.OreValue(target.Tier),
+                $"{action}后超时预订矿未正确结算");
+        }
+    }
+
+    /// <summary>遮挡与重排不能重置落稳时间。背层在淡出中露出时沿用剩余时间，清理后保持新矿层级和索引。</summary>
+    private static void HiddenExpiry()
+    {
+        var save = new MineSaveBean();
+        var game = new MineGame(save);
+        var world = new MineWorld(game, save, 1280, 720, 153);
+        world.Workers.Clear();
+        for (int i = 0; i < 16; ++i) world.PlaceGroundForTest(1, 180f);
+        var reserved = world.Surface()[10];
+        var porter = new MineWorld.Worker { Porter = true, Reserved = reserved };
+        reserved.Owner = porter;
+        world.Advance(40f);
+        for (int i = 0; i < 12; ++i) world.PlaceGroundForTest(2, 180f);
+        world.MoveCart(0f);
+        world.Resize(960, 600);
+        world.SetSize(1.5f);
+        world.Advance(20.5f);
+        var visible = world.Surface();
+        Check(visible.Count == 12 && !world.HasFadingGround && visible.TrueForAll(c => c.Tier == 2 && !c.Fading) &&
+            world.StockCount == 28 && world.Chunks.Count == 13 && reserved.Owner == porter, "隐藏矿块干扰新矿显示或丢失预订");
+        world.ReleaseReservation(porter);
+        Check(world.Pointer(visible[11].Position, true), "背层淡出时无法拾取前景新矿");
+        var exposed = world.Surface()[0];
+        Check(world.HasFadingGround && exposed.Fading && Mathf.Abs(exposed.Opacity - 0.5f) < 0.001f,
+            "背层露出时重新计时或丢失淡出进度");
+        world.SetSize(0.5f);
+        world.Resize(1280, 720);
+        world.Advance(0.5f);
+        var last = world.Surface()[0];
+        Check(world.ExpiredCount == 15 && last.Tier == 1 && last.Fading && Mathf.Abs(last.Opacity - 0.5f) < 0.001f,
+            "隐藏预订矿解锁后未独立计算淡出时间，或过期背层未清除");
+        world.Advance(0.5f);
+        Check(world.ExpiredCount == 16 && world.StockCount == 11 && CountStock(world, 2) == 11 &&
+            world.Surface().Count == 11 && world.Chunks.TrueForAll(c => c.Landing.Items[c.Slot].Active == c && world.Chunks[c.Index] == c) &&
+            !world.HasFadingGround && game.Gold == game.OreValue(2), "同列过期后新矿数量、活跃索引或收入不符");
+    }
     #endregion
 
     #region 经营与扩容
@@ -942,7 +1233,8 @@ public sealed class MineRulesTests : MineStepInfoCfg
                 if (level == 6)
                 {
                     var miner = world.Workers[0];
-                    miner.Pause = MineWorld.PauseKind.Rest;
+                    if (branch == Talent.RestTime) miner.Pose = WorkerPose.WallReturn;
+                    else miner.Pause = MineWorld.PauseKind.Rest;
                     var porter = world.Workers[1];
                     porter.Pause = MineWorld.PauseKind.Stun;
                     porter.PauseTime = 0.6f;
@@ -950,7 +1242,8 @@ public sealed class MineRulesTests : MineStepInfoCfg
                 Check(game.Upgrade(Talent.Stun) && game.StunSeconds < stun && game.Upgrade(branch) &&
                     game.Current(branch) < value && game.NoBreaks == (level == 6), "员工研究数值或生效等级异常");
             }
-            Check(world.Workers.TrueForAll(w => w.Pause == MineWorld.PauseKind.None), "升级没有立即唤醒或缩短当前眩晕");
+            Check(world.Workers.TrueForAll(w => w.Pause == MineWorld.PauseKind.None && w.Pose != WorkerPose.WallReturn),
+                "升级没有立即解除回墙、休息或眩晕");
             long gold = game.Gold;
             Check(game.StunSeconds == 0.5f && game.Current(branch) == 0 && game.Redundant(other) &&
                 game.Cost(other) == 0 && !game.Upgrade(other) && game.Gold == gold &&
@@ -958,7 +1251,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
         }
     }
 
-    /// <summary>让两职分别完成一次真实开采或装货。固定种子覆盖休息、继续工作、唤醒和自然结束。</summary>
+    /// <summary>固定种子验证破矿后的回墙、顶边悬挂与装货休息，检查真实身体位置能点醒且完整保留休息时长。</summary>
     private static void RestAfterWork()
     {
         foreach (bool porter in new[] { false, true })
@@ -967,14 +1260,14 @@ public sealed class MineRulesTests : MineStepInfoCfg
             for (int seed = 0; seed < 64; ++seed)
             {
                 var save = new MineSaveBean();
-                if (porter) save.stock.Add(new MineSaveBean.Stock { x = 0.3f, count = 1, tier = 2 });
                 var game = new MineGame(save);
                 var world = new MineWorld(game, save, 1024, 600, seed);
+                if (porter) world.PlaceGroundForTest(2, 0.3f * world.Width);
                 ArrangeEdges(world);
                 world.Workers.RemoveAll(w => w.Porter != porter);
                 var w = world.Workers[0];
                 w.Waiting = false;
-                if (porter) w.Position = new Vector2(world.Chunks[0].Position.x, 4);
+                if (porter) w.Position = new Vector2(world.Surface()[0].Position.x, 4);
                 else
                 {
                     int side = seed % 3 - 1;
@@ -985,21 +1278,44 @@ public sealed class MineRulesTests : MineStepInfoCfg
                         new Vector2(side < 0 ? MineWorld.Wall : world.Width - MineWorld.Wall, v.Position.y - 0.66f * MineWorld.Body);
                     w.Swing = 0.99f;
                     world.Advance(0.02f);
-                    Check(!w.Resting && v.Hp == 1 && v.Owner == w, "未破矿就休息或释放目标");
+                    Check(!w.Resting && w.Pose != WorkerPose.WallReturn && v.Hp == 1 && v.Owner == w, "未破矿就休息或释放目标");
                     w.Swing = 0.99f;
                 }
                 world.Advance(0.02f);
                 Check(w.Reserved == null && w.Target == null && (porter ? w.Load == 1 && w.Cargo == 2 :
                     world.Chunks.Count == 1 && world.Veins.TrueForAll(v => v.Owner == null)), "完成工作后丢货或仍占用目标");
+                bool wall = !porter && seed % 3 != 1;
+                if (w.Pose == WorkerPose.WallReturn)
+                {
+                    Check(wall && !w.Resting && w.Phase == 0, "只有侧墙矿工休息前应收镐回墙");
+                    world.Advance(MineWorld.ReturnToWallTime * 0.5f);
+                    Check(!w.Resting && w.Target == null && Mathf.Abs(w.Phase - 0.5f) < 0.001f,
+                        "回墙中提前打盹或接单");
+                    world.Advance(MineWorld.ReturnToWallTime * 0.5f);
+                    Check(w.Resting && w.Pose == WorkerPose.WallClimb && w.PauseTime < 0.001f,
+                        "没有在贴墙后才开始休息");
+                }
                 if (!w.Resting) continue;
                 ++rested;
                 Vector2 p = w.Position;
                 var click = p + Vector2.up * MineWorld.Body * 0.5f;
+                // 等掉落物离开旧矿面再检查旧位置，避免命中空中矿块。
                 world.Advance(4.95f);
+                if (wall)
+                {
+                    Check(w.Pose == WorkerPose.WallClimb && w.Facing == seed % 3 - 1 && !world.Pointer(click, false),
+                        $"种子 {seed} 休息者仍在原矿点或朝向错误，姿势 {w.Pose}，朝向 {w.Facing}");
+                    click.x = w.Facing < 0 ? world.WorkerHeight * MineWorld.WallReach : world.Width - world.WorkerHeight * MineWorld.WallReach;
+                }
                 Check(w.Resting && w.Position == p && w.Load == (porter ? 1 : 0) && world.Pointer(click, false) &&
                     w.Resting && game.Gold == 0, "休息期间移位、丢货或悬停唤醒");
                 if (rested % 2 == 0)
-                    Check(world.Pointer(click, true) && !w.Resting && !world.Pointer(click, false), "点击未唤醒或命中未释放");
+                {
+                    var behind = world.Veins.Find(v => v.Contains(click));
+                    int hp = behind?.Hp ?? 0;
+                    Check(world.Pointer(click, true) && !w.Resting && world.Pointer(click, false) == (behind != null) &&
+                        (behind?.Hp ?? 0) == hp, "点击未唤醒、命中未释放或同时敲到了身后矿脉");
+                }
                 else
                     world.Advance(0.06f);
                 world.Advance(0.05f);
@@ -1020,10 +1336,10 @@ public sealed class MineRulesTests : MineStepInfoCfg
             {
                 save.levels[(int)Talent.Stun] = 6;
                 save.levels[(int)Talent.RestTime] = 6;
-                save.stock.Add(new MineSaveBean.Stock { tier = 1, x = 0.05f, count = 1 });
             }
             var game = new MineGame(save);
             var world = new MineWorld(game, save, 1280, 720, 211);
+            if (fast) world.PlaceGroundForTest(1, 0.05f * world.Width);
             ArrangeEdges(world);
             world.Workers.RemoveAll(w => !w.Porter);
             WaitForCrew(world);
@@ -1069,11 +1385,11 @@ public sealed class MineRulesTests : MineStepInfoCfg
     /// <summary>从前景只点走一块，另一块仍由原搬运工投递。按实际矿级验证库存、单次入账和底边约束。</summary>
     private static void VerifyCargo(bool overlap)
     {
-        var save = new MineSaveBean { porters = 2, freeDropPositions = true };
-        save.stock.Add(new MineSaveBean.Stock { tier = 1, count = 1, x = overlap ? 0.45f : 0.15f });
-        save.stock.Add(new MineSaveBean.Stock { tier = 2, count = 1, x = 0.45f });
+        var save = new MineSaveBean { porters = 2 };
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 1024, 600, 41);
+        world.PlaceGroundForTest(1, (overlap ? 0.45f : 0.15f) * world.Width);
+        world.PlaceGroundForTest(2, 0.45f * world.Width);
         world.Workers.RemoveAll(w => !w.Porter);
         var surface = world.Surface();
         Check(surface.Count == 2 && (surface[0].Position == surface[1].Position) == overlap, "预设的散矿位置或可见数量异常");
@@ -1091,7 +1407,8 @@ public sealed class MineRulesTests : MineStepInfoCfg
             world.Surface()[0] == cargo && cargo.Landing.Items[cargo.Slot].Active == cargo && carrier.Reserved == cargo &&
             cargo.Owner == carrier, "手动拾取提前入账或影响另一份预订");
         bool carried = false, thrown = false;
-        for (int frame = 0; frame < 600 && game.Gold <= picked; ++frame)
+        float timeout = (world.Width + 1366f) / game.Current(Talent.Speed) + MineGame.Seconds(game.Current(Talent.RestTime)) + 1f;
+        for (int frame = 0; frame < 30 * timeout && game.Gold <= picked; ++frame)
         {
             world.Advance(1f / 30f);
             Check(carrier.Position.y == 4f && other.Position.y == 4f, "搬运工起身后离开底边");
@@ -1100,69 +1417,124 @@ public sealed class MineRulesTests : MineStepInfoCfg
                 Check(carrier.Load == 1 && carrier.Cargo == cargo.Tier && carrier.Pose == WorkerPose.Carry &&
                     game.Gold == picked, "手动入账或搬运状态异常");
                 world.Resize(1366, 768);
-                VerifySnapshot(world, game, save, cargo.Tier, 1);
+                VerifyRestart(world, game, save, cargo.Tier, 1);
                 carried = true;
             }
             var flight = world.Airborne.Find(c => c.Tier == cargo.Tier && c.State == MineWorld.Travel.Flying);
             if (thrown || flight == null) continue;
             Check(carrier.Load == 0 && game.Gold == picked && !world.Pointer(flight.Position, true), "投掷中重复拾取或提前结算");
-            VerifySnapshot(world, game, save, cargo.Tier, 1);
+            VerifyRestart(world, game, save, cargo.Tier, 1);
             thrown = true;
         }
         Check(carried && thrown && game.Gold == picked + game.OreValue(cargo.Tier), "抛入矿车后金额不符");
-        world.Snapshot(save);
-        Check(save.stock.Count == 0, "入账后库存未清空");
+        Check(world.StockCount == 0, "入账后库存未清空");
     }
 
     /// <summary>最高级手套可以一次装入相邻和同位的五份散矿，途中不提前入账。</summary>
     private static void FillGloves()
     {
-        var save = new MineSaveBean { freeDropPositions = true };
+        var save = new MineSaveBean();
         save.levels[(int)Talent.RestChance] = 6;
         save.levels[(int)Talent.Glove] = 5;
-        foreach (float x in new[] { 410f, 412.4f, 433f, 433f, 455.6f })
-            save.stock.Add(new MineSaveBean.Stock { tier = 3, count = 1, x = x / 1024f });
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 1024, 600, 23);
+        foreach (float x in new[] { 410f, 412.4f, 433f, 433f, 455.6f }) world.PlaceGroundForTest(3, x);
         world.Workers.RemoveAll(w => !w.Porter);
         var carrier = world.Workers.Find(w => w.Porter);
         WaitForCrew(world);
-        for (int i = 0; i < 240 && carrier.Load < 5; ++i) world.Advance(1f / 30f);
+        float timeout = world.Width / game.Current(Talent.Speed) + 1f;
+        for (int i = 0; i < 30 * timeout && carrier.Load < 5; ++i) world.Advance(1f / 30f);
         Check(carrier.Load == 5 && world.Chunks.Count == 0 && game.Gold == 0, "五级手套应能一趟收完五块散矿");
-        VerifySnapshot(world, game, save, 3, 5);
+        VerifyRestart(world, game, save, 3, 5);
+        CheckPorterSearch();
+    }
+
+    /// <summary>分区寻矿必须和原来的全前景倒序扫描选中同一个对象，包括同位、跨列等距与手捡释放。</summary>
+    private static void CheckPorterSearch()
+    {
+        var save = new MineSaveBean();
+        var world = new MineWorld(new MineGame(save), save, 1024, 600, 74);
+        var random = new System.Random(74);
+        for (int i = 0; i < 600; ++i) world.PlaceGroundForTest(random.Next(1, 6), random.Next(30, 401));
+        foreach (float x in new[] { 470f, 554f, 554f }) world.PlaceGroundForTest(2, x);
+        var porter = new MineWorld.Worker { Porter = true, Cargo = 2, Position = new Vector2(512f, 4f) };
+        var visible = world.Surface();
+        var front = visible[visible.Count - 1];
+        Check(world.FindAvailable(porter) == front, "跨列等距时未优先取右列最前的矿块");
+        porter.Load = 1;
+        Check(world.FindAvailable(porter) == null, "恰好相距 42 像素时不应补货");
+        porter.Position.x += 0.25f;
+        var other = new MineWorld.Worker { Porter = true, Reserved = front };
+        front.Owner = other;
+        Check(world.FindAvailable(porter) == visible[visible.Count - 2], "预订后未改取同位的下一块");
+        front.Owner = null;
+        other.Reserved = null;
+        Check(world.FindAvailable(porter) == front, "释放预订后未立即恢复可选状态");
+        Check(world.Pointer(front.Position, true) && world.FindAvailable(porter) != front, "手动拾取后仍选中了回抛中的矿块");
+
+        foreach (float size in new[] { 0.5f, 1.5f, 1f })
+        {
+            world.SetSize(size);
+            world.Resize(size == 1.5f ? 1920 : 1024, 600);
+            foreach (float cart in new[] { 0.2f, 0.201f, 0f, 1f, 0.5f })
+            {
+                world.MoveCart(cart);
+                for (int i = 0; i < 128; ++i)
+                {
+                    porter.Position.x = i == 0 ? world.CartX : (float)random.NextDouble() * world.Width;
+                    porter.Load = i % 2;
+                    porter.Cargo = random.Next(1, 6);
+                    var actual = world.FindAvailable(porter);
+                    MineWorld.Chunk expected = null;
+                    float nearest = porter.Load == 0 ? float.MaxValue : 42f;
+                    visible = world.Surface();
+                    for (int j = visible.Count - 1; j >= 0; --j)
+                    {
+                        var c = visible[j];
+                        if (c.Fading || c.Owner != null || porter.Load > 0 && c.Tier != porter.Cargo) continue;
+                        float distance = Mathf.Abs(porter.Position.x - c.TargetX);
+                        if (distance >= nearest) continue;
+                        nearest = distance;
+                        expected = c;
+                    }
+                    Check(actual == expected, $"分区寻矿与全量扫描不符，倍率 {size}，车位 {cart}，样本 {i}");
+                }
+            }
+        }
     }
 
     /// <summary>取走两块互相遮叠的矿后再移车，检查追车和货物离手后的入账位置。</summary>
     private static void MoveBase()
     {
-        var save = new MineSaveBean { cartPosition = 0f, freeDropPositions = true };
+        var save = new MineSaveBean { cartPosition = 0f };
         save.levels[(int)Talent.RestTime] = 6;
-        save.stock.Add(new MineSaveBean.Stock { tier = 2, count = 1, x = 0.35f });
-        save.stock.Add(new MineSaveBean.Stock { tier = 2, count = 1, x = 0.36f });
         save.levels[(int)Talent.Glove] = 2;
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 1024, 600, 47);
+        world.PlaceGroundForTest(2, 0.35f * world.Width);
+        world.PlaceGroundForTest(2, 0.36f * world.Width);
         world.Workers.RemoveAll(w => !w.Porter);
         var porter = world.Workers[0];
         WaitForCrew(world);
         Check(world.CartX == 64f && porter.Position.x > world.CartX, "左侧基地未生效");
         Check(world.Chunks.Count == 2 && Mathf.Abs(world.Chunks[0].Position.x - world.Chunks[1].Position.x) < world.ChunkWidth,
             "搬运前相邻矿块发生避让");
-        for (int i = 0; i < 240 && porter.Throw <= 0f; ++i) world.Advance(1f / 30f);
+        float timeout = world.Width / game.Current(Talent.Speed) + 1f;
+        for (int i = 0; i < 30 * timeout && porter.Throw <= 0f; ++i) world.Advance(1f / 30f);
         Check(porter.Throw > 0f && porter.Load == 2 && porter.Facing == -1, "搬运工没有面朝左侧车斗");
         world.MoveCart(2f);
         world.Advance(0.1f);
         Check(world.CartX == 960f && porter.Throw == 0 && porter.Facing == 1 && porter.Load == 2, "矿车移远后未中止前摇并追车");
-        for (int i = 0; i < 300 && world.Airborne.Count == 0; ++i) world.Advance(1f / 30f);
+        for (int i = 0; i < 30 * timeout && world.Airborne.Count == 0; ++i) world.Advance(1f / 30f);
         Check(world.Airborne.Count == 2 && game.Gold == 0, "手中两块矿应分开投掷");
         world.MoveCart(0.25f);
-        VerifySnapshot(world, game, save, 2, 2);
+        VerifyRestart(world, game, save, 2, 2);
         float soldAt = -1;
         world.Collected += (position, _) => soldAt = position.x;
         world.Advance(1f);
         Check(soldAt == world.CartX && game.Gold == 2 * game.OreValue(2), "车斗移动后入账位置或金额不符");
         world.Resize(1280, 720);
-        Check(world.CartX == 352f && save.cartPosition == 0.25f, "基地位置未正确归一化");
+        Check(world.CartX == 352f && world.CartPosition == 0.25f, "基地位置未正确归一化");
     }
 
     /// <summary>用虚拟显示器验证选屏、热拔插、出场相位与在途库存，不移动编辑器窗口。</summary>
@@ -1222,13 +1594,14 @@ public sealed class MineRulesTests : MineStepInfoCfg
         Check(DesktopDisplays.Select(screens, "", IntPtr.Zero, false) == -1, "暂时没有屏幕应跳过切换");
     }
 
-    /// <summary>超大旧档分批恢复，反复缩放和重开不重复展开，只有抵达时才减少一块。</summary>
-    private static void RestoreLegacy()
+    /// <summary>反复缩放密集库存，只有回抛抵达产生收益。整批过期时只能预订新矿，并保留它的真实位置。</summary>
+    private static void DenseStock()
     {
         var save = new MineSaveBean();
-        save.stock.Add(new MineSaveBean.Stock { tier = 1, count = int.MaxValue, x = 0.3f });
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 1024, 600, 49);
+        const int total = 12000;
+        for (int i = 0; i < total; ++i) world.PlaceGroundForTest(1, 40f + i * 17 % 720);
         world.Workers.Clear();
         Check(world.Surface().Count < 1024 && world.Pointer(world.Surface()[0].Position, true), "密集散矿的显示或点击错误");
         var first = world.Surface()[0];
@@ -1242,32 +1615,32 @@ public sealed class MineRulesTests : MineStepInfoCfg
         Check(first.Landing.Items[first.Slot].Active == first && first.Position == spot &&
             world.Chunks.TrueForAll(c => c.Landing == null || c.Landing.Items[c.Slot].Active == c && c.Landing.Incoming == 0),
             "往返缩放导致散矿位置或列内索引异常");
-        world.Snapshot(save);
-        long left = 0;
-        foreach (var item in save.stock) left += item.count;
-        Check(left == int.MaxValue && game.Gold == 0 && world.Airborne.Count == 1, "大额库存回抛期间矿块总量不符");
+        VerifyRestart(world, game, save, 1, total);
+        Check(game.Gold == 0 && world.Airborne.Count == 1, "密集库存回抛提前入账");
         world.Advance(1f);
-        world.Snapshot(save);
-        left = 0;
-        foreach (var item in save.stock) left += item.count;
-        Check(left == int.MaxValue - 1L && game.Gold == game.OreValue(1), "大额库存入账后矿块总量不符");
-        int entries = save.stock.Count;
-        var reopened = new MineWorld(new MineGame(save), save, 1024, 600, 50);
-        reopened.Snapshot(save);
-        Check(reopened.StockCount == left && entries == 8193 && save.stock.Count == entries, "反复读档重复展开旧矿堆");
+        Check(world.StockCount == total - 1 && CountStock(world, 1) == total - 1 && game.Gold == game.OreValue(1),
+            "密集库存入账后矿块总量不符");
+        world.Advance(59.5f);
+        world.PlaceGroundForTest(2, 820f);
+        var porter = new MineWorld.Worker { Porter = true, Position = spot };
+        Check(world.Surface().Count > 12 && world.HasFadingGround && world.StockCount == total &&
+            world.FindAvailable(porter)?.Tier == 2, "密集分区寻矿未跳过脚下淡出块");
+        world.Advance(0.5f);
+        Check(world.StockCount == 1 && world.ExpiredCount == total - 1 && CountStock(world, 2) == 1 &&
+            world.Chunks.Count == 1 && Mathf.Abs(world.Chunks[0].Position.x - 820f) < 0.01f &&
+            game.Gold == game.OreValue(1), "批量过期误删新矿、遗漏背层或多次发钱");
     }
 
-    /// <summary>长档完整恢复同位异级矿。移车后保留被盖住的预订，缩放、重开与逐块拾取保持原层级。</summary>
+    /// <summary>同位异级矿按层级堆放。移车后保留被盖住的预订，缩放与逐块拾取保持原层级。</summary>
     private static void CompactStock()
     {
         const int left = 9000, total = left + 20;
-        var save = new MineSaveBean { cartPosition = 0.5f, freeDropPositions = true };
-        for (int i = 0; i < total; ++i)
-            save.stock.Add(new MineSaveBean.Stock { tier = i % 5 + 1, x = (i < left ? 290f : 468f) / 760f, count = 1 });
+        var save = new MineSaveBean { cartPosition = 0.5f };
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 760, 560, 50);
+        for (int i = 0; i < total; ++i) world.PlaceGroundForTest(i % 5 + 1, i < left ? 290f : 468f);
         var visible = world.Surface();
-        Check(visible.Count == 24 && world.Chunks.Count == 24 && world.StockCount == total, "长档前景截断或隐藏库存仍占用完整对象");
+        Check(visible.Count == 24 && world.Chunks.Count == 24 && world.StockCount == total, "前景截断或隐藏库存仍占用完整对象");
         var front = visible[11];
         var porter = world.Workers.Find(w => w.Porter);
         porter.Reserved = front;
@@ -1281,56 +1654,86 @@ public sealed class MineRulesTests : MineStepInfoCfg
         world.Resize(760, 560);
         world.SetSize(1f);
         world.MoveCart(0.5f);
-        world.Snapshot(save);
-        Check(save.stock.Count == total && world.Surface().Count == 24 && world.Surface()[11] == front &&
+        Check(front.Landing.Items.Count == total && world.Surface().Count == 24 && world.Surface()[11] == front &&
             front.Landing.Items[front.Slot].Active == front && front.Owner == porter, "改变尺寸后前景或预订错位");
         for (int i = 0; i < total; ++i)
         {
-            var item = save.stock[i];
-            Check(item.count == 1 && item.tier == i % 5 + 1 && Mathf.Abs(item.x * 760f - (i < left ? 290f : 468f)) < 0.01f,
-                $"长档第 {i} 块矿的层级、数量、等级或位置发生变化");
+            var item = front.Landing.Items[i];
+            float lane = (i < left ? 290f : 468f - 168f) / (world.Width - 168f);
+            Check(item.Tier == i % 5 + 1 && Mathf.Approximately(item.Lane, lane),
+                $"第 {i} 块矿的层级、矿级或位置发生变化");
         }
-        var restored = new MineWorld(new MineGame(save), save, 760, 560, 51);
-        Check(restored.StockCount == total && restored.Chunks.Count == 24 && restored.Surface()[11].Tier == 5,
-            "重开长档没有恢复完整库存和原前景");
-        restored.Workers.RemoveAll(w => !w.Porter);
-        WaitForCrew(restored);
-        var carrier = restored.Workers[0];
-        var target = restored.Surface()[11];
-        restored.MoveCart(1f);
-        Check(carrier.Reserved == target && !restored.Surface().Contains(target) && target.Owner == carrier,
+
+        var other = new MineWorld(new MineGame(save), save, 760, 560, 51);
+        for (int i = 0; i < total; ++i) other.PlaceGroundForTest(i % 5 + 1, i < left ? 290f : 468f);
+        other.Workers.RemoveAll(w => !w.Porter);
+        WaitForCrew(other);
+        var carrier = other.Workers[0];
+        var target = other.Surface()[11];
+        other.MoveCart(1f);
+        Check(carrier.Reserved == target && !other.Surface().Contains(target) && target.Owner == carrier,
             "接单后拖车隐藏目标时丢失预订");
-        for (int frame = 0; frame < 180 && carrier.Load == 0; ++frame) restored.Advance(1f / 60f);
+        float timeout = other.Width / game.Current(Talent.Speed) + 1f;
+        for (int frame = 0; frame < 60 * timeout && carrier.Load == 0; ++frame) other.Advance(1f / 60f);
         Check(carrier.Load == 1 && carrier.Cargo == target.Tier && carrier.Reserved == null && target.Owner == null &&
-            !restored.Chunks.Contains(target) && restored.StockCount == total, "搬运工未能取走被盖住的原预订矿");
+            !other.Chunks.Contains(target) && other.StockCount == total, "搬运工未能取走被盖住的原预订矿");
 
         Check(world.Pointer(front.Position, true) && world.Airborne[0] == front && porter.Reserved == null &&
             front.Owner == null && world.StockCount == total && world.Surface()[11].Tier == 4 &&
             world.Surface()[0].Tier == (left - 13) % 5 + 1, "取走预订矿块后背层没有按原顺序补位");
         world.Workers.Clear();
         world.Advance(1f);
-        world.Snapshot(save);
-        Check(world.StockCount == total - 1 && save.stock.Count == total - 1 && game.Gold == game.OreValue(5),
+        Check(world.StockCount == total - 1 && world.Surface()[0].Landing.Items.Count == total - 1 && game.Gold == game.OreValue(5),
             "紧凑库存回抛结算未准确减少一块");
     }
 
-    /// <summary>连续拍摄两次快照，在另一分辨率恢复，确认员工重新排队且在途库存只恢复一次。</summary>
-    private static void VerifySnapshot(MineWorld world, MineGame game, MineSaveBean save, int tier, int count)
+    /// <summary>独立清点局内地面、在途和手持矿，覆盖每个非空分区中的全部背层记录。</summary>
+    private static long CountStock(MineWorld world, int tier)
     {
-        long balance = game.Gold;
-        world.Snapshot(save);
-        world.Snapshot(save);
-        var restored = new MineWorld(new MineGame(save), save, 960, 540, 43);
-        Check(restored.Chunks.Count == count && game.Gold == balance, "恢复时库存数量或余额发生变化");
-        Check(restored.CartPosition == world.CartPosition, "读档后基地位置偏移");
-        Check(restored.Workers.Count == game.Miners + game.Porters && restored.Workers.TrueForAll(w => w.Entering),
-            "读档后员工未全部重新排队");
-        Check(restored.Airborne.Count == 0 && restored.Chunks.TrueForAll(c =>
-            c.State == MineWorld.Travel.Resting && c.Tier == tier && c.Owner == null), "恢复后散矿状态错误");
+        long count = 0;
+        var seen = new HashSet<MineWorld.Column>();
+        foreach (var c in world.Surface())
+        {
+            if (!seen.Add(c.Landing)) continue;
+            foreach (var item in c.Landing.Items)
+            {
+                Check(item.Tier == tier && item.Lane >= 0f && item.Lane <= 1f, "地面库存等级或落点异常");
+                ++count;
+            }
+        }
+        foreach (var c in world.Airborne)
+        {
+            Check(c.Tier == tier && c.TargetX >= 0f && c.TargetX <= world.Width, "空中库存等级或位置异常");
+            ++count;
+        }
+        foreach (var w in world.Workers)
+        {
+            if (w.Load == 0) continue;
+            Check(w.Load > 0 && w.Cargo == tier && w.Position.x >= 0f && w.Position.x <= world.Width, "手持库存异常");
+            count += w.Load;
+        }
+        return count;
     }
 
-    /// <summary>固定种子模拟满级挂机，交替缩放，每分钟独立核对挖出量、库存和已售金额。</summary>
-    private static long IdleHour()
+    /// <summary>同一经营进度在另一画布重新进场，所有未售矿均不继承或补钱，原局仍可正常结算。</summary>
+    private static void VerifyRestart(MineWorld world, MineGame game, MineSaveBean save, int tier, int count)
+    {
+        long balance = game.Gold;
+        Check(world.StockCount == count && CountStock(world, tier) == count, "重开前局内库存异常");
+        var next = new MineGame(save);
+        var reopened = new MineWorld(next, save, 960, 540, 43);
+        Check(reopened.StockCount == 0 && reopened.Chunks.Count == 0 && reopened.Surface().Count == 0 &&
+            reopened.Airborne.Count == 0 && next.Gold == balance, "重开后残留未售矿或补发金币");
+        Check(reopened.CartPosition == save.cartPosition && reopened.SizeMultiplier == game.SizeMultiplier,
+            "读档后基地位置或矿场倍率偏移");
+        Check(reopened.Workers.Count == game.Miners + game.Porters &&
+            reopened.Workers.TrueForAll(w => w.Waiting && w.Load == 0 && w.Cargo == 0 && w.Reserved == null),
+            "读档后员工未全部空手重新排队");
+        Check(world.StockCount == count && game.Gold == balance, "另一矿场影响了原局库存或余额");
+    }
+
+    /// <summary>固定种子模拟满级挂机，交替缩放，每分钟独立核对挖出量、库存、过期清除和已售金额。</summary>
+    private static (long produced, long expired) IdleHour()
     {
         var save = new MineSaveBean { miners = 10, porters = 10 };
         Array.Fill(save.levels, 99);
@@ -1351,17 +1754,13 @@ public sealed class MineRulesTests : MineStepInfoCfg
             long previous = collected;
             world.Advance(60f);
             Check(collected > previous && collected == game.Gold, $"挂机第 {minute} 分钟未正常结算");
-            world.Snapshot(save);
-            long unsold = 0;
-            foreach (var item in save.stock)
-            {
-                Check(item.tier == tier && item.count > 0 && item.x >= 0 && item.x <= 1, "库存等级、数量或位置异常");
-                unsold += item.count;
-            }
-            Check(world.StockCount == unsold && (produced - unsold) * game.OreValue(tier) == collected,
-                $"挂机第 {minute} 分钟矿块总量不守恒");
+            long unsold = CountStock(world, tier);
+            long price = game.OreValue(tier);
+            Check(world.StockCount == unsold && collected % price == 0 &&
+                produced == unsold + world.ExpiredCount + collected / price,
+                $"挂机第 {minute} 分钟产出 {produced}，库存 {unsold}，过期 {world.ExpiredCount}，入账 {collected}，单价 {price}，总量不守恒");
         }
-        return produced;
+        return (produced, world.ExpiredCount);
     }
 
     #endregion

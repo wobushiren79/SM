@@ -1,0 +1,475 @@
+using System;
+using System.Reflection;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Animations;
+using UnityEngine.Playables;
+using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
+
+/// <summary>独立预览两职满编时的网格、动作采样与装备实例化，不创建矿场或接触存档。</summary>
+public static class MineWorkerTests
+{
+    #region 编辑态入口
+    private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+
+    /// <summary>用实际预制体检查模型预算、同位遮挡、独立和分组动画、双墙休息、关键帧及两条装备绘制路径。</summary>
+    public static string Run()
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("请在编辑态验证工人");
+        var source = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/LoadResources/Characters/Worker/Worker.prefab");
+        var shader = LoadResourcesUtil.SyncLoadData<Shader>("MineGear");
+        if (!shader || !shader.isSupported) throw new InvalidOperationException("缺少可用的装备着色器");
+        foreach (var message in ShaderUtil.GetShaderMessages(shader))
+            if (message.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
+                throw new InvalidOperationException(message.message);
+        var preview = EditorSceneManager.NewPreviewScene();
+        var workers = new WorkerRig[20];
+        GameObject root = null;
+        bool asyncCompilation = ShaderUtil.allowAsyncCompilation;
+        try
+        {
+            ShaderUtil.allowAsyncCompilation = false;
+            root = EditorUtility.CreateGameObjectWithHideFlags("工人预览", HideFlags.HideAndDontSave);
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, preview);
+            for (int i = 0; i < workers.Length; ++i)
+            {
+                var model = Object.Instantiate(source, root.transform, false);
+                model.transform.localScale = Vector3.one * (49.6f / (100f * WorkerRig.Height));
+                workers[i] = model.AddComponent<WorkerRig>();
+                workers[i].Pose(WorkerPose.Idle, 1, 0, i < 10 ? 5 : -5, 0);
+            }
+            int triangles = CheckModels(root, source);
+            CheckSampling(workers[0], 0);
+            CheckSampling(workers[11], 11);
+            CheckWallRest(workers[2]);
+            string gpu = "设备不支持实例化";
+            if (SystemInfo.supportsInstancing)
+            {
+                var helmet = workers[1].transform.Find("Rig/Hips/Spine/Head/Helmet");
+                CheckInstancing(helmet.GetComponent<MeshFilter>().sharedMesh, helmet.GetComponent<MeshRenderer>().sharedMaterial);
+                gpu = "普通绘制与实例化像素一致";
+            }
+            CheckDepth(workers);
+            CheckAnimationGroups(source, root.transform);
+            return $"满编待机 {triangles} 面、90 个单槽模型。三种尺寸同位分层正常。60 帧稳定采样 30 次，独立与分组骨骼一致，动画图已释放。脚步、转向、落镐、双墙休息和离手正常，{gpu}。";
+        }
+        finally
+        {
+            ShaderUtil.allowAsyncCompilation = asyncCompilation;
+            var release = typeof(WorkerRig).GetMethod("OnDestroy", Private);
+            foreach (var worker in workers)
+                if (worker) release.Invoke(worker, null);
+            if (root) Object.DestroyImmediate(root);
+            EditorSceneManager.ClosePreviewScene(preview);
+        }
+    }
+
+    /// <summary>检查两职各十人共用轻量身体、发型和装备材质。原模型仍能从预制体取得。</summary>
+    private static int CheckModels(GameObject root, GameObject source)
+    {
+        var original = source.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh;
+        var body = LoadResourcesUtil.SyncLoadData<Mesh>("MineWorkerBody");
+        var hair = LoadResourcesUtil.SyncLoadData<Mesh>("MineWorkerHair");
+        if (!body || !hair || body == original || body.bindposeCount != original.bindposeCount ||
+            body.uv2.Length != body.vertexCount || body.colors32.Length != body.vertexCount ||
+            body.boneWeights.Length != body.vertexCount)
+            throw new InvalidOperationException("网格未独立生成或表情、描边、骨骼数据丢失");
+        var renderers = root.GetComponentsInChildren<Renderer>();
+        int triangles = 0, skins = 0, hairstyles = 0;
+        var shared = new System.Collections.Generic.Dictionary<Mesh, Material>();
+        foreach (var renderer in renderers)
+        {
+            Mesh mesh;
+            if (renderer is SkinnedMeshRenderer skin)
+            {
+                mesh = skin.sharedMesh;
+                if (mesh != body || skin.quality != SkinQuality.Bone4) throw new InvalidOperationException("身体蒙皮异常");
+                ++skins;
+            }
+            else mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
+            if (mesh == hair) ++hairstyles;
+            if (mesh.subMeshCount != 1 || renderer.sharedMaterials.Length != 1 ||
+                shared.TryGetValue(mesh, out var material) && material != renderer.sharedMaterial)
+                throw new InvalidOperationException($"{renderer.name} 未复用同档单槽材质");
+            shared[mesh] = renderer.sharedMaterial;
+            triangles += (int)mesh.GetIndexCount(0) / 3;
+        }
+        if (renderers.Length != 90 || skins != 20 || hairstyles != 20 || shared.Count != 6 || triangles > 150000)
+            throw new InvalidOperationException($"满编待机模型异常，{renderers.Length} 个模型，{shared.Count} 种网格，{triangles} 面");
+        return triangles;
+    }
+    #endregion
+
+    #region 采样
+    /// <summary>全员共用同一脚底坐标，核对缩放和转向前后每人的身体、装备、货物与停工标记均在相邻工人之前。</summary>
+    private static void CheckDepth(WorkerRig[] workers)
+    {
+        var feet = new Vector2(240, 110);
+        var depths = new float[workers.Length];
+        foreach (float size in new[] { 1f, MineGame.MaxSize, MineGame.MinSize })
+        {
+            float previousBack = float.NegativeInfinity;
+            for (int i = 0; i < workers.Length; i++)
+            {
+                bool porter = i >= workers.Length / 2;
+                var state = new MineWorld.Worker
+                {
+                    Position = feet, Waiting = false, Porter = porter, Facing = (i % 2 == 0 ? 1 : -1) * (size > 1f ? -1 : 1),
+                    Pose = porter ? WorkerPose.Carry : i % 2 == 0 ? WorkerPose.CeilingMine : WorkerPose.WallMine,
+                    Cargo = porter ? 5 : 0, Phase = 1f,
+                    Pause = i % 4 == 0 ? MineWorld.PauseKind.Rest : MineWorld.PauseKind.None
+                };
+                var rig = workers[i];
+                rig.transform.localScale = Vector3.one * (MineWorld.Body * size / (100f * WorkerRig.Height));
+                rig.Present(state, i, porter ? -5 : 5, 0, true);
+                Vector3 position = rig.transform.localPosition;
+                if (size == 1f) depths[i] = position.z;
+                if ((Vector2)position != feet * 0.01f || position.z != depths[i])
+                    throw new InvalidOperationException($"工人 {i} 缩放或转向时改变了脚底位置或深度");
+
+                float back = float.NegativeInfinity;
+                foreach (var renderer in rig.GetComponentsInChildren<Renderer>())
+                {
+                    if (!renderer.enabled) continue;
+                    var bounds = renderer.bounds;
+                    if (bounds.min.z <= previousBack)
+                        throw new InvalidOperationException($"倍率 {size} 下工人 {i} 的 {renderer.name} 穿入前一名工人");
+                    back = Mathf.Max(back, bounds.max.z);
+                }
+                previousBack = back;
+            }
+        }
+    }
+
+    /// <summary>脚底寻路坐标不动，骨架从矿沿支撑点移回两侧墙面，休息与复工都不能弹回矿点。</summary>
+    private static void CheckWallRest(WorkerRig worker)
+    {
+        var rig = worker.transform.Find("Rig");
+        float mine = WorkerRig.MineOffset * worker.transform.lossyScale.x;
+        float wall = (MineWorld.Wall - MineWorld.Body * MineWorld.WallReach) * 0.01f;
+        foreach (int side in new[] { -1, 1 })
+        {
+            worker.Pose(WorkerPose.WallMine, side, 1, 5, 0);
+            Vector3 hit = rig.position;
+            if (Mathf.Abs((hit.x - worker.transform.position.x) * side - mine) > 0.0001f)
+                throw new InvalidOperationException($"侧墙 {side} 落镐时未落在矿沿支撑点");
+            // 满级镐尖应击中矿体，远脚抵住下沿。两者都按屏幕边缘量，不依赖骨架偏移常量。
+            string far = side < 0 ? "R" : "L";
+            var tip = worker.transform.Find("Pick").TransformPoint(0.475f, 0.496f, 0);
+            var toe = rig.Find($"Hips/Thigh.{far}/Shin.{far}/Foot.{far}").TransformPoint(0, 0.1f, 0);
+            float edge = worker.transform.position.x + side * MineWorld.Wall * 0.01f;
+            float depth = (edge - tip.x) * side;
+            float center = worker.transform.position.y + 0.66f * MineWorld.Body * 0.01f;
+            if (depth < 0f || depth > 0.12f || Mathf.Abs(tip.y - center) > 0.05f || (edge - toe.x) * side > 0.27f)
+                throw new InvalidOperationException($"侧墙 {side} 镐尖或落脚点偏离矿体");
+            worker.Pose(WorkerPose.WallReturn, side, 0, 5, 0);
+            if (Vector3.Distance(hit, rig.position) > 0.0001f) throw new InvalidOperationException("收镐首帧跳位");
+            worker.Pose(WorkerPose.WallReturn, side, 0.5f, 5, 0);
+            if (Mathf.Abs((rig.position.x - hit.x) * side - (wall - mine) * 0.5f) > 0.001f)
+                throw new InvalidOperationException("侧挖破矿后没有向墙面横移");
+            worker.Pose(WorkerPose.WallReturn, side, 1, 5, 0);
+            Vector3 resting = rig.position;
+            if (Mathf.Abs((resting.x - worker.transform.position.x) * side - wall) > 0.001f)
+                throw new InvalidOperationException($"侧墙 {side} 收镐末帧未贴墙");
+            foreach (float elapsed in new[] { 0f, 0.3f, 1f, 4.9f })
+            {
+                worker.Pose(WorkerPose.WallClimb, side, 0, 5, 0, true, false, elapsed);
+                if (Vector3.Distance(resting, rig.position) > 0.0001f)
+                    throw new InvalidOperationException($"侧墙 {side} 休息时未贴墙");
+            }
+            worker.Pose(WorkerPose.WallDescend, side, 0.02f, 5, 0);
+            if (Vector3.Distance(resting, rig.position) > 0.0001f) throw new InvalidOperationException("醒来后离墙跳位");
+        }
+    }
+
+    /// <summary>在预览实例上接入原控制器，实际推进 60 Hz 根位移，观察错开的关节更新与强制刷新。</summary>
+    private static void CheckSampling(WorkerRig rig, int index)
+    {
+        typeof(WorkerRig).GetMethod("BindController", Private).Invoke(rig, null);
+        var phase = typeof(WorkerRig).GetField("phase", Private);
+        var foot = rig.transform.Find("Rig/Hips/Thigh.L/Shin.L/Foot.L");
+        var state = new MineWorld.Worker { Facing = 1, Pose = WorkerPose.Walk };
+        int level = index == 0 ? 5 : -5;
+        const float dt = 1f / 60f;
+        int updates = 0;
+        float previous = 0, travel = 0;
+        var start = foot.localPosition;
+        for (int i = 0; i <= 60; i++)
+        {
+            state.Position.x = i;
+            state.Phase = i / 70f;
+            rig.Present(state, index, level, dt, false);
+            float sampled = (float)phase.GetValue(rig);
+            if (sampled != previous) updates++;
+            previous = sampled;
+            travel = Mathf.Max(travel, Vector3.Distance(start, foot.localPosition));
+            if (!Mathf.Approximately(rig.transform.localPosition.x, i * 0.01f))
+                throw new InvalidOperationException("根位移跟随骨骼一起降频");
+        }
+        if (updates != 30 || travel < 0.00001f)
+            throw new InvalidOperationException($"工人 {index} 动作采样异常，60 帧刷新 {updates} 次，脚部位移 {travel}");
+        state.Facing = -1;
+        state.Pose = index == 0 ? WorkerPose.WallMine : WorkerPose.Throw;
+        state.Phase = 0.95f;
+        state.Cargo = index == 0 ? 0 : 5;
+        rig.Present(state, index, level, 0, false);
+        if ((float)phase.GetValue(rig) != state.Phase || index != 0 && !rig.transform.Find("Ore").gameObject.activeSelf)
+            throw new InvalidOperationException("切换动作或持货未及时更新");
+        state.Phase = index == 0 ? 1f : 0.99f;
+        state.Cargo = 0;
+        rig.Present(state, index, level, 0, false);
+        if ((float)phase.GetValue(rig) != state.Phase || index != 0 && rig.transform.Find("Ore").gameObject.activeSelf)
+            throw new InvalidOperationException("落镐或货物离手延后");
+    }
+    #endregion
+
+    #region 分组动画
+    /// <summary>同组另一名工人持续步行时，每个支撑半周的手掌与对侧脚尖纵向漂移应小于一个逻辑像素。</summary>
+    private static void CheckWallStride(WorkerRig climber, WorkerRig walker, WorkerRig.AnimationGroup group)
+    {
+        const float dt = 1f / 60f;
+        climber.transform.localScale = Vector3.one * (MineWorld.Body * 0.01f / WorkerRig.Height);
+        var walk = new MineWorld.Worker { Facing = 1, Waiting = false, Pose = WorkerPose.Walk };
+        var state = new MineWorld.Worker { Waiting = false };
+        var hips = climber.transform.Find("Rig/Hips");
+        foreach (int side in new[] { -1, 1 })
+        foreach (var pose in new[] { WorkerPose.WallClimb, WorkerPose.WallDescend })
+        foreach (int half in new[] { 0, 1 })
+        {
+            state.Facing = side;
+            state.Pose = pose;
+            string hand = (half == 0) == (side < 0) ? "L" : "R";
+            string foot = hand == "L" ? "R" : "L";
+            var grip = hips.Find($"Spine/UpperArm.{hand}/Forearm.{hand}/Grip.{hand}");
+            var toe = hips.Find($"Thigh.{foot}/Shin.{foot}/Foot.{foot}");
+            Vector2 low = Vector2.positiveInfinity, high = Vector2.negativeInfinity;
+            for (int i = 0; i <= 20; ++i)
+            {
+                float t = (pose == WorkerPose.WallClimb ? i : 20 - i) / 40f;
+                state.Phase = Mathf.Repeat(0.25f + half * 0.5f + t, 1f);
+                state.Position.y = 300f + MineWorld.Body * MineWorld.WallStride * t;
+                walk.Phase = Mathf.Repeat(walk.Phase + 0.03f, 1f);
+                walker.Present(walk, 0, 5, dt, false);
+                climber.Present(state, 2, 5, dt, false);
+                group.Flush();
+                Vector2 y = new(grip.position.y, toe.TransformPoint(0, 0.1f, 0).y);
+                low = Vector2.Min(low, y);
+                high = Vector2.Max(high, y);
+            }
+            Vector2 drift = (high - low) * 100f;
+            if (drift.x >= 1f || drift.y >= 1f)
+                throw new InvalidOperationException($"侧墙 {side} {pose} 支撑手 {hand} 漂移 {drift.x:F2} 像素，脚尖漂移 {drift.y:F2} 像素");
+        }
+
+        // 最小尺寸下，20 FPS 的一帧可走过一整个周期。不能只按取余后的相位差收镐。
+        const float height = MineWorld.Body * MineGame.MinSize;
+        climber.transform.localScale = Vector3.one * (height * 0.01f / WorkerRig.Height);
+        state.Facing = 1;
+        state.Pose = WorkerPose.WallMine;
+        state.Phase = 1f;
+        climber.Present(state, 2, 5, dt, true);
+        group.Flush();
+        state.Pose = WorkerPose.WallDescend;
+        state.Position.y -= height * MineWorld.WallStride * 1.25f;
+        state.Phase = 0.75f;
+        climber.Present(state, 2, 5, 1f / 20f, false);
+        group.Flush();
+        float inset = hips.parent.position.x - climber.transform.position.x;
+        float wall = (MineWorld.Wall * MineGame.MinSize - height * MineWorld.WallReach) * 0.01f;
+        if (Mathf.Abs(inset - wall) > 0.001f) throw new InvalidOperationException("跨周期下爬首帧未完成收镐贴墙");
+    }
+
+    /// <summary>用四位工人的独立动画图逐帧对照奇偶两组，最后一位成员离开时才应销毁对应图。</summary>
+    private static void CheckAnimationGroups(GameObject source, Transform parent)
+    {
+        var groups = new[] { new WorkerRig.AnimationGroup(), new WorkerRig.AnimationGroup() };
+        var states = new MineWorld.Worker[]
+        {
+            new() { Pose = WorkerPose.Walk, Facing = 1 },
+            new() { Pose = WorkerPose.Idle, Facing = -1, Porter = true },
+            new() { Pose = WorkerPose.WallMine, Facing = 1 },
+            new() { Pose = WorkerPose.Carry, Facing = -1, Porter = true, Cargo = 5 }
+        };
+        var solo = new WorkerRig[states.Length];
+        var batch = new WorkerRig[states.Length];
+        var graphs = new PlayableGraph[states.Length];
+        var bind = typeof(WorkerRig).GetMethod("BindController", Private);
+        var release = typeof(WorkerRig).GetMethod("OnDestroy", Private);
+        try
+        {
+            for (int frame = 0; frame < 80; ++frame)
+            {
+                // 同帧重排不应推进控制器；中途切换帧率时，跨过常规节拍也只采样一次。
+                bool resized = frame == 18;
+                int rate = frame >= 38 && frame - 38 < DesktopOverlay.FrameRates.Count
+                    ? DesktopOverlay.FrameRates[frame - 38] : 60;
+                float dt = resized ? 0 : 1f / rate;
+                int count = frame < 7 ? 3 : 4;
+                UpdateGroupStates(states, frame);
+                for (int i = 0; i < count; ++i)
+                {
+                    var state = states[i];
+                    int level = state.Porter ? -5 : 5;
+                    if (!batch[i])
+                    {
+                        state.Waiting = false;
+                        solo[i] = Object.Instantiate(source, parent, false).AddComponent<WorkerRig>();
+                        solo[i].Pose(WorkerPose.Idle, 1, 0, level, 0);
+                        bind.Invoke(solo[i], null);
+                        batch[i] = Object.Instantiate(source, parent, false).AddComponent<WorkerRig>();
+                        batch[i].Join(groups[i & 1]);
+                    }
+                    solo[i].Present(state, i, level, dt, resized);
+                    batch[i].Present(state, i, level, dt, resized);
+                }
+                foreach (var group in groups) group.Flush();
+                for (int i = 0; i < count; ++i)
+                {
+                    var graph = CompareGroupPose(solo[i], batch[i], frame, i);
+                    if (frame == 0 || i == 3 && frame == 7) graphs[i] = graph;
+                    if (!graphs[i].Equals(graph) || i == 1 && graphs[0].Equals(graph) || !graphs[i & 1].Equals(graph))
+                        throw new InvalidOperationException($"第 {frame} 帧工人 {i} 的动画图分组不正确");
+                }
+            }
+            CheckWallStride(batch[2], batch[0], groups[0]);
+            for (int i = 0; i < batch.Length; ++i)
+            {
+                release.Invoke(batch[i], null);
+                batch[i] = null;
+                if (graphs[i].IsValid() != (i < 2))
+                    throw new InvalidOperationException($"工人 {i} 离开后共享动画图过早释放或仍然残留");
+            }
+        }
+        finally
+        {
+            foreach (var rig in batch)
+                if (rig) release.Invoke(rig, null);
+            foreach (var rig in solo)
+                if (rig) release.Invoke(rig, null);
+        }
+    }
+
+    /// <summary>交替测试关键帧和持续上下攀爬，同组两名搬运工分别触及步速上下限。</summary>
+    private static void UpdateGroupStates(MineWorld.Worker[] states, int frame)
+    {
+        states[0].Position.x = frame;
+        states[0].Phase = Mathf.Repeat(frame * 0.021f, 1f);
+        if (frame == 12) states[0].Facing = -1;
+        if (frame == 15) states[1].Pose = WorkerPose.Walk;
+        states[1].Phase = Mathf.Max(0, frame - 15) * 0.004f;
+        var miner = states[2];
+        if (frame < 50) miner.Phase = frame == 24 ? 1f : frame % 24 / 24f;
+        else
+        {
+            // 同组工人继续行走，手动图的采样不能重置逐帧攀爬的手脚。
+            miner.Pose = frame < 65 ? WorkerPose.WallClimb : WorkerPose.WallDescend;
+            float cycles = Mathf.Min(frame - 50, 80 - frame) / 12f;
+            miner.Position.y = cycles * WorkerRig.Height * MineWorld.WallStride * 100f;
+            miner.Phase = Mathf.Repeat(cycles, 1f);
+        }
+        var porter = states[3];
+        porter.Phase = Mathf.Repeat(frame * 0.09f, 1f);
+        if (frame == 32) porter.Pause = MineWorld.PauseKind.Rest;
+        if (frame == 34) porter.Pause = MineWorld.PauseKind.Stun;
+        if (frame == 38) porter.Pause = MineWorld.PauseKind.None;
+        porter.PauseTime = porter.Pause == MineWorld.PauseKind.None ? 0 : (frame % 2) / 60f;
+        if (frame == 46) porter.Pose = WorkerPose.Throw;
+        if (frame >= 46) porter.Phase = Mathf.Clamp01((frame - 46) / 16f);
+        if (frame == 62) porter.Cargo = 0;
+    }
+
+    /// <summary>核对动作相位、控制器时间、根位移和全部蒙皮关节，捕捉同组提前刷新时其他人的自定义姿势被覆盖。</summary>
+    private static PlayableGraph CompareGroupPose(WorkerRig solo, WorkerRig batch, int frame, int index)
+    {
+        var field = typeof(WorkerRig).GetField("controller", Private);
+        var reference = (AnimatorControllerPlayable)field.GetValue(solo);
+        var grouped = (AnimatorControllerPlayable)field.GetValue(batch);
+        if (!reference.IsValid() || !grouped.IsValid() || reference.GetGraph().Equals(grouped.GetGraph()))
+            throw new InvalidOperationException($"工人 {index} 未分别绑定独立和分组控制器");
+        var phase = typeof(WorkerRig).GetField("phase", Private);
+        if ((float)phase.GetValue(solo) != (float)phase.GetValue(batch))
+            throw new InvalidOperationException($"第 {frame} 帧工人 {index} 的采样时机与独立图不一致");
+        var expected = reference.GetCurrentAnimatorStateInfo(0);
+        var actual = grouped.GetCurrentAnimatorStateInfo(0);
+        if (expected.fullPathHash != actual.fullPathHash || Mathf.Abs(expected.normalizedTime - actual.normalizedTime) > 0.0001f ||
+            reference.IsInTransition(0) != grouped.IsInTransition(0))
+            throw new InvalidOperationException($"第 {frame} 帧工人 {index} 控制器进度不符，独立 {expected.normalizedTime}，分组 {actual.normalizedTime}");
+        CheckJoint(solo.transform, batch.transform, frame, index);
+        CheckJoint(solo.transform.Find("Rig"), batch.transform.Find("Rig"), frame, index);
+        var left = solo.GetComponentInChildren<SkinnedMeshRenderer>().bones;
+        var right = batch.GetComponentInChildren<SkinnedMeshRenderer>().bones;
+        for (int i = 0; i < left.Length; ++i) CheckJoint(left[i], right[i], frame, index);
+        if (index == 3 && batch.transform.Find("Ore").gameObject.activeSelf != (frame < 62))
+            throw new InvalidOperationException($"第 {frame} 帧分组搬运工未按抛出时机更新货物");
+        return grouped.GetGraph();
+    }
+
+    /// <summary>比较同一预制体的局部变换，容许曲线采样的微小浮点误差。</summary>
+    private static void CheckJoint(Transform solo, Transform batch, int frame, int index)
+    {
+        float distance = Vector3.Distance(solo.localPosition, batch.localPosition);
+        float angle = Quaternion.Angle(solo.localRotation, batch.localRotation);
+        if (distance > 0.0001f || angle > 0.1f)
+            throw new InvalidOperationException($"第 {frame} 帧工人 {index} 的 {solo.name} 与独立图相差 {distance} 单位、{angle} 度");
+    }
+    #endregion
+
+    #region 装备实例化
+    /// <summary>在不同朝向的十顶帽子上对照普通绘制与实例化，确认矩阵、颜色及轮廓一致。</summary>
+    private static void CheckInstancing(Mesh mesh, Material palette)
+    {
+        var previous = RenderTexture.active;
+        var target = RenderTexture.GetTemporary(640, 64, 24, RenderTextureFormat.ARGB32);
+        var pixels = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);
+        var material = new Material(palette);
+        using var cmd = new CommandBuffer();
+        try
+        {
+            var matrices = new Matrix4x4[10];
+            for (int i = 0; i < matrices.Length; i++)
+                matrices[i] = Matrix4x4.TRS(new Vector3(i * 1.4f + 0.7f, 0.1f, 0),
+                    Quaternion.Euler(0, 15 * i - 70, 0), Vector3.one);
+            Color32[] reference = null;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                cmd.Clear();
+                cmd.SetRenderTarget(target);
+                cmd.ClearRenderTarget(true, true, Color.clear);
+                cmd.SetViewProjectionMatrices(Matrix4x4.Scale(new Vector3(1, 1, -1)), Matrix4x4.Ortho(0, 14, 0, 1.4f, -5, 5));
+                material.enableInstancing = pass == 1;
+                if (pass == 0)
+                    foreach (var matrix in matrices) cmd.DrawMesh(mesh, matrix, material, 0, 0);
+                else
+                {
+                    var props = new MaterialPropertyBlock();
+                    props.SetFloatArray("_GearOutlineScale", Array.ConvertAll(matrices, _ => 1f));
+                    cmd.DrawMeshInstanced(mesh, 0, material, 0, matrices, matrices.Length, props);
+                }
+                Graphics.ExecuteCommandBuffer(cmd);
+                RenderTexture.active = target;
+                pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0, false);
+                var data = pixels.GetPixels32();
+                if (pass == 0)
+                {
+                    reference = data;
+                    if (Array.FindAll(data, c => c.r > 120 && c.g > 80 && c.b < 100).Length < 1000)
+                        throw new InvalidOperationException("普通绘制未能显示黄色安全帽");
+                }
+                else
+                    for (int i = 0; i < data.Length; i++)
+                        if (!data[i].Equals(reference[i]))
+                            throw new InvalidOperationException($"实例化绘制与普通路径不符，像素 {i}，{data[i]} / {reference[i]}");
+            }
+        }
+        finally
+        {
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(target);
+            Object.DestroyImmediate(material);
+            Object.DestroyImmediate(pixels);
+        }
+    }
+    #endregion
+}

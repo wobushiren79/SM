@@ -1,3 +1,5 @@
+using System.Threading.Tasks;
+using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -12,6 +14,9 @@ public sealed partial class MineHud
     /// <summary>请求进入指定档位，第二个参数为是否创建新进度。</summary>
     public event System.Action<int, bool> SlotChosen;
 
+    /// <summary>玩家确认删除指定档位后，仅向启动入口发出一次请求。</summary>
+    internal event System.Action<int> DeleteRequested;
+
     /// <summary>手动保存当前档位。</summary>
     public event System.Action SaveRequested;
 
@@ -22,15 +27,19 @@ public sealed partial class MineHud
     public event System.Action QuitRequested;
 
     private RectTransform slots, confirm;
-    private Text mode, slotMessage, question, saveMessage;
+    private Text slotMessage, question, saveMessage;
     private SlotRow[] rows;
-    private bool creating;
-    private int overwriteSlot;
+    private int deleteSlot;
+    private Task<MineSlotInfo[]> preview;
+
+    /// <summary>选档页关闭时取消预览和读档回调，磁盘线程只持有独立的服务对象。</summary>
+    internal GTaskCancel SlotReads { get; private set; }
 
     /// <summary>每个档位复用一行摘要控件。</summary>
     private sealed class SlotRow
     {
-        public Button button;
+        public Button button, delete;
+        public bool exists;
         public Text date, status, action, gold, miners, porters;
         public GameObject details;
     }
@@ -56,17 +65,9 @@ public sealed partial class MineHud
         saveMessage.text = string.Empty;
     }
 
-    /// <summary>记录本次设置页的保存结果供切换语言时重绘，进入档位失败时恢复列表。</summary>
+    /// <summary>记录本次设置页的保存结果供切换语言时重绘。</summary>
     public void SaveResult(bool success)
     {
-        if (game == null)
-        {
-            if (success) return;
-            OpenSlots(creating);
-            slotMessage.color = Coral;
-            slotMessage.text = TextHandler.Instance.MineText(creating ? 1056 : 1057);
-            return;
-        }
         LastSaveResult = success;
         saveMessage.text = game.Text(success ? 1055 : 1056);
         saveMessage.color = success ? Mint : Coral;
@@ -74,28 +75,26 @@ public sealed partial class MineHud
     #endregion
 
     #region 启动与档位摘要
-    /// <summary>启动阶段不创建经营界面，进入选档时才读取数据。</summary>
+    /// <summary>启动菜单只有一个选档入口。删除时单独显示档号和不可恢复提示。</summary>
     private void BuildStart()
     {
-        menu = Panel("Start", 240, 244, 1041, true);
-        StartAction("New", "pick", 62, 1042, Pine, Mint, () => OpenSlots(true));
-        StartAction("Load", "ore", 112, 1043, Stone, Light, () => OpenSlots(false));
-        StartAction("Exit", "quit", 162, 1044, Stone, Coral, () => QuitRequested?.Invoke());
-        Label(menu, 12, 208, 216, 26, 14, Muted, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1058));
+        menu = Panel("Start", 240, 194, 1041, true);
+        StartAction("StartGame", "pick", 62, 1042, Pine, Mint, () => OpenSlots());
+        StartAction("Exit", "quit", 112, 1044, Stone, Coral, () => QuitRequested?.Invoke());
+        Label(menu, 12, 158, 216, 26, 14, Muted, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1058));
 
-        slots = Panel("Slots", 368, 360, 1045);
-        mode = Label(slots, 204, 12, 100, 28, 15, Mint, TextAnchor.MiddleRight);
+        slots = Panel("Slots", 458, 360, 1045);
         rows = new SlotRow[MineSaveService.SlotCount];
         for (int i = 0; i < rows.Length; i++) rows[i] = CreateSlot(i + 1, 64 + i * 80);
-        slotMessage = Label(slots, 16, 311, 336, 30, 15, Muted, TextAnchor.MiddleCenter);
+        slotMessage = Label(slots, 16, 311, 426, 30, 15, Muted, TextAnchor.MiddleCenter);
 
-        // 确认按钮低于所有档位行，避免双击旧档时误确认覆盖。
-        confirm = Panel("Overwrite", 368, 204, 1049);
+        // 确认按钮低于所有档位行，避免连点删除按钮时误确认。
+        confirm = Panel("DeleteSave", 368, 204, 1049, true);
         question = Label(confirm, 16, 62, 336, 32, 18, Light, TextAnchor.MiddleCenter);
         Label(confirm, 16, 98, 336, 28, 15, Coral, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1051));
-        var cancel = ActionBar(confirm, "Cancel", 16, 146, 160, 42, Stone, () => OpenSlots(true));
+        var cancel = ActionBar(confirm, "Cancel", 16, 146, 160, 42, Stone, () => OpenSlots());
         Label(cancel, 8, 5, 144, 30, 16, Light, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1052));
-        var accept = ActionBar(confirm, "Confirm", 192, 146, 160, 42, Coral, ConfirmOverwrite);
+        var accept = ActionBar(confirm, "Confirm", 192, 146, 160, 42, Coral, ConfirmDelete);
         Label(accept, 8, 5, 144, 30, 16, Ink, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1049));
     }
 
@@ -107,12 +106,13 @@ public sealed partial class MineHud
         Label(row, 84, 5, 110, 32, 18, tint, TextAnchor.MiddleLeft, TextHandler.Instance.MineText(id));
     }
 
-    /// <summary>创建固定的档位编号、时间、数量和操作区，空档与坏档替换数量行。</summary>
+    /// <summary>整行点击继续或新建。右侧删除按钮独立接收点击，损坏的存档也能删除。</summary>
     private SlotRow CreateSlot(int slot, int y)
     {
-        var row = ActionBar(slots, $"Slot{slot}", 16, y, 336, 72, Stone, () => Choose(slot));
+        var row = ActionBar(slots, $"Slot{slot}", 16, y, 426, 72, Stone, () => Choose(slot));
         Label(row, 12, 6, 78, 26, 16, Light, TextAnchor.MiddleLeft, SlotText(1046, slot));
-        Block(row, 262, 15, 62, 38, Night);
+        var delete = ActionBar(row, "Delete", 344, 15, 70, 40, Night, () => AskDelete(slot));
+        Label(delete, 2, 0, 66, 38, 15, Coral, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1060));
         var details = Place(row, "Summary", 12, 36, 240, 26);
         Icon(details, "coin", 0, 5, 16);
         Icon(details, "miner", 128, 5, 16);
@@ -120,9 +120,10 @@ public sealed partial class MineHud
         return new SlotRow
         {
             button = row.GetComponent<Button>(),
+            delete = delete.GetComponent<Button>(),
             date = Label(row, 88, 6, 162, 26, 14, Muted, TextAnchor.MiddleRight),
             status = Label(row, 12, 36, 240, 26, 15, Muted),
-            action = Label(row, 264, 16, 58, 36, 16, Mint, TextAnchor.MiddleCenter),
+            action = Label(row, 256, 15, 84, 38, 16, Mint, TextAnchor.MiddleCenter),
             details = details.gameObject,
             gold = Label(details, 23, 0, 100, 26, 16, Gold),
             miners = Label(details, 150, 0, 30, 26, 16, Light),
@@ -130,55 +131,107 @@ public sealed partial class MineHud
         };
     }
 
-    /// <summary>每次进入时重新检查各档位，读取模式仅开放有可用进度的档位。</summary>
-    private void OpenSlots(bool create)
+    /// <summary>刷新三槽时禁用旧操作，保留本次失败提示。快速重开时复用尚未结束的预览。</summary>
+    internal void OpenSlots(int errorId = 0)
     {
-        creating = create;
-        overwriteSlot = 0;
-        mode.text = TextHandler.Instance.MineText(create ? 1042 : 1043);
-        slotMessage.text = TextHandler.Instance.MineText(1058);
-        slotMessage.color = Muted;
+        deleteSlot = 0;
+        slotMessage.text = TextHandler.Instance.MineText(errorId == 0 ? 1058 : errorId);
+        slotMessage.color = errorId == 0 ? Muted : Coral;
+        foreach (var row in rows)
+        {
+            row.button.interactable = false;
+            row.delete.gameObject.SetActive(false);
+            row.details.SetActive(false);
+            row.date.text = string.Empty;
+            row.status.enabled = false;
+            row.action.color = Muted;
+            row.action.text = "…";
+        }
+        Show(slots);
+        if (SlotReads == null) SlotReads = GTask.NewCancel(gameObject);
+        else SlotReads.Reset();
+        if (preview == null || preview.IsCompleted)
+        {
+            // 服务构造会读取 Unity 的持久化目录，必须留在主线程。
+            var services = new MineSaveService[rows.Length];
+            for (int i = 0; i < services.Length; i++) services[i] = new MineSaveService(i + 1);
+            preview = Task.Run(() => System.Array.ConvertAll(services, service => service.Inspect()));
+        }
+        _ = ShowPreviews(preview);
+    }
+
+    /// <summary>只接收当前选档页的查询结果，整批查询失败时保持所有操作禁用。</summary>
+    private async UniTaskVoid ShowPreviews(Task<MineSlotInfo[]> request)
+    {
+        await GTask.WaitUntil(() => request.IsCompleted, SlotReads);
+        if (!this || !isActiveAndEnabled || visible != slots) return;
+        if (request.IsFaulted)
+        {
+            Debug.LogWarning($"读取矿场档位摘要失败。{request.Exception.GetBaseException().Message}");
+            slotMessage.color = Coral;
+            slotMessage.text = TextHandler.Instance.MineText(1057);
+            return;
+        }
+        ApplyPreviews(request.Result);
+    }
+
+    /// <summary>按摘要回填三行。空档可新建，可读档能继续，损坏档只开放删除。</summary>
+    private void ApplyPreviews(MineSlotInfo[] summaries)
+    {
         for (int i = 0; i < rows.Length; i++)
         {
-            var info = MineSaveService.Inspect(i + 1);
+            var info = summaries[i];
             var row = rows[i];
             bool valid = info.Exists && info.Readable;
-            row.button.interactable = create || valid;
+            row.exists = info.Exists;
+            row.button.interactable = !info.Exists || valid;
+            row.delete.interactable = info.Exists;
+            row.delete.gameObject.SetActive(info.Exists);
             row.date.text = info.Exists ? info.Modified : "";
             row.status.enabled = !valid;
             row.status.text = TextHandler.Instance.MineText(info.Exists ? 1048 : 1047);
             row.status.color = info.Exists ? Coral : Muted;
-            row.action.text = TextHandler.Instance.MineText(create ? info.Exists ? 1060 : 1059 : 1061);
-            row.action.color = !row.button.interactable ? Steel : create && info.Exists ? Coral : Mint;
+            row.action.text = row.button.interactable ? TextHandler.Instance.MineText(valid ? 1061 : 1059) : "";
+            row.action.color = Mint;
             row.details.SetActive(valid);
             if (!valid) continue;
             row.gold.text = Amount(info.Gold);
             row.miners.text = info.Miners.ToString();
             row.porters.text = info.Porters.ToString();
         }
-        Show(slots);
     }
 
-    /// <summary>新建时复核文件是否存在。读档由 Enter 直接加载和校验，避免再次解析整份库存。</summary>
+    /// <summary>按摘要选择继续或新建。进场前锁定全部行及删除按钮，仍允许返回或关闭。</summary>
     private void Choose(int slot)
     {
-        if (creating && new MineSaveService(slot).Exists())
+        var selected = rows[slot - 1];
+        if (visible != slots || !selected.button.interactable) return;
+        foreach (var row in rows)
         {
-            overwriteSlot = slot;
-            question.text = SlotText(1050, slot);
-            Show(confirm);
-            return;
+            row.button.interactable = false;
+            row.delete.interactable = false;
         }
-        SlotChosen?.Invoke(slot, creating);
+        selected.action.text = "…";
+        SlotChosen?.Invoke(slot, !selected.exists);
     }
 
-    /// <summary>只有明确确认后才能请求替换已有进度，同一次确认只消费一次。</summary>
-    private void ConfirmOverwrite()
+    /// <summary>只有选档页中已存在的档位可进入确认页，首次点击不改动磁盘。</summary>
+    private void AskDelete(int slot)
     {
-        if (visible != confirm || overwriteSlot == 0) return;
-        int slot = overwriteSlot;
-        overwriteSlot = 0;
-        SlotChosen?.Invoke(slot, true);
+        var row = rows[slot - 1];
+        if (visible != slots || !row.exists || !row.delete.isActiveAndEnabled || !row.delete.interactable) return;
+        deleteSlot = slot;
+        question.text = SlotText(1050, slot);
+        Show(confirm);
+    }
+
+    /// <summary>只在确认页面消费一次指定档号，删除不触发进场。</summary>
+    private void ConfirmDelete()
+    {
+        if (visible != confirm || deleteSlot == 0) return;
+        int slot = deleteSlot;
+        deleteSlot = 0;
+        DeleteRequested?.Invoke(slot);
     }
     #endregion
 }

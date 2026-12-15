@@ -11,9 +11,9 @@ watched_files:
 
 先读 [mine-pixels-system](../skills/mine-pixels-system/SKILL.md)，从 [MinePixels.cs](../../Assets/Scripts/Mining/Art/MinePixels.cs) 定位字符矩阵、布局与调色板。
 
-- 以原生像素尺寸设计轮廓、切面和高光。保留透明背景、清晰深色描边与矿车右上角的角标空间。
+- 以原生像素尺寸设计轮廓、切面和高光，保留清晰深色描边。基地只画居中的满载矿车，双轮贴底，轮间和右上角的角标空间保持透明。
 - 新增图标时检查键名、切片边界和图集余量。调整矿车图案时检查 [mine-cart](mine-cart.md) 的透明命中，调整矿物时检查 [mine-view](mine-view.md) 的三边朝向。
 - 员工研究的盾牌、靶心和沙漏占用三个 16×16 格子。奖杯 `trophy` 用于矿种发现成就，21 个图标格已用满。头顶标记及眼睛贴图另由 [mine-motion](mine-motion.md) 管理。
-- 使用 [mine-session](mine-session.md) 创建的共用实例。面板刷新、开采、切换档位时复用缓存。矿脉沿用图集原生切片，共用无光照材质。矿物显示倍率和贴边冒出由 `MineView` 控制，设置 100% 对应原始美术的 4/5，矿车与菜单图标保持原尺寸。
+- 使用 [mine-session](mine-session.md) 创建的共用实例。面板刷新、开采、切换档位时复用缓存。矿脉沿用图集原生切片，由 `MineVeinGraphic` 给单一矿面网格绑定图集和共用无光照材质。矿物显示倍率和贴边冒出由 `MineView` 控制，设置 100% 对应原始美术的 4/5，矿车与菜单图标保持原尺寸。
 
 交付时报告原图尺寸与验证方式。按 [项目规范](../../CLAUDE.md) 核对付费服务授权和用户手动 Play 要求。

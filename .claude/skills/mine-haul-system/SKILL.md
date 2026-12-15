@@ -14,17 +14,21 @@ watched_files:
 
 ## 修改步骤
 
-1. 等待、出洞、翻滚、起身时不派单。起身后空手逆序扫描 `Surface()` 中的空闲散矿。`Falling` 和 `Bouncing` 阶段仅预留分区的 `Incoming`，落稳进入 `Land` 后才供 `Reserve` 选取。`Reserved` 与 `Owner` 一一对应。同位置的矿脉可以同时破碎，按各自掉落的矿块对象预订和装货，不按来源位置合并。有货时仅补取附近同级矿，手套容量来自 `Talent.Glove`。
-2. `MovePorter` 仅改变横坐标。`Reserve` 按 `TargetX` 比较实际距离，等距时前景优先，有货时只补 42 像素内同级矿。进入 `ChunkWidth / 2` 即默认 9.6 像素的拾取距离后取走一块，若玩家先拾取则清除预订。达到容量或附近无货就返回动态车位。
-3. 检查以 `CartX` 为准的距离和朝向。前摇时车被拖远应中断前摇且保留负载。`Throw` 按当前 `WorkerHeight` 算出手中矿块离手时的位置，对每块货物各调用一次 `Launch`，离手后才清空手中货物。
-4. `Surface` 只为前景和已预订的地面矿保留完整对象。移车或新矿落地后，即使 `Reserved` 不在可见列表中，也必须满足 `Reserved.Landing.Items[Reserved.Slot].Active == Reserved`。`Lift` 在装货和手动抢先拾取时都释放预订，并更新后续活跃矿的索引。
-5. 手动拾取的矿块直接进入 `Flying`，与搬运投掷一起追踪实时车斗，不可再次拾取。`MoveChunks` 只对当步抵达的货物合计收入并派发一次提示和车身下压反馈。用 `StockCount` 比对快照总量，手持和在途均未售出。
+1. 等待、出洞、翻滚、起身时不派单。起身后 `Reserve` 通过 `FindAvailable` 查询最近空闲前景。无地面库存直接返回，`ClosestIn` 跳过 `Fading` 和其他人预订的矿，已刷新且不超过 12 块的前景直接倒序查找。`Falling` 和 `Bouncing` 阶段仅预留分区的 `Incoming`，落稳进入 `Land` 后才供 `Reserve` 选取。`Reserved` 与 `Owner` 一一对应。同位置的矿脉可以同时破碎，按各自掉落的矿块对象预订和装货，不按来源位置合并。有货时仅补取附近同级矿，`Advance` 每次读取一次 `Talent.Glove`，将手套容量传入各子步的 `MovePorter`。
+2. `MovePorter` 仅改变横坐标。空手与抱矿共用 `AdvanceStride` 的地面步幅，每周期为 0.333 倍身高，开局每秒 34 逻辑像素。地面保留每秒 4.2 周期的上限，侧墙的 `WallStride` 只影响矿工。测试根据车程和当级移速预留时间。空手可在全场寻矿，有货时只补距离严格小于 42 像素的同级矿。进入 `ChunkWidth / 2` 即默认 9.6 像素的拾取距离后取走一块，若玩家先拾取则清除预订。达到容量或附近无货就返回动态车位。
+3. 对预订矿、车位和待命点，`MovePorter` 先以 `goal - w.Position.x` 的绝对值小于 0.01 判定到达。行进中朝向取剩余距离的符号，限速后的 `dx` 只推进位置与步相。每帧最后的子步可能极短，用 `dx` 判断到达会让搬运工在途中突然转身。
+4. 检查以 `CartX` 为准的投掷距离和朝向。前摇时车被拖远应中断前摇且保留负载。`Throw` 按当前 `WorkerHeight` 算出手中矿块离手时的位置，对每块货物各调用一次 `Launch`，离手后才清空手中货物。
+5. `FrontAt` 刷新本列后只为前景和已预订的地面矿保留完整对象。子步寻矿清除 `Dirty` 后仍要保留 `FrontChanged`，到 `Surface` 合并才清除。移车或新矿落地后，即使 `Reserved` 不在可见列表中，也必须满足 `Reserved.Landing.Items[Reserved.Slot].Active == Reserved`。`Lift` 在装货和手动抢先拾取时都释放预订，并更新后续活跃矿的索引。
+6. 手动拾取的矿块直接进入 `Flying`，与搬运投掷一起追踪实时车斗，不可再次拾取。`MoveChunks` 只对当步抵达的货物合计收入并派发一次提示和车身下压反馈。用 `StockCount` 核对本局库存，手持和在途均未售出。保存不改变正在运输的货物。
 
-`RemoveChunk` 后先切换为 `Carry` 并调用 `TryRest`，休息期间不预订下一块。落矿命中会清除双向预订和 `Throw` 进度，原地眩晕，保留 `Load` 与 `Cargo`。按最新车位复工，见[停工时钟](../mine-pause-system/SKILL.md)。
+`FindAvailable` 从 `CompactX` 投影后的脚下分区向两侧查找 `FrontAt`。压缩车道后的列间距离是实际距离的下界，超过现有最短距离后才停止。列内按层级倒序，`ClosestIn` 逐块读取 `Owner` 和真实 `TargetX`。等距时右列优先，同列取最前面一块。预订目标不会因落稳超过 60 秒而消失，装入手中后继续正常交付。若被砸中，`ReleaseReservation` 让超时矿从解锁时起淡出 1 秒，未到期的矿可立即重新预订。未到期的预订释放时 `GroundRevision` 可能不变，不能按该版本缓存空闲目标。
+
+`RemoveChunk` 后先切换为 `Carry` 并调用 `TryRest`，休息期间不预订下一块。落矿命中时，`ReleaseReservation` 在预订保护下先刷新失效列，再清除双方关联。已隐藏的目标释放活跃对象，保留地面记录及期限。用 `CheckDropVisibility` 验证解锁与寻矿都早于整场合并的情况。眩晕清除 `Throw` 进度，保留 `Load` 与 `Cargo`，按最新车位复工，见[停工时钟](../mine-pause-system/SKILL.md)。
 
 ## 验证
 
-- 回归 `BounceBeforePickup`、`CarryAndThrow`、`FillGloves`、`MoveBase` 和 `CompactStock`，覆盖两跳之间不接单、落稳后接单、左右投递、手套补货、车位改变和已预订矿被遮挡后重新露出。
-- 分别在预订、携带、飞行三个阶段调整倍率，核对分区索引、`Owner`、`Reserved` 与负载。再保存并恢复，检查没有重复售出或丢失。
+- 回归 `BounceBeforePickup`、`CarryAndThrow`、`FillGloves`、`MoveBase`、`ReservedExpiry`、`HiddenExpiry` 和 `CompactStock`，覆盖两跳之间不接单、落稳后接单、左右投递、手套补货、车位改变和已预订矿被遮挡后重新露出。
+- `FillGloves` 内的 `CheckPorterSearch` 在拖车、切屏及三种尺寸下与原全前景倒序查找逐对象比对，另测距离恰为 42、同位和跨列等距、释放预订与手捡。
+- 分别在预订、携带、飞行三个阶段调整倍率，核对分区索引、`Owner`、`Reserved` 与负载。`VerifyRestart` 检查重新进入后员工空手排队、地面和空中无矿，余额仅保留已入车的收益。
 
 配套流程见 [mine-loot-system](../mine-loot-system/SKILL.md)、[mine-cart-system](../mine-cart-system/SKILL.md)、[mine-motion-system](../mine-motion-system/SKILL.md)、[mine-save-system](../mine-save-system/SKILL.md)。按 [项目规范](../../../CLAUDE.md) 核对关注文件和用户手动 Play 项目。

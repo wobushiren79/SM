@@ -149,15 +149,22 @@ public partial class AudioManager
 public partial class AudioHandler
 {
     #region 矿场声音
-    /// <summary>使用现有音效通道播放前景反馈。</summary>
-    public void PlaySound(AudioEnum sound) =>
-        PlaySound((long)sound, Vector3.zero, 1f, manager.audioSourceForSound);
+    private bool mineSilent;
 
-    /// <summary>设置矿场通道音量与静音标记。</summary>
+    /// <summary>静音或零音量时跳过播放调度，有声时沿用框架的逐音效限频和配置倍率。</summary>
+    public void PlaySound(AudioEnum sound)
+    {
+        if (mineSilent) return;
+        PlaySound((long)sound, Vector3.zero, 1f, manager.audioSourceForSound);
+    }
+
+    /// <summary>同时更新播放开关与正在发声的矿场通道，静音时保留调节值。</summary>
     public void SetMineVolume(float volume, bool muted)
     {
-        manager.audioSourceForSound.volume = volume;
-        manager.audioSourceForSound.mute = muted;
+        mineSilent = muted || volume <= 0f;
+        var source = manager.audioSourceForSound;
+        source.volume = volume;
+        source.mute = muted;
     }
     #endregion
 }

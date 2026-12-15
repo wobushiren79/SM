@@ -1,6 +1,6 @@
 ---
 name: mine-text-system
-description: 维护矿场离线中英文切换、矿物成就、研究、大小设置、开发版 GM、存档及切屏提示、UIText 登记和替换参数。涉及 MineServices.cs 或 MineHudGm.cs 的文案变更时使用。
+description: 维护矿场离线中英文切换、矿物成就、研究、大小与帧率设置、开发版 GM、存档及切屏提示、UIText 登记和替换参数。涉及 MineServices.cs 或 MineHudGm.cs 的文案变更时使用。
 watched_files:
   - Assets/Scripts/Mining/MineServices.cs
   - Assets/Scripts/Mining/UI/MineHud.cs
@@ -22,7 +22,7 @@ watched_files:
 ## 修改步骤
 
 1. 两张源表均使用 UIText 工作表。`excel_language` 的 `content_cn` 和 `content_en` 分别填写中英文，`excel_ui_text` 的 `content[language]` 和 `remark_content` 记录同一 ID 和中文。按 ID 升序插入，导出后逐行核对三份 JSON。
-2. 1001～1016 为经营操作和状态，1017～1032 对应最初八项研究的名称与说明，1033～1035 为提示，1036～1040 为矿名。1041～1062 为启动、三槽存档和操作反馈。
+2. 1001～1016 为经营操作和状态，1017～1032 对应最初八项研究的名称与说明，1033～1035 为提示，1036～1040 为矿名。1041～1062 为启动、三槽存档和操作反馈。1042 为开始游戏，1043 为删除失败。1049～1052 为确认删除、带 `{Value}` 的档号问题、不可恢复警告和取消。1059～1061 为新建、删除和继续。选档预览和读档等待期间用省略号，后台任务不访问语言表，回填与错误提示均在主线程完成。
 3. `MineHud.SlotText` 直接调用 `TextHandler.MineText`，局内 `MineGame.Text` 也走此路径。动态文案用 `GetTextReplace` 的字符串重载填入 `TextReplaceEnum` 参数。
 
 ## 本机语言与研究
@@ -31,6 +31,7 @@ watched_files:
 - `ReadMineText` 按需缓存两张语言表，沿用 `LanguageBean` 的三个内容字段。表缺失或解析失败时缓存空表。缺行或字段内容为空时，`MineText` 尝试另一种语言相同 ID 和索引，仍无内容则返回空串。保留离线启动，避免调用 `LanguageCfg` 触发 Steam 语言判定。
 - 1069 是语言设置标题，1070、1071 在两种语言下均显示自身名称「中文」和「English」。
 - 1004 是「研究 / Research」入口，1035 提示拖动平移和滚轮缩放。1072 在研究底栏显示「下一矿点 {Value}/{ValueRange}」或「Next site {Value}/{ValueRange}」，其中 `{Value}` 是下一次升级的矿点编号，`{ValueRange}` 是总数。当前进度由卡片单独显示，1073、1074 为完成状态与居中操作。
+- 1105「再点节点或长按研究 / Click again or hold to research」说明原地购买手势。长按进度满且可购买时用 1106「松开研究 / Release to research」。切换语言后核对两种提示，松开或取消时不再显示 1106。
 
 ## 眩晕与休息研究
 
@@ -44,9 +45,11 @@ watched_files:
 
 专注训练或快速恢复任一满级，全员都不再休息。另一分支显示 1081「已免休息 / No breaks」和 1082 的原因说明。英文标题最多 10 个字符，避免挤压研究卡片。
 
-## 大小设置与矿物成就
+## 大小、帧率设置与矿物成就
 
-1083 为角色与矿石大小，1084 为重置。1085 是成就列表标题，1086 是达成提示，1092、1093 分别表示已达成、未达成。
+1083 为角色与矿石大小，1084 为重置。1104 仅提供帧率设置标题「帧率 / FPS」。切换语言时检查标题更新且所选帧率不变。
+
+1085 是成就列表标题，1086 是达成提示，1092、1093 分别表示已达成、未达成。
 
 | 矿物 ID | 矿种 | 成就标题 ID | 中文 | 英文 |
 |---|---|---|---|---|

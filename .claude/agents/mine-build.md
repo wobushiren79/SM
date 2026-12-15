@@ -15,6 +15,7 @@ watched_files:
 - 从 [MineBuildWindow](../../Assets/Editor/MineBuildWindow.cs) 定位菜单、配置检查、输出路径与构建结果。保留开发包默认值和正式包选项。
 - 检查时调用 `MineBuildWindow.CheckConfiguration(out string message)`。不得借检查触发打包、保存场景或改写项目设置。
 - 核对[矿场入口](mine-session.md)和[桌面窗口](mine-desktop.md)需要的场景绑定、开发包性能浮层、窗口模式及 Direct3D 11 设置。
+- 开发包性能行显示实际平均 FPS。正式包同样支持设置页的手动帧率选择，性能浮层仅在编辑器和开发包编入。
 
 按[项目规范](../../CLAUDE.md)说明检查范围，区分配置检查与用户实际出包结果。
 
