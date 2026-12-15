@@ -101,7 +101,20 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".claude/scripts/run-pyt
 
 > 本项目配置表清单随业务开发补充于此。每张表记录：文件名（`excel_xxx[中文说明].xlsx` 命名约定）、Sheet 名、主要列（含 id 段位约定、language 列引用、`valid` 列等）。
 
-### 框架系统（FrameWork，预期）
+### 桌面矿场
+
+| 文件名 | Sheet | 当前用途 |
+|---|---|---|
+| `excel_mine_step[矿场成长].xlsx` | MineStepInfo | id = 组号 × 100 + 目标等级。1～8 对应最初八项研究，9、10 保留给招募后的矿工、搬运工人数。11～13 为眩晕时长、休息概率和休息时长。cost 是达到该档所需金币，amount 是效果，hp 和 coins 是矿石耐久及每块售价。101～108 的 amount 直接用于两职每秒移速，基础 105、满级 300。 |
+| `excel_language[多语言_FrameWork].xlsx` | UIText | `content_cn` 和 `content_en` 分别存放中文和英文，逐行保持占位符一致。1001～1035 为菜单和研究，1036～1040 为矿物，1041～1062 为启动、选档和存档提示，1063～1068 为切换屏幕，1069～1071 为语言选择，1072～1074 为下一矿点编号、已研究和居中，1075～1082 为眩晕及休息研究与免休息提示。1083～1084 为角色与矿石大小及重置，1085～1093 为矿物成就，1094～1103 为开发版 GM 操作、说明及保存与完成提示。 |
+| `excel_ui_text[UI文本_FrameWork].xlsx` | UIText | `content[language]` 存上述文本 id，`remark_content` 同步中文原文。双语内容统一写入语言表。 |
+| `excel_audio_info[音频信息_FrameWork].xlsx` | AudioInfo | 1～5 是运行时合成的矿场短音，名称对应 AudioEnum。 |
+
+1101～1106、1301～1306 的 `amount` 单位为十分之一秒，显示时除以 10，保留非整数秒。1201～1206 的单位为百分比，50 表示 50%。三组均从一级开始，一级费用为零。两项休息研究任一满级即可免休息，眩晕满级仍有 0.5 秒。
+
+四表已同步导出至 `Assets/Resources/JsonText/`。修改矿场双语文案后，核对 `Language_UIText_cn.txt`、`Language_UIText_en.txt` 和 `UIText.txt` 的 ID 及内容，见[矿场文案维护](../skills/mine-text-system/SKILL.md)。只调数值时重新导出 Json 即可，业务表新增字段时先为对应表生成 Entity 并等待编译完成。
+
+### 框架系统（字段参考，部分表尚未建立）
 
 | 文件名 | Sheet | 主要列 |
 |--------|-------|--------|

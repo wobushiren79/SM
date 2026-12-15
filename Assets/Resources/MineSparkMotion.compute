@@ -1,0 +1,31 @@
+#pragma kernel Scatter
+
+// 每组只处理一处矿面。xy 是敲击中心，z 为秒数，w 的符号区分敲击和击碎。
+float4 _Hits[16];
+int _HitCount;
+RWStructuredBuffer<float4> _Sparks;
+
+[numthreads(16, 1, 1)]
+void Scatter(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint3 id : SV_DispatchThreadID)
+{
+    float4 hit = _Hits[group.x];
+    bool broken = hit.w > 0;
+    uint i = lane.x;
+    float t = hit.z;
+    float life = 0.15 + (i % 5) * 0.03;
+    if (group.x >= (uint)_HitCount || (!broken && i >= 4) || t >= life)
+    {
+        // 未使用的四边形缩成一点，复用时不会显示上一批的碎屑。
+        _Sparks[id.x] = 0;
+        return;
+    }
+
+    float angle = abs(hit.w) + i * 2.39996323;
+    float speed = (broken ? 88.0 : 54.0) + (i % 4) * 15.0;
+    float2 direction;
+    sincos(angle, direction.y, direction.x);
+    float2 p = hit.xy + direction * (speed * t);
+    p.y -= 180.0 * t * t;
+    float radius = t < life * 0.55 ? 2.0 : 1.0;
+    _Sparks[id.x] = float4(p, radius, 0);
+}

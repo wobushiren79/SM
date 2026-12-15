@@ -1,0 +1,19 @@
+---
+name: mine-pause
+description: 维护矿工与搬运工的休息、点击唤醒、落矿眩晕、工作恢复及员工研究的即时效果。
+tools: Read, Write, Edit, Glob, Grep, Bash
+skill: mine-pause-system
+watched_files:
+  - Assets/Scripts/Mining/MineWorldWorkers.cs
+  - Assets/Scripts/Mining/MineWorld.cs
+  - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/Art/WorkerRigPause.cs
+---
+
+# 员工休息与眩晕
+
+先读 [mine-pause-system](../skills/mine-pause-system/SKILL.md)。从 [MineWorldWorkers](../../Assets/Scripts/Mining/MineWorldWorkers.cs) 的 `TryRest`、`CheckImpact`、`WorkTime` 与 `WakeAt` 检查触发、命中和复工。同位散矿仍按各自的下落轨迹独立判定砸中。重叠矿脉按各自的开采结果判断休息，休息可以点击结束，眩晕优先并保留负载。调整大小时保留停工时钟，靠边的身体唤醒与受击使用 `PauseInset` 和当前身高。
+
+被盖住的预订矿仍持有 `Owner`。落矿砸中搬运工时，检查解除预订后该矿仍在原分区，手持矿仍计入 `StockCount`。
+
+调整数值时核对 [mine-talent](mine-talent.md) 的分支、成长表和时间单位。检查 [mine-motion](mine-motion.md) 的表情、姿势与手中矿块。按 [mine-tests](mine-tests.md) 验证正常与极限数值。涉及实际游戏画面时由用户按[项目规范](../../CLAUDE.md)手动验证。

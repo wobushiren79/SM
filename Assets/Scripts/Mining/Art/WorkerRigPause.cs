@@ -1,0 +1,259 @@
+using UnityEngine;
+
+/// <summary>停工时保留工作地点和手持物，用同一份暂停时间驱动姿势、脸部和状态标记。</summary>
+public sealed partial class WorkerRig
+{
+    #region 状态与表情
+    private static readonly int ExpressionMap = Shader.PropertyToID("_ExpressionMap");
+    private bool paused, dizzy;
+    private float elapsed, breath, pauseInset;
+    private int expressionFrame;
+    private MaterialPropertyBlock pauseFace;
+    private SpriteRenderer[] marks;
+
+    /// <summary>只在状态切换时更换贴图和开关标记。同一动作恢复时也要还原原有表情和脚步。</summary>
+    private bool SetPause(bool resting, bool stunned, float seconds)
+    {
+        elapsed = Mathf.Max(0, seconds);
+        bool active = resting || stunned;
+        if (active) breath = Mathf.Sin(elapsed * 3.8f);
+        if (paused == active && dizzy == stunned) return false;
+        paused = active;
+        dizzy = stunned;
+        if (marks == null) CreatePauseMarks();
+        foreach (var mark in marks)
+        {
+            mark.enabled = active;
+            if (active) mark.sprite = dizzy ? star : snore;
+        }
+        if (!active)
+        {
+            // 编辑态没有 Animator 采样，用起身末帧复位，避免预览恢复待机时残留下蹲。
+            if (!Application.isPlaying)
+            {
+                Body(0.478f, 0, 0, 0, 0, 0);
+                left.Fold(0, 0);
+                right.Fold(0, 0);
+            }
+            return true;
+        }
+        pauseFace.SetTexture(ExpressionMap, dizzy ? spirals : eyelids);
+        expressionFrame = -1;
+        return true;
+    }
+
+    /// <summary>表情沿用原模型的脸部 UV。标记取头骨位置，始终面向相机，避免随转头变窄。</summary>
+    private void UpdatePauseMarks()
+    {
+        int frame = dizzy ? (int)(elapsed * 12) % 4 : Mathf.RoundToInt(1.5f + 1.5f * breath);
+        if (frame != expressionFrame)
+        {
+            expressionFrame = frame;
+            pauseFace.SetFloat(Expression, frame);
+            body.SetPropertyBlock(pauseFace);
+        }
+
+        float scale = transform.lossyScale.y;
+        Vector3 anchor = head.TransformPoint(0, 0.41f, -0.02f);
+        anchor.z = transform.position.z - scale;
+        for (int i = 0; i < marks.Length; i++)
+        {
+            float x, y, size;
+            if (dizzy)
+            {
+                float angle = elapsed * 8.5f + i * (Mathf.PI * 2 / 3);
+                float depth = Mathf.Sin(angle);
+                x = 0.44f * Mathf.Cos(angle);
+                y = 0.91f - 0.18f * depth;
+                size = 0.88f + 0.17f * depth;
+            }
+            else
+            {
+                float wave = Mathf.Sin(elapsed * 4.5f - i * 1.3f);
+                x = (i - 1) * 0.34f;
+                y = 0.61f + 0.19f * i + wave * 0.055f;
+                size = 0.68f + 0.19f * i + wave * 0.08f;
+            }
+            var symbol = marks[i].transform;
+            symbol.SetPositionAndRotation(anchor + new Vector3(x, y, 0) * scale, Quaternion.identity);
+            symbol.localScale = Vector3.one * size;
+        }
+    }
+    #endregion
+
+    #region 停工动作
+    /// <summary>按当前身高把停工命中的靠边补偿换成模型单位。只偏移骨架。</summary>
+    internal void FitGroundPause(float inset, float workerHeight)
+    {
+        pauseInset = inset * Height / workerHeight;
+    }
+
+    /// <summary>击碎矿石后收腕垂镐，远手与高脚继续撑在墙上。起身时沿用侧墙的收镐过渡。</summary>
+    private WallFrame RestWall(in WallFrame hit)
+    {
+        var rest = new WallFrame
+        {
+            Torso = new(0.46f + 0.03f * breath, 0.04f, -6 + 4 * breath, 4),
+            Look = new(60, -2 + 4 * breath, 49),
+            NearArm = new(1, 37 + 9 * breath, 23, 4), FarArm = new(77, 124, 10, -10),
+            NearLeg = new(62 + 6 * breath, -16, 24), FarLeg = new(105, 38, 53),
+            Tool = new(1, -114 - 7 * breath)
+        };
+        return WallFrame.Blend(hit, rest, elapsed / 0.26f);
+    }
+
+    /// <summary>从仰挖收回手臂，靠远手单绳悬挂。身体随呼吸起伏，双腿错开摆动。</summary>
+    private void RestCeiling(Limb near, Limb far)
+    {
+        float relax = Mathf.SmoothStep(0, 1, elapsed / 0.3f);
+        float sway = Mathf.Sin(elapsed * 3.3f) * relax;
+        Body(0.765f - (0.14f - 0.03f * breath) * relax, 0.034f + 0.067f * sway,
+            18 + 5 * sway, 37 - (55 - 6 * breath) * relax, -2 + 6 * sway, 17 + 32 * relax);
+        far.Arm(154, 187, 31, 9);
+        near.Arm(116 - 123 * relax, 163 - 137 * relax + 5 * sway, 24, 15);
+        near.Leg(60 - 40 * relax + 20 * sway, -23 - 25 * relax + 11 * sway, -9);
+        far.Leg(69 - 16 * relax + 14 * sway, -37 - 24 * relax + 19 * sway, -14);
+        HoldPick(near.grip.position, 35 + 98 * relax + 6 * sway);
+    }
+
+    /// <summary>搬运工休息时屈膝打盹，受击时先下蹲再左右摇晃。空手张臂平衡，有货则始终抱住。</summary>
+    private void PauseGround()
+    {
+        float sway = dizzy ? Mathf.Sin(elapsed * 10) : breath;
+        float impact = dizzy ? Mathf.Clamp01(1 - elapsed / 0.24f) : 0;
+        float bend = dizzy ? 31 + impact * 24 + 6 * sway : 48 - 6 * sway;
+        float height = 0.098f + 0.385f * Mathf.Cos(bend * Mathf.Deg2Rad);
+        float tilt = dizzy ? 13 * sway : -5;
+        // 打盹时上身前倾，头部略抬，长帽檐在最低点也要露出闭眼表情。
+        Body(height, 0, dizzy ? 4 - 15 * impact : -4 + 4 * sway,
+            dizzy ? 8 * Mathf.Cos(elapsed * 10) : 1 + 3 * sway, tilt, 23);
+        left.Leg(bend, -bend, 0);
+        right.Leg(bend, -bend, 0);
+        if (cargo > 0)
+            HoldOre(19 + 7 * sway, 94 + 8 * sway, 9 + tilt);
+        else
+        {
+            left.Arm(8, 52 + 27 * sway, 43 - 17 * sway, 23);
+            right.Arm(8, 52 - 27 * sway, 43 + 17 * sway, 23);
+        }
+    }
+    #endregion
+
+    #region 共享状态图集
+    private static int pauseUsers;
+    private static Sprite snore, star;
+    private static Texture2D eyelids, spirals;
+    private static Material markMaterial;
+
+    /// <summary>第一次停工时建立三个可复用的标记。所有工人共用两套四帧表情与两种像素图案。</summary>
+    private void CreatePauseMarks()
+    {
+        if (++pauseUsers == 1)
+        {
+            eyelids = MakeFace(false);
+            spirals = MakeFace(true);
+            markMaterial = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave };
+            snore = MakeMark(new Color32(91, 208, 255, 255),
+                "#########", "#WWWWWWW#", "#+++++WW#", "####+W+##", "...#W+#..",
+                "..#W+####", ".#W+WWWW#", "#+++++++#", "#########");
+            star = MakeMark(new Color32(255, 183, 28, 255),
+                ".....#.....", "....#W#....", "....#W#....", ".###WWW###.", "#WWWWWWW++#",
+                ".#+WWWW++#.", "..#+WW++#..", "..#+++++#..", "..#++#++#..", ".#+##.##+#.", ".##.....##.");
+        }
+        pauseFace = new MaterialPropertyBlock();
+        body.GetPropertyBlock(pauseFace);
+        marks = new SpriteRenderer[3];
+        for (int i = 0; i < marks.Length; i++)
+        {
+            var mark = new GameObject("工人状态") { layer = gameObject.layer };
+            mark.transform.SetParent(transform, false);
+            marks[i] = mark.AddComponent<SpriteRenderer>();
+            marks[i].sharedMaterial = markMaterial;
+            marks[i].sortingOrder = 1;
+        }
+    }
+
+    /// <summary>按 Worker.shader 的四列红通道生成闭眼呼吸或转动的螺旋眼。</summary>
+    private static Texture2D MakeFace(bool stunned)
+    {
+        const int size = 32;
+        var map = new Texture2D(4 * size, size, TextureFormat.RGBA32, false, true)
+        {
+            wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave
+        };
+        var pixels = new Color32[4 * size * size];
+        for (int frame = 0; frame < 4; frame++)
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            float dx = x - 15.5f;
+            float eye = Mathf.Abs(dx) - 5.5f;
+            bool ink;
+            if (stunned)
+            {
+                float dy = y - 19;
+                float radius = Mathf.Sqrt(eye * eye + dy * dy);
+                float phase = Mathf.Atan2(dy, eye) + radius * 1.6f - frame * Mathf.PI * 0.5f;
+                ink = radius <= 4.3f && (radius <= 1 || Mathf.Cos(phase) > -0.14f)
+                    || Mathf.Abs(dx) < 5 && Mathf.Abs(y - 11 - Mathf.Sin(dx + frame)) < 1.2f;
+            }
+            else
+            {
+                float mouth = y - 11;
+                ink = Mathf.Abs(eye) < 4 && Mathf.Abs(y - 18 - eye * eye * 0.21f) < 1.55f
+                    || dx * dx + mouth * mouth < 2 + frame * 2.2f;
+            }
+            if (ink) pixels[(y * 4 + frame) * size + x] = new Color32(255, 255, 255, 255);
+        }
+        map.SetPixels32(pixels);
+        map.Apply(false, true);
+        return map;
+    }
+
+    /// <summary>用深色轮廓包围亮色符号，在明暗桌面上保持清晰。</summary>
+    private static Sprite MakeMark(Color32 accent, params string[] rows)
+    {
+        int size = rows.Length;
+        var map = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave
+        };
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            Color32 color = rows[y][x] switch
+            {
+                '#' => new Color32(18, 19, 34, 255),
+                'W' => new Color32(255, 255, 238, 255),
+                '+' => accent,
+                _ => default
+            };
+            map.SetPixel(x, size - 1 - y, color);
+        }
+        map.Apply(false, true);
+        var sprite = Sprite.Create(map, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 26, 0, SpriteMeshType.FullRect);
+        sprite.hideFlags = HideFlags.HideAndDontSave;
+        return sprite;
+    }
+
+    /// <summary>模型随局销毁，最后一位使用标记的工人归还共享资源。</summary>
+    private void ReleasePauseArt()
+    {
+        if (marks == null || --pauseUsers != 0) return;
+        Release(snore.texture);
+        Release(star.texture);
+        Release(snore);
+        Release(star);
+        Release(markMaterial);
+        Release(eyelids);
+        Release(spirals);
+    }
+
+    /// <summary>编辑态预览结束立即回收，运行时延后到帧末销毁。</summary>
+    private static void Release(Object asset)
+    {
+        if (Application.isPlaying) Destroy(asset);
+        else DestroyImmediate(asset);
+    }
+    #endregion
+}

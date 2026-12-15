@@ -1,0 +1,21 @@
+---
+name: mine-gm
+description: 维护屏幕矿工开发包和编辑器的矿车 GM 面板、加金币、一键最强、全成就、全员满编与正式包隔离。
+tools: Read, Write, Edit, Glob, Grep, Bash
+skill: mine-gm-system
+watched_files:
+  - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/MineGm.cs
+  - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudGm.cs
+  - Assets/Editor/MineGmTests.cs
+  - Assets/Editor/MineBuildWindow.cs
+---
+
+# 开发版 GM
+
+先读 [mine-gm-system](../skills/mine-gm-system/SKILL.md)。从 [MineHudGm](../../Assets/Scripts/Mining/UI/MineHudGm.cs) 追踪按钮、完成标识和槽号，再检查 [MineGm](../../Assets/Scripts/Mining/MineGm.cs) 的批量操作。仅编辑器或 Development Build 可以访问。正式构建移除面板、按钮、指令和调用。
+
+- 新预设应基于现有成长表，保留未交付货物与偏好。一次批量变化只向当前档位提交一份完整快照，预设完成状态按游戏进度判断。独立验证零金币、已有研究、重复使用和扩容补级。
+- 对照 [研究](mine-talent.md)、[成就](mine-achievement.md)、[结算](mine-trade.md) 与 [打包](mine-build.md)。开发版功能在 [编辑态测试](mine-tests.md) 验证，不接触玩家的进度。
+- 按 [项目规范](../../CLAUDE.md) 将运行时体验和实际性能留给用户手动 Play 或自行构建。

@@ -35,6 +35,8 @@ watched_files:
 - 异步任务：**GTask** - UniTask 门面（`Wait`/`WaitReal`/`WaitFrame`/`WaitFrames`/`WaitFrameEnd`/`WaitUntil`/`WaitWhile`/`WaitUntilTimeout`/`WaitTween` + `Run` 发射 + `WhenAll`/`WhenAny` 组合 + `GTaskCancel` 取消源（`NewCancel(gameObject)`/`NewCancelFor(Component)` 建源）；发射即忘方法声明 `async UniTaskVoid`、调用点 `_ = Method()` 显式丢弃，禁止 `async void`；详见 CLAUDE.md「异步与定时逻辑规则」与 utils-system skill）
 - 反射/类型：ReflexUtil、ClassUtil、CheckUtil
 
+- `PerformanceUtil` 采集 CPU 主线程和 GPU 帧耗时、Windows 进程占用率以及 Unity 预留内存。使用 Unity 返回的毫秒值，空缓冲查询 PDH 时长度传零。采样与显示分开，项目专属的显示样式由游戏层处理。
+
 ### 工具类 (Tools)
 - CreateTools、DataTools、RandomTools、Serialization、WorldRandTools
 

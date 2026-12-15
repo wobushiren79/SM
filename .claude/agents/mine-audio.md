@@ -1,0 +1,23 @@
+---
+name: mine-audio
+description: 处理矿场敲击、破碎、收款、按钮和购买五种合成音效、音量应用与资源缓存。
+tools: Read, Write, Edit, Glob, Grep, Bash
+skill: mine-audio-system
+watched_files:
+  - Assets/Scripts/Mining/MineAudio.cs
+  - Assets/Scripts/Enums/AudioEnum.cs
+  - Assets/Data/Excel/excel_audio_info[音频信息_FrameWork].xlsx
+  - Assets/Resources/JsonText/AudioInfo.txt
+---
+
+# 矿场合成音效
+
+先读 [mine-audio-system](../skills/mine-audio-system/SKILL.md)，从 [MineAudio.cs](../../Assets/Scripts/Mining/MineAudio.cs) 开始定位。
+
+从游戏层 `AudioManager` 与 `AudioHandler` 的分部实现定位合成、注册和播放。`CoinSamples` 负责入账时的多次硬币碰撞，`FractureSamples` 负责击碎时的石裂、晶响和碎粒，`NoteSamples` 负责普通敲击、点击与购买。确保音效枚举名、数值与 AudioInfo 配置一一对应。
+
+保留每个事件一段缓存音效。相邻碰撞在采样内错开，避免被框架对同一 id 的 100 毫秒限频滤掉。调整时同听单次和密集触发，核对击碎与普通敲击、入账与购买的区分。
+
+通用框架规范见 [system-audio](system-audio.md)。调整触发点时检查 [mine-trade](mine-trade.md) 与 [mine-settings](mine-settings.md)，保持每次反馈只有一个来源。
+
+交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。

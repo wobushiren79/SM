@@ -4,8 +4,12 @@
 
 ### Key Architecture
 - 框架层（Assets/FrameWork/，git 子模块 UnityFrameWork）+ 游戏逻辑层（Assets/Scripts/）
+- [共享框架的使用约定](feedback_shared_framework.md) — 屏幕矿工专用需求优先在游戏层实现，适用于所有项目的通用 Bug 修复保留在共享框架中。
 - Handler-Manager 配对模式：Handler=单例逻辑，Manager=MonoBehaviour 资源
 - 全局事件系统：EventHandler 单例 + BaseEvent 实例事件
+
+### ScreenMiner 打包
+- [Windows 打包](feedback_screenminer_development_build.md) — 用户通过 Unity 的「游戏 → 屏幕矿工 → 打包 Windows x64」自行出包，后续不自动构建。窗口默认开发包，游戏层性能条复用框架的通用采样。
 
 ### PixelLab
 - [`feedback_pixellab_require_consent.md`](feedback_pixellab_require_consent.md) — 调用 PixelLab 生成前必须征得用户明确同意（付费服务），禁止其他任务中"顺带"自行生成图片

@@ -630,6 +630,14 @@ flowerSea.ResetSea();   // 全部复原（不重新布点）
 
 ---
 
+## 测试包性能浮层
+
+[框架 FPSHandler](../../../Assets/FrameWork/Scripts/Component/Handler/FPSHandler.cs) 由入口按需初始化。编辑器和 Development Build 下 `Debug.isDebugBuild` 为真，直接显示性能行。其他构建由 `IsShow` 按需读取 `framesShow`。默认位置为右上角，距顶边 4 像素，使用原有半透明黑色背景。
+
+`Update` 每秒用帧数除以实际经过时间，约每半秒重建一次读数。性能快照见 [PerformanceUtil](../utils-system/SKILL.md)。无可用的主线程帧耗时时显示短横线。
+
+屏幕矿工的[场景入口](../mine-session-system/SKILL.md)使用独立性能条，直接复用采样接口。保留框架通用的计时与采样修复，把矿石避让、透明桌面配色和显示条件放在游戏层。避免同时创建两套显示组件。
+
 ## 常用代码模板
 
 ### 创建新的 Handler-Manager 配对

@@ -18,11 +18,11 @@ watched_files:
 ## 职责范围
 
 ### 多语言管理
-- **TextHandler** - 多语言逻辑处理，语言切换接口 [FrameWork/Scripts/Component/Handler/TextHandler.cs](Assets/FrameWork/Scripts/Component/Handler/TextHandler.cs)
-- **TextManager** - 多语言文本管理器，加载语言 JSON 资源 [FrameWork/Scripts/Component/Manager/TextManager.cs](Assets/FrameWork/Scripts/Component/Manager/TextManager.cs)
+- [TextHandler](../../Assets/FrameWork/Scripts/Component/Handler/TextHandler.cs) 处理多语言逻辑及语言切换。
+- [TextManager](../../Assets/FrameWork/Scripts/Component/Manager/TextManager.cs) 加载语言 JSON 资源。
 
 ### 多语言 UI 组件
-- **UITextLanguageView** - 多语言文本组件，自动根据 key 切换语言 [FrameWork/Scripts/Component/UI/UITextLanguageView.cs](Assets/FrameWork/Scripts/Component/UI/UITextLanguageView.cs)
+- [UITextLanguageView](../../Assets/FrameWork/Scripts/Component/UI/UITextLanguageView.cs) 自动根据 key 切换语言。
 
 ### 多语言数据
 - **LanguageBean / LanguageBeanPartial** - 多语言数据模型；`LanguageBeanPartial.cs` 中的 `LanguageCfg` 静态构造与 `GetInitialLanguage()` 负责默认语言判定（Steam 优先）
@@ -36,12 +36,18 @@ watched_files:
 
 语言枚举 `LanguageEnum`：`cn=0 / en=1 / jp=2 / kr=3 / tw=4 / de=5 / fr=6 / ru=7 / es=8 / br=9(巴西葡萄牙语) / pl=10 / tr=11`（追加不改旧值，存档兼容）。
 
-实现位置：[LanguageBeanPartial.cs](Assets/FrameWork/Scripts/Bean/MVC/LanguageBeanPartial.cs)（静态构造 + `GetInitialLanguage()`），[GameConfigBean.cs](Assets/FrameWork/Scripts/Bean/GameConfigBean.cs)（`GetLanguage()` 空串回退）。
+实现见 [LanguageBeanPartial.cs](../../Assets/FrameWork/Scripts/Bean/MVC/LanguageBeanPartial.cs) 的静态构造和 `GetInitialLanguage()`，以及 [GameConfigBean.cs](../../Assets/FrameWork/Scripts/Bean/GameConfigBean.cs) 的 `GetLanguage()` 空串回退。
 
 > 注意：`LanguageBean.cs` 是自动生成的，`currentLanguage = ""` 不能直接改，必须用 `LanguageBeanPartial.cs` 的静态构造覆盖。
 
-### 语言资源
-- 存放路径：`Assets/Resources/JsonText/Language_UIText_*.txt`
+### 桌面矿场的离线双语
+
+- [MineServices.cs](../../Assets/Scripts/Mining/MineServices.cs) 的 `TextHandler.MineEnglish` 默认关闭，首次读取本机 PlayerPrefs 键 `ScreenMiner.MineEnglish`。`SetMineEnglish(bool)` 保存切换结果，三个档位共用，独立于框架的 Steam 语言判定。
+- `TextHandler.MineText` 按需缓存 `Language_UIText_cn.txt` 和 `Language_UIText_en.txt`。当前语言缺表、缺行或内容为空时查询另一种语言的相同 ID 和内容索引。未选档时直接调用 `MineText`，局内可用 `MineGame.Text`，动态文案调用字符串重载 `GetTextReplace`。
+- 菜单、研究和矿名使用 1001～1040，启动、选档和保存反馈使用 1041～1062，切换屏幕使用 1063～1068。1069～1071 是语言选择，1072～1074 为下一矿点编号、已研究和居中。详见[矿场文案指南](../skills/mine-text-system/SKILL.md)。
+- 1075～1077 为防砸训练、专注训练和快速恢复。1078～1080 以 `{Value}` 和 `{ValueRange}` 预览相邻等级的眩晕秒数、休息概率和休息秒数。1081、1082 显示全员免休息的状态与原因。
+- 1083、1084 为角色与矿石大小及重置，1085～1093 为首次解锁矿物的成就。1087 的 `{Name}` 使用当前语言的矿物名（1037～1040）。切换语言时应同时刷新成就标题、说明和达成状态。
+- 开发版 GM 使用 1094～1103。切换语言时核对操作名称、效果说明、当前存档提示和完成反馈。1095「增加金币」沿用 1015、1027 的货币名 `coins`，1038 的 `Gold` 指金矿。
 
 ### 数据流
 ```
@@ -59,7 +65,7 @@ TextManager 加载 Language_UIText_*.txt
 - 多语言 key 统一放在 Excel 中管理，通过 ExcelEditorWindow 导出
 - 所有文本显示必须使用 UITextLanguageView 或通过 TextHandler 获取
 - 新增文本 key 需在 Excel 配置中添加
-- 语言切换触发全局事件，所有 UI 需响应刷新
+- 框架语言切换触发全局事件。桌面矿场使用独立偏好，切换后由矿场界面重新取文案。
 
 ## ⚠️ 一个多语言ID承载多条文本（content / content_1 / content_2）
 

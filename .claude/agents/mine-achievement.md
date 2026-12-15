@@ -1,0 +1,25 @@
+---
+name: mine-achievement
+description: 维护新矿成就的解锁、旧档进度、成就册、基地横幅与像素烟花。
+tools: Read, Write, Edit, Glob, Grep, Bash
+skill: mine-achievement-system
+watched_files:
+  - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/MineGm.cs
+  - Assets/Scripts/Mining/ScreenMine.cs
+  - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudAchievements.cs
+  - Assets/Scripts/Mining/UI/MineFireworks.cs
+  - Assets/Scripts/Mining/Art/MinePixels.cs
+  - Assets/Editor/MineAchievementTests.cs
+---
+
+# 新矿成就与庆祝
+
+先读 [mine-achievement-system](../skills/mine-achievement-system/SKILL.md)。核对 [MineGame.Upgrade](../../Assets/Scripts/Mining/MineGame.cs) 的购买校验与最高矿级，首个矿点升级到某一新矿种时触发一次。扩容补点、重新载入、招募、入账及后台存档重试都不能重播。
+
+从 [ScreenMine](../../Assets/Scripts/Mining/ScreenMine.cs) 跟踪当前档位的事件，再检查 [成就册与提示](../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 和 [烟花](../../Assets/Scripts/Mining/UI/MineFireworks.cs)。中英文切换、移动矿车、关闭特效、计数器折叠都应保持正确的显示和命中。切档不继承庆祝进度。
+
+涉及实际矿级与文案时联查 [mine-talent](mine-talent.md)、[mine-text](mine-text.md) 与 [mine-save](mine-save.md)。按 [项目规范](../../CLAUDE.md) 运行编辑态回归，Play 由用户手动验证。
+
+[GM](mine-gm.md) 的全成就和一键最强会按升序通知所有新增矿级，批量操作不重复发奖。

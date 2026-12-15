@@ -33,6 +33,7 @@ ExportedObj/
 sysinfo.txt
 
 # Builds
+/Builds/
 *.apk
 *.unitypackage
 ThaumAge/Assets/Texture/BlockTextureArray/

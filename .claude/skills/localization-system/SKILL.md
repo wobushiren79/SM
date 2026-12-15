@@ -89,9 +89,9 @@ LanguageEnum
 
 ### 关键代码
 
-**[LanguageBeanPartial.cs](Assets/FrameWork/Scripts/Bean/MVC/LanguageBeanPartial.cs)** — 在 `LanguageCfg` 中提供 `GetInitialLanguage()` 和静态构造（覆盖自动生成文件中的 `currentLanguage = ""`）。
+**[LanguageBeanPartial.cs](../../../Assets/FrameWork/Scripts/Bean/MVC/LanguageBeanPartial.cs)** — 在 `LanguageCfg` 中提供 `GetInitialLanguage()` 和静态构造（覆盖自动生成文件中的 `currentLanguage = ""`）。
 
-**[GameConfigBean.cs](Assets/FrameWork/Scripts/Bean/GameConfigBean.cs)** — `language` 默认空串，`GetLanguage()` 空串时回落到 Steam 检测：
+**[GameConfigBean.cs](../../../Assets/FrameWork/Scripts/Bean/GameConfigBean.cs)** — `language` 默认空串，`GetLanguage()` 空串时回落到 Steam 检测。
 
 ```csharp
 //语言（留空时由 LanguageCfg.GetInitialLanguage 判定）
@@ -127,6 +127,24 @@ BaseLauncher.Start()
 ---
 
 ## 使用现有文本
+
+### ScreenMiner 桌面矿场
+
+桌面矿场从 [MineServices.cs](../../../Assets/Scripts/Mining/MineServices.cs) 的 `TextHandler.Instance.MineEnglish` 读取本机语言。默认中文，调用 `SetMineEnglish(true)` 选英文，传 `false` 切回中文。偏好保存在 PlayerPrefs 的 `ScreenMiner.MineEnglish`，三个存档共用。切换后由矿场界面重新取文案，无需初始化 Steam 和 GameConfig。
+
+矿场的 `MineGame.Text` 调用 `TextHandler.MineText`。中英文表 `Language_UIText_cn.txt`、`Language_UIText_en.txt` 各在首次使用时解析一次。缺表、解析失败、缺少 ID 或指定内容为空时，查询另一种语言的相同字段。两者均缺失返回空串。
+
+启动、三槽选择、覆盖确认、拖动提示及保存反馈使用 1041～1062。`MineHudStart.cs` 中的 `MineHud.SlotText` 在创建 MineGame 前即可调用 `TextHandler.Instance.MineText`，1046、1050、1062 将存档编号填入 `{Value}`。两份 UIText 工作表须按相同 ID 升序更新。
+
+切换屏幕的设置项使用 1063～1068。用 `TextReplaceEnum.Value` 替换 1064 的屏幕编号，按显示器的主屏属性决定是否显示 1065。1066～1068 分别说明只有一台显示器、平台不支持和切换失败。详见 [矿场文案维护](../mine-text-system/SKILL.md)。
+
+1001～1016 为菜单与购买提示，1017～1024 和 1025～1032 分别对应最初八项研究的名称和说明，1033～1035 为操作提示，1036～1040 为五种矿物。1069～1071 为语言选项，1072～1074 对应下一矿点编号、已研究和居中。研究说明使用 `GetTextReplace(模板, 字典)` 的字符串重载。两种语言的模板在 `excel_language` 的 UIText 工作表里共用 ID，`excel_ui_text` 同步登记 ID 和中文。
+
+1075～1077 是防砸训练、专注训练和快速恢复。对应的 1078～1080 使用 `{Value}` 和 `{ValueRange}` 分别接收上一级与目标等级的数字。模板提供箭头及单位，眩晕和休息时长换算成秒后填入，休息概率填百分数。任一休息研究满级后，另一项显示 1081、1082 的免休息提示。
+
+1083、1084 用于角色与矿石大小及重置。1085、1086 是成就列表标题和达成提示，1088～1091 是四个成就标题，1092、1093 是状态。成就说明共用 1087，将对应等级的 `MineGame.OreName` 填入 `TextReplaceEnum.Name`。英文保留 `Unlock {Name} for the first time` 的词间空格，中文使用 `首次解锁{Name}`。
+
+开发版 GM 的 1094～1103 沿用两种语言的 UIText 表。1094 为标题，1095 为增加金币，1096～1098 与 1099～1101 按相同顺序提供三个操作名称和效果说明。1102 提示改动会保存到当前存档。1103「已完成 / Done」表示操作结束，1073「已研究 / Completed」仅表示研究状态。
 
 ### 通过ID获取文本
 
@@ -204,7 +222,7 @@ tmpText.text = TextHandler.Instance.GetTextById(1001);
 | 1 | `content_1` | 详情 / 描述 |
 | 2 | `content_2` | 额外文本（备注等） |
 
-由 [TextManager.GetTextById](Assets/FrameWork/Scripts/Component/Manager/TextManager.cs) 的 `contentIndex` 参数选择读取哪一列（约定：textId=0 表示无文本，静默返回空串不报错）。
+由 [TextManager.GetTextById](../../../Assets/FrameWork/Scripts/Component/Manager/TextManager.cs) 的 `contentIndex` 参数选择读取哪一列。textId=0 表示无文本，静默返回空串。
 
 **因此「名称」和「详情」应当共用同一个多语言ID**，分别用 `content`（index 0）和 `content_1`（index 1）取值，**而不是分配两个独立ID**。
 
@@ -372,7 +390,8 @@ TextReplaceEnum
 ├── RegainHPReceived  - 累计被治疗HP
 ├── RegainHPCast      - 累计施放治疗HP
 ├── OnFieldTime       - 在场存活时间(秒)
-└── Value             - 通用数值占位（无专属语义枚举时的默认选择）
+├── Value             - 通用数值占位（无专属语义枚举时的默认选择）
+└── ValueRange        - 数值范围或双值模板中的第二个数
 ```
 
 > **选键原则**：有语义占位的优先用语义占位（击杀→`KillNum`、秒→`Time_S`、百分比→`Percentage`），无合适语义时用通用 `Value`；都不合适再在 `TextReplaceEnum`（BaseGameEnum.cs）**追加**新枚举值（不改旧值）。同一数值可同时挂多个键。

@@ -1,0 +1,36 @@
+---
+name: mine-settings
+description: 修改矿车设置页、音量与角色矿物大小滑条、静音、特效开关、中英文切换、多显示器切换与保存返回操作。
+tools: Read, Write, Edit, Glob, Grep, Bash
+skill: mine-settings-system
+watched_files:
+  - Assets/Scripts/Mining/MineServices.cs
+  - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudStart.cs
+  - Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs
+  - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/ScreenMine.cs
+  - Assets/Scripts/Bean/Game/MineSaveBean.cs
+---
+
+# 矿场设置与偏好
+
+先读 [mine-settings-system](../skills/mine-settings-system/SKILL.md)，从 [MineHud.cs](../../Assets/Scripts/Mining/UI/MineHud.cs) 开始定位。
+
+确认 `BuildSettings` 读写当前档位的 `MineGame`，并让音量、静音和特效在运行时立即生效。预览与初始化不能意外修改进度。
+
+`BuildDisplay` 和 `SetDisplay` 处理局内屏幕信息、按钮可用性和错误提示。屏幕选择属于本机偏好。窗口移动、热插拔和设备记忆由 [mine-desktop](mine-desktop.md) 负责。
+
+存档返回能力归 [mine-save](mine-save.md)，短音通道归 [mine-audio](mine-audio.md)。手动保存时核对当前槽的设置、可见及隐藏库存和 `freeDropPositions`。更换屏幕或重置大小不触发旧库存迁移。修改面板尺寸时保留最小画布上的完整操作空间。
+
+金币与人数的收起箭头由 [mine-hud](mine-hud.md) 独立管理。折叠时保持设置页与当前存档提示。
+
+`LanguageButton` 提供中文与 English。跟踪 `LanguageRequested` 至 `ScreenMine.ChangeLanguage`，确认当前档位、矿车、设置页和保存反馈保持一致。
+
+`SettingSlider` 复用音量与角色矿石大小滑杆。大小按档保存，100% 代表现有 4/5 尺寸，范围 50%～150%。重置只改大小。编辑器和开发包放大矿物时，沿 `ScreenMine.ResizeArt` 检查[性能行的顶边间距](../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs)。关闭特效仍显示成就名。
+
+交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。
+
+粒子开关关闭时，员工的闭眼、旋涡眼、蓝色 Z 和星星仍保留，方便判断能否点击唤醒。
+
+[GM](mine-gm.md) 位于开发版基地管理页，独立于设置页。应用预设不会重置音量、特效、语言、显示器或大小。

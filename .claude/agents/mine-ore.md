@@ -1,0 +1,30 @@
+---
+name: mine-ore
+description: 调整屏幕三边独立随机分布、重叠矿面命中、矿点重生、矿石等级与耐久、鼠标点击伤害。
+tools: Read, Write, Edit, Glob, Grep, Bash
+skill: mine-ore-system
+watched_files:
+  - Assets/Scripts/Bean/Game/MineSaveBean.cs
+  - Assets/Scripts/Mining/MineWorld.cs
+  - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/UI/MineView.cs
+  - Assets/Scripts/Mining/UI/MineSparkGraphic.cs
+---
+
+# 矿点生成与手动开采
+
+先读 [mine-ore-system](../skills/mine-ore-system/SKILL.md)，从 [MineWorld.cs](../../Assets/Scripts/Mining/MineWorld.cs) 开始定位。
+
+追踪 `Place`、`Anchor`、`Sync` 和 `Strike`，使手动与自动开采共享矿点耐久及重生流程。开局、读档、扩容及重生都独立抽取所属边与沿边位置。允许同边或完全重叠，只保留 `Anchor` 的安全边距。单次点击只扣最前一块可见矿面一点耐久。矿脉和命中区共用本局倍率，默认显示原始美术的 4/5，冒出时按 `Depth` 判断可见范围，切屏或调节大小时只更新最终锚点，避免重播。
+
+贴边矿点由 `Place` 定位，地面散矿由 `Strike` 逐块抽取落点，相关规则见 [mine-loot](mine-loot.md)。矿块与矿点位置相交时，优先处理可拾取矿块。地面只命中 `Surface()` 返回的前景，背层记录和回抛中的矿块排除在点击目标外。新员工须完成出洞、翻滚和起身才能预订矿点。
+
+敲击和击碎时，[MineSparkGraphic](../../Assets/Scripts/Mining/UI/MineSparkGraphic.cs) 在 GPU 上计算碎屑运动。碎屑只提供视觉反馈，不参与射线命中或库存结算。关闭特效后仍应能开采和拾取矿块。
+
+工人接近路径归 [mine-workers](mine-workers.md)，矿石碎裂后的轨迹归 [mine-loot](mine-loot.md)。改矿级时同步核对数值、精灵、文案和储存的货物等级。
+
+检查 [研究](mine-talent.md) 的逐点升级。按稳定序号匹配 `oreTiers`，重生时保留原序号和等级，扩容只增加一级矿点。
+
+交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。
+
+矿工亲自敲碎后判定休息。点击休息中的员工优先于采矿和拾取，玩家破矿不会让原矿工休息。

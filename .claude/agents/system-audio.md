@@ -19,8 +19,10 @@ watched_files:
 ## 职责范围
 
 ### 音频管理
-- **AudioHandler** - 音频逻辑处理单例 [FrameWork/Scripts/Component/Handler/AudioHandler.cs](Assets/FrameWork/Scripts/Component/Handler/AudioHandler.cs)
-- **AudioManager** - 音频资源与播放管理 [FrameWork/Scripts/Component/Manager/AudioManager.cs](Assets/FrameWork/Scripts/Component/Manager/AudioManager.cs)
+
+桌面版由 [MineAudio.cs](../../Assets/Scripts/Mining/MineAudio.cs) 的两个 partial 扩展提供合成音效。场景入口先用 `AudioManager.PrepareMine` 绑定相机上的现有监听器，并把五种合成短音按 `PathSound/{AudioEnum}` 放进缓存。播放继续经过框架按 id 独立计算的 100 毫秒限频与 AudioInfo 音量缩放，矿场的音量和静音存入 MineSaveBean。硬币互碰和晶石碎裂在各自的单个片段内合成，详见 [mine-audio](mine-audio.md)。
+- **AudioHandler** - 音频逻辑处理单例 [FrameWork/Scripts/Component/Handler/AudioHandler.cs](../../Assets/FrameWork/Scripts/Component/Handler/AudioHandler.cs)
+- **AudioManager** - 音频资源与播放管理 [FrameWork/Scripts/Component/Manager/AudioManager.cs](../../Assets/FrameWork/Scripts/Component/Manager/AudioManager.cs)
 
 ### 环境音 (PlayEnvironment) — 单路循环（虫鸣/雨声等场景氛围）
 - 框架层 `PlayEnvironment(long id, volumeScale)` / `PlayEnvironment(long id)`（取 `environmentVolume`）：按 `AudioInfo` 表 id 取 `name_res`，走 `GetEnvironmentClip` 从 `Assets/LoadResources/Audio/Environment/` 目录经 Addressables 加载（组 `Audio_Environment`，逐文件 entry、address=完整路径），在**环境音专用 AudioSource**（`audioSourceForEnvironment`，挂在 AudioListener 物体上）循环播放；`StopEnvironment()` 停止。
@@ -58,8 +60,8 @@ watched_files:
 - **ESC 退出音效**：游戏层可订阅 `InputActionUIEnum.ESC` 的 `InputAction.started` 一处全局补播退出音；不要在各 UI 的 ESC/退出分支里手动加播放。
 
 ### 音频 UI 组件
-- **AudioView** - 音频视图控制 [FrameWork/Scripts/Component/UI/AudioView.cs](Assets/FrameWork/Scripts/Component/UI/AudioView.cs)
-- **ButtonAudio** - 按钮音效 [FrameWork/Scripts/Component/UI/ButtonAudio.cs](Assets/FrameWork/Scripts/Component/UI/ButtonAudio.cs)
+- **AudioView** - 音频视图控制 [FrameWork/Scripts/Component/UI/AudioView.cs](../../Assets/FrameWork/Scripts/Component/UI/AudioView.cs)
+- **ButtonAudio** - 按钮音效 [FrameWork/Scripts/Component/UI/ButtonAudio.cs](../../Assets/FrameWork/Scripts/Component/UI/ButtonAudio.cs)
 
 ### 音频数据
 - **AudioBean** - 音频资源数据

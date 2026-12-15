@@ -109,6 +109,12 @@ Assets/FrameWork/Scripts/           Assets/Scripts/
 
 ---
 
+## 性能采样
+
+[PerformanceUtil](../../../Assets/FrameWork/Scripts/Utils/PerformanceUtil.cs) 由当前项目的性能显示组件配对调用 `Init` 和 `Dispose`。通用界面使用 `FPSHandler`，屏幕矿工使用[游戏层性能条](../../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs)，同一时间只由一处持有采样资源。显示时每帧 `CaptureFrame`，`Refresh` 内部每半秒更新一次。按 [Unity FrameTiming](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/FrameTiming.html) 的毫秒单位直接平均 CPU 主线程及 GPU 帧耗时。内存取 `Profiler.GetTotalReservedMemoryLong`。
+
+Windows 使用进程处理器时间差和 PDH 的 GPU Engine 计数器。按次释放进程对象，首次查询所需缓冲时传零长度及空指针。初始化失败时关闭已创建的查询句柄。无有效读数时界面显示短横线。
+
 ## 游戏层工具类（`Assets/Scripts/Utils/`）
 
 游戏层业务工具（依赖 Handler/Manager、读配置表的业务封装等）放在 `Assets/Scripts/Utils/`，按业务领域聚合命名（如 `XxxUtil`）。游戏层**不设独立 Extension 目录**，扩展方法统一放框架层 `Extension/`。具体业务工具清单随游戏层建立在各自业务 skill 中登记。

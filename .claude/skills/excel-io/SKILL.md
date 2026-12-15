@@ -170,6 +170,14 @@ python .claude/scripts/excel_schema.py --path "Assets/Data/Excel/<文件名>.xls
 3. `excel_find.py --where id=<id>` 复核
 4. Unity Editor 导出 JSON
 
+### 多级研究与双语配置联动
+
+1. 先核对成长表的分组用途。以矿场为例，组 9、10 留给招募，新增研究使用组 11～13。每组按 `组号 × 100 + 等级` 插入，检查等级连续、费用和效果单位。
+2. 两张 UIText 工作表按相同 ID 升序插入。语言表填写中英文，登记表同步中文和引用 ID。核对每个模板两种语言中的占位符及出现次数。对于 1087 这类共享模板，分别代入 1037～1040 的中英文矿物名，检查词间空格与最终显示文本。
+3. 导出后重新读取成长表、两种语言和登记表的 JSON，逐行比对字段。矿场换算规则见[矿场文案维护](../mine-text-system/SKILL.md)。
+
+开发版 GM 在两张 UIText 工作表中使用 1094～1103。按工作表分别校验 ID 唯一性。UIText 的 1101～1103 与 MineStepInfo 的同号成长记录相互独立。只更新 GM 文案时核对两种语言的 Language_UIText 和 UIText 登记，不改动成长表。
+
 ### 工作流 C：删除废弃配置
 1. `excel_find.py --where id=<id>` 确认要删的内容
 2. `excel_delete_row.py --id <id> --dry-run` 预览

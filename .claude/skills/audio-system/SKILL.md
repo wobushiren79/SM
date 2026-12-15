@@ -36,20 +36,24 @@ AudioManager   - 音频资源管理器（持有 3 条 AudioSource、AudioListene
 
 | 文件 | 层 | 职责 |
 | --- | --- | --- |
-| [Assets/FrameWork/Scripts/Component/Handler/AudioHandler.cs](Assets/FrameWork/Scripts/Component/Handler/AudioHandler.cs) | 框架 | 通用播放 API：`InitAudio`、`PlayMusicForLoop`、`PlayMusicListForLoop`、`PlaySound`、`PlayEnvironment`、暂停/停止/恢复；**连续音效**（`PlayLoopSound`/`StopLoopSound`/`StopAllLoopSound`/`PauseAllLoopSound`/`RestoreAllLoopSound`/`IsLoopSoundPlaying`，含异步竞态令牌防护、`LoopSoundEntry` 活跃字典）；**定时淡出音效** `PlaySoundTimedFade`（借池化独立音源+`CoroutineForPlayTimedFade` 淡出协程，一次性播放不登记 `dicLoopActive`）；**单次音效**（`PlaySoundOnce`/`StopSoundOnce`，独立音源播一次+任意时刻可截断，登记 `dicOnceActive` 含 token 竞态防护） |
-| [Assets/FrameWork/Scripts/Component/Manager/AudioManager.cs](Assets/FrameWork/Scripts/Component/Manager/AudioManager.cs) | 框架 | 3 条 `AudioSource` 懒加载、`AudioListener`、按类型加载并缓存 `AudioClip`（`GetMusicClip`/`GetSoundClip`/`GetEnvironmentClip` → `LoadClipDataByAddressbles`）；**连续音效音源池**（`loopSoundRoot` 容器 + `DequeueLoopSource`/`RecycleLoopSource` + `MaxLoopSource=16` 上限） |
+| [Assets/FrameWork/Scripts/Component/Handler/AudioHandler.cs](../../../Assets/FrameWork/Scripts/Component/Handler/AudioHandler.cs) | 框架 | 通用播放 API：`InitAudio`、`PlayMusicForLoop`、`PlayMusicListForLoop`、`PlaySound`、`PlayEnvironment`、暂停/停止/恢复；**连续音效**（`PlayLoopSound`/`StopLoopSound`/`StopAllLoopSound`/`PauseAllLoopSound`/`RestoreAllLoopSound`/`IsLoopSoundPlaying`，含异步竞态令牌防护、`LoopSoundEntry` 活跃字典）；**定时淡出音效** `PlaySoundTimedFade`（借池化独立音源+`CoroutineForPlayTimedFade` 淡出协程，一次性播放不登记 `dicLoopActive`）；**单次音效**（`PlaySoundOnce`/`StopSoundOnce`，独立音源播一次+任意时刻可截断，登记 `dicOnceActive` 含 token 竞态防护） |
+| [Assets/FrameWork/Scripts/Component/Manager/AudioManager.cs](../../../Assets/FrameWork/Scripts/Component/Manager/AudioManager.cs) | 框架 | 3 条 `AudioSource` 懒加载、`AudioListener`、按类型加载并缓存 `AudioClip`（`GetMusicClip`/`GetSoundClip`/`GetEnvironmentClip` → `LoadClipDataByAddressbles`）；**连续音效音源池**（`loopSoundRoot` 容器 + `DequeueLoopSource`/`RecycleLoopSource` + `MaxLoopSource=16` 上限） |
 | `Assets/Scripts/Component/Handler/AudioHandler.cs`（游戏层，随业务建立） | 游戏 | 业务封装：按场景选曲 `PlayMusicForXxx`、`ActionForUIOnClick` 通用 UI 点击音效；**`AudioEnum` 重载**（各 `Play*`/`Stop*` 接受枚举，内部 `(long)` 转发到框架层 long 接口） |
 | `Assets/Scripts/Enums/AudioEnum.cs`（游戏层，随业务建立） | 游戏 | **音频枚举**：枚举值 = `AudioInfo` 配置表 id，枚举名 = `name_res`（去扩展名）。是业务代码调用音频的**首选方式**（替代裸 id），枚举底层类型为 `long` |
 | `Assets/Scripts/Component/Manager/AudioManager.cs`（游戏层 partial） | 游戏 | 通用点击音效**排除名单**：`listExcludeUIClickByName`（按 GameObject 名排除）+ `listExcludeUIClickBySprite`（按 sprite 名排除）。默认所有按钮响，命中名单者静音 |
-| [Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBean.cs](Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBean.cs) | 框架 | 自动生成的配置 Bean + `AudioInfoCfg`（`GetItemData(id)`） |
-| [Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBeanPartial.cs](Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBeanPartial.cs) | 框架 | 配置 Bean 的扩展方法（手写代码写这里） |
-| [Assets/FrameWork/Scripts/Component/UI/ButtonAudio.cs](Assets/FrameWork/Scripts/Component/UI/ButtonAudio.cs) | 框架 | 按钮自带点击音效组件（挂在 Button 上，直接放 AudioClip） |
-| [Assets/FrameWork/Scripts/Component/UI/AudioView.cs](Assets/FrameWork/Scripts/Component/UI/AudioView.cs) | 框架 | 本地 AudioClip 列表按名播放（脱离配置表的就地播放） |
-| [Assets/FrameWork/Scripts/Enums/BaseGameEnum.cs](Assets/FrameWork/Scripts/Enums/BaseGameEnum.cs) | 框架 | `AuidoTypeEnum` 枚举（注意官方拼写为 **Auido**） |
+| [Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBean.cs](../../../Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBean.cs) | 框架 | 自动生成的配置 Bean + `AudioInfoCfg`（`GetItemData(id)`） |
+| [Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBeanPartial.cs](../../../Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBeanPartial.cs) | 框架 | 配置 Bean 的扩展方法（手写代码写这里） |
+| [Assets/FrameWork/Scripts/Component/UI/ButtonAudio.cs](../../../Assets/FrameWork/Scripts/Component/UI/ButtonAudio.cs) | 框架 | 按钮自带点击音效组件（挂在 Button 上，直接放 AudioClip） |
+| [Assets/FrameWork/Scripts/Component/UI/AudioView.cs](../../../Assets/FrameWork/Scripts/Component/UI/AudioView.cs) | 框架 | 本地 AudioClip 列表按名播放（脱离配置表的就地播放） |
+| [Assets/FrameWork/Scripts/Enums/BaseGameEnum.cs](../../../Assets/FrameWork/Scripts/Enums/BaseGameEnum.cs) | 框架 | `AuidoTypeEnum` 枚举（注意官方拼写为 **Auido**） |
 
 > 提示：`AudioHandler` / `AudioManager` 都是 `partial` 类，框架层放通用播放能力，游戏层放业务封装（按场景选曲、UI 点击音效）。修改时按职责选对应层。
 
 ## 音频配置表
+
+### 桌面矿场的本地合成音效
+
+[MineAudio.cs](../../../Assets/Scripts/Mining/MineAudio.cs) 用游戏层 partial 接入。AudioInfo 的 1～5 与 `Assets/Scripts/Enums/AudioEnum.cs` 中 MineHit、MineBreak、MineCoin、MineClick、MineBuy 一致。启动调用 `PrepareMine` 将合成短音放入框架音效缓存并复用场景 AudioListener，这五项无需 Addressables 文件。调用 `AudioHandler.PlaySound(AudioEnum)` 仍走表内缩放与同 id 限频。硬币互碰和晶石碎裂的多次接触均在单段音频内完成，见 [mine-audio-system](../mine-audio-system/SKILL.md)。矿场独立设置存于 MineSaveBean，由 `SetMineVolume` 写入通道，避免重复乘音量。
 
 - **真实源**：`Assets/Data/Excel/excel_audio_info*.xlsx`（工作表导出为 `Assets/Resources/JsonText/AudioInfo.txt`）。改配置必须改 Excel（见 CLAUDE.md「Excel 是唯一真实源」），仅改 JSON 下次导出会被覆盖。
 - **字段**（`AudioInfoBean`）：`id`、`name_res`（资源文件名，不含扩展名）、`remark`（备注）、`audio_type`（0 音效 / 1 音乐 / 2 环境音）、`volume_scale`（float，音效音量缩放；**0 或空 = 1（不缩放）**，填值后框架层 `PlaySound` 自动在基础音量上 ×该系数）。
@@ -105,7 +109,7 @@ AudioHandler.Instance.PlaySound(beanData.soundHitId);
 - **首选：配置表 `volume_scale`**（固定缩放）。某个音效需要恒定放大/缩小时，直接在 Excel `AudioInfo` 该行填 `volume_scale`，框架层 `PlaySound` 核心方法会在 `audioInfo` 取到后自动 `volumeScale *= volume_scale`（`volume_scale <= 0` 视为 1 不缩放）。调用处保持普通 `PlaySound(AudioEnum.xxx)` 即可，**无需在代码里写缩放倍率**。
 - `PlaySound(..., float volumeScale, ...)` 的 `volumeScale` 是**绝对音量**（直接作为最终音量）；`PlaySoundForVolumeScale(audio, volumeScale)` 的 `volumeScale` 是**运行时叠加在配置音量上的倍率**（会与配置 `volume_scale` 叠乘：`soundVolume × 运行时倍率 × 配置 volume_scale`）。固定缩放优先用配置列，不要写死在代码里。
 - `soundId == 0`（`AudioEnum.None`）或 `volumeScale == 0` 直接跳过。
-- **防抖**：同一 `soundId` 在 0.1s 内重复请求会被忽略（`timeUpdateForRepeatPlay` + `lastPlaySoundId`），避免密集命中时音效炸裂。
+- **防抖** 由 `TryPassRepeatSoundCheck` 按 `Time.unscaledTime` 判定。`PlaySound` 与 `PlaySoundForInterval` 共用 `dicTimeForLastPlaySound`，每个 id 独立记时。`PlaySound` 在上次放行后不足 0.1 秒会丢弃同 id 请求，期间播放其他音效也不会重置记录。
 
 ### 2. 音乐（循环，Music）
 
@@ -156,7 +160,7 @@ AudioHandler.Instance.StopEnvironment();
   - **该机制由 `UIHandler.Update()` 的物理鼠标点击 + `RaycastAll` 驱动，只认物理鼠标点击/触摸**，不监听 `Button.onClick`、也覆盖不到 ESC 退出。因是默认全响，各 UI **无需**在 `OnClickForButton`/打开界面处手动加播点击音（会与本机制重复）。
   - **弹窗背景点击关闭音效**（自动）：`ActionForUIOnClick` 里额外判断——点击对象经 `GetComponentInParent<DialogView>()` 命中、且正是该弹窗的 `ui_Background`、且 `dialogData.isDestroyBG==true` 时，播退出音。因背景按钮 image 常无 sprite，此判断**放在 sprite 空判之前**。所有弹窗均继承 `DialogView` 故一处覆盖全部。**游戏层实现，零框架改动。**
 - **ESC 退出音效**（自动，全局补位）：游戏层可订阅 `InputActionUIEnum.ESC` 的 `InputAction.started` → 一处全局补播退出音。ESC 退出走 InputSystem、不产生鼠标点击，上面的点击机制覆盖不到。所有 UI **零改动**自动覆盖，不要在各 UI 的 ESC/退出分支里手动加播放。
-- **按钮独立音效**（手动挂载）：在 Button 上挂 [ButtonAudio](Assets/FrameWork/Scripts/Component/UI/ButtonAudio.cs) 组件，填 `clickClip` 列表（随机取一个），用 `soundVolume` 在按钮位置播放。**不读配置表**，直接用本地 AudioClip。
+- **按钮独立音效**（手动挂载）：在 Button 上挂 [ButtonAudio](../../../Assets/FrameWork/Scripts/Component/UI/ButtonAudio.cs) 组件，填 `clickClip` 列表（随机取一个），用 `soundVolume` 在按钮位置播放。**不读配置表**，直接用本地 AudioClip。
 
 ### 6. 音量设置
 
@@ -199,7 +203,7 @@ bool playing = AudioHandler.Instance.IsLoopSoundPlaying(AudioEnum.sound_walk_1);
 - **异步竞态防护（关键）**：`GetClip` 是异步回调，`PlayLoopSound` 先登记 pending `LoopSoundEntry{source=null, token}` 占位（ContainsKey 即去重，防加载窗口内重复起源），加载回调校验 `token` 未变且 `!canceled` 才真正取源起播；`StopLoopSound` 对"加载中"的 id 置 `canceled` → 回调到达时丢弃。防"停请求先于加载回调到达 → 音源永久播放停不掉"。
 - **音源池**：`AudioManager.DequeueLoopSource/RecycleLoopSource`，`MaxLoopSource=16` 上限（超限告警并静默不播）；回收先 `Stop()` 再清 clip（`SetActive(false)` 不会停播放）；`spatialBlend=0`（2D 全局单路，不吃位置）。
 - **暂停不误启**：`PauseAllLoopSound` 只暂停当前 `isPlaying` 的源并记录到 `listLoopPaused`，`RestoreAllLoopSound` 只 UnPause 这批。
-- **不复用一次性音效防抖变量**（`lastPlaySoundId`/`timeUpdateForRepeatPlay` 不碰），去重只靠 `dicLoopActive`。
+- **连续音效** 使用 `dicLoopActive` 去重，独立于一次性音效的 `dicTimeForLastPlaySound`。
 - **生命周期挂钩**：连续音效音源常驻 `DontDestroyOnLoad`**不随场景销毁**，切场景/清场时必须挂 `StopAllLoopSound()` 兜底防跨场景残留。
 
 **接入范式（移动脚步声类单实体消费方）：** 移动分支 `PlayLoopSound(AudioEnum.sound_walk_1, pitch: 1.5f)`、静止分支 `StopLoopSound(...)`、控制禁用分支也 `StopLoopSound(...)`（覆盖"走着走着打开界面"）。靠 `PlayLoopSound`/`StopLoopSound` 幂等，每 FixedUpdate 重复调无害；走路声**复用一次性音效**（不新建 `loop_walk_1`）。
@@ -249,6 +253,6 @@ AudioHandler.Instance.StopSoundOnce(AudioEnum.sound_talk_1);
 - **枚举拼写**：类型枚举为 `AuidoTypeEnum`（源码即写作 **Auido**，非 Audio），引用时勿"纠正"拼写。
 - **音效防抖**：0.1s 内同 id 不重复播放是刻意设计，需要叠加同音效时注意此限制。
 - **`VolumeHandler` 不是音量管理**：项目里的 `VolumeHandler`/`VolumeManager` 是 URP 后处理（景深 DepthOfField）控制器，与音频音量无关。音频音量在 `GameConfigBean` + 设置界面。
-- **Bean 规则**：`AudioInfoBean.cs` 自动生成，扩展写在 [AudioInfoBeanPartial.cs](Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBeanPartial.cs)。
+- **Bean 规则**：`AudioInfoBean.cs` 自动生成，扩展写在 [AudioInfoBeanPartial.cs](../../../Assets/FrameWork/Scripts/Bean/MVC/AudioInfoBeanPartial.cs)。
 - **代码规范**：所有方法/属性加 `/// <summary>` XML 注释，用 `#region`/`#endregion` 按「音乐播放/音效播放/环境音效/停止相关」分区。
 - **配套 agent**：复杂改动可委派 `system-audio` 子代理；改了本 skill `watched_files` 命中的代码须同步更新本文档（见 [feedback_agent_skill_sync]）。

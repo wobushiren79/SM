@@ -1,0 +1,36 @@
+---
+name: mine-achievement-system
+description: 调整每档首次研究新矿的成就、矿车菜单进度、解锁提示和烟花，排查补级或读档重复庆祝时使用。
+watched_files:
+  - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/MineGm.cs
+  - Assets/Scripts/Mining/ScreenMine.cs
+  - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudAchievements.cs
+  - Assets/Scripts/Mining/UI/MineFireworks.cs
+  - Assets/Scripts/Mining/Art/MinePixels.cs
+  - Assets/Editor/MineAchievementTests.cs
+---
+
+# 新矿成就维护
+
+## 解锁条件与保存
+
+1. [MineGame](../../../Assets/Scripts/Mining/MineGame.cs) 用最高矿级减一计算已获成就，矿级上限减一计算总数。煤矿是初始矿种，铜矿、金矿、翡翠、紫晶分别对应一项成就。恢复旧档时沿用 [逐点矿级](../mine-talent-system/SKILL.md) 的迁移结果。
+2. `Upgrade` 检查前置和余额，写入前比较目标与原最高级。`Pay` 统一扣费和刷新，通过 `Purchased` 提交本局快照。`Upgrade` 随后发出 `AchievementUnlocked(tier)`，无需等待写盘。单点补齐已有矿种不发奖。若将来允许矿级重置或增加其他类型成就，先设计独立的持久化进度和旧档迁移。
+3. [ScreenMine](../../../Assets/Scripts/Mining/ScreenMine.cs) 按局订阅和解绑。`Celebrate` 转发到当前 HUD，换语言时 `ResumeAchievement` 接续原时间，返回选档时销毁原提示。
+
+## 界面与烟花
+
+- [MineHudAchievements](../../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 在管理页显示进度，首次打开时创建四行成就。文案 1085～1093，1087 使用 `{Name}` 填矿种，1088～1091 为四个标题。加新矿级时同步行数、文案映射、面板高度及图集。见 [本地化](../mine-text-system/SKILL.md)。
+- [MinePixels](../../../Assets/Scripts/Mining/Art/MinePixels.cs) 的 `trophy` 使用 16×16 图标，矿物图标复用 `Chunk(tier)`。横幅在计数器位置停留 2.6 秒，连续发现按当前播放等级到最高矿级顺次展示，结束后恢复计数器原状态。`SetCart` 跟随车位，隐藏箭头时停用命中。
+- [MineFireworks](../../../Assets/Scripts/Mining/UI/MineFireworks.cs) 需要 `CanvasRenderer`。`AdvanceCart` 推进横幅和五次错峰绽放，单个 UGUI 网格使用局部像素坐标。特效关闭仅隐藏烟花，横幅保持。两个图层均不拦截指针，不消耗世界随机数。
+
+## 开发版批量解锁
+
+[GM 预设](../mine-gm-system/SKILL.md) 将相关矿点一次升满。`Pay(0)` 返回后按矿级升序补发缺失的成就，`AdvanceAchievement` 根据已解锁的最高矿级接续提示。扩容后补齐同级不重播。
+
+## 验证
+
+- [MineAchievementTests.Verify](../../../Assets/Editor/MineAchievementTests.cs) 随 [规则回归](../mine-tests-system/SKILL.md) 运行，检查余额不足、逐点升级、扩容补齐、旧档继承、档位独立和倍率通知。
+- 手动 Play 从矿石等级 2 的第一处开始检查。首处有新矿横幅，第二处只有研究动画。连升时留意顺序。切换中英文、关闭特效、拖动矿车至屏幕两端、收起计数器后复查，最后读档验证只恢复已达成状态。

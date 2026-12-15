@@ -42,6 +42,8 @@ EditorWindow (Unity)
 
 ## Excel 配置导出 (ExcelEditorWindow)
 
+> 矿场工程可在没有 Addressables 设置的情况下使用场景引用、内置 Resources 和 Excel 导出。`AddressableWindow` 在域重载时调用 `AddressableUtil.AddCallBackForAssetChange`，该方法在设置为空时直接返回。需要监听分组修改时先创建 Addressables 设置，再重载脚本。
+
 **文件**: `Assets/FrameWork/Editor/Base/Window/ExcelEditorWindow.cs`
 
 ### 功能

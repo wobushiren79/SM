@@ -1,0 +1,34 @@
+---
+name: mine-cart
+description: ScreenMiner 矿车基地的底边拖动、出洞和收货弹动、角标与箭头点击、弹窗跟随、桌面命中和矿场位置同步。排查拖动误点、跨分辨率偏移、搬运目标或入车飘字错位。
+tools: Read, Write, Edit, Glob, Grep, Bash
+skill: mine-cart-system
+watched_files:
+  - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudAchievements.cs
+  - Assets/Scripts/Mining/ScreenMine.cs
+  - Assets/Scripts/Mining/MineWorld.cs
+  - Assets/Scripts/Mining/MineWorldWorkers.cs
+  - Assets/Scripts/Mining/UI/MineView.cs
+  - Assets/Scripts/Mining/UI/MineChunkGraphic.cs
+  - Assets/Scripts/Bean/Game/MineSaveBean.cs
+---
+
+# 矿车位置与桌面交互
+
+先读 [mine-cart-system](../skills/mine-cart-system/SKILL.md)。从 [MineHud](../../Assets/Scripts/Mining/UI/MineHud.cs) 检查手势与布局，从 [ScreenMine](../../Assets/Scripts/Mining/ScreenMine.cs) 跟踪 `CartMoved` 到 [MineWorld.MoveCart](../../Assets/Scripts/Mining/MineWorld.cs)。
+
+- 矿车与角标都能拖动。拖动期间保持捕获，释放后不能误开菜单。启动菜单、计数器和经营面板独立限制在屏幕内，菜单内容另查 [mine-hud](mine-hud.md)。
+- `PulseCart` 根据出洞和收货事件切换形变，`AdvanceCart` 只缩放车身。检查缩放期间角标与计数器箭头仍独立命中，拖动箭头不移车。
+- [成就提示](../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 播放期间隐藏计数器和箭头，提示全部播完后恢复原折叠状态。隐藏期间箭头不参与桌面命中。
+- 游戏内位置随档位保存。工人与矿物使用各槽位保存的倍率，100% 对应原始尺寸的 4/5，车斗、角标与菜单保持原尺寸。搬运工、矿块落点、抛掷和入车金币提示都以当前车位为准。
+- 移车时检查 `GroundRevision` 是否触发 [MineView](../../Assets/Scripts/Mining/UI/MineView.cs) 更新地面网格。拖车跨过密集散矿再移回，核对落点、遮挡顺序和搬运预订。空中矿块逐帧更新，金币飘字在上浮期间也应跟随车位。
+- [切换屏幕](mine-settings.md) 时保留归一化车位。工作区尺寸改变后核对 `Resize`、`SetCart` 和设置页命中区域。
+
+核对研究区拖动与移车各自独立，切换语言后车位、计数器展开状态与当前矿场不变。
+
+- 验证左端、中点、右端、窗口尺寸变化及重新读档。按 [项目规范](../../CLAUDE.md) 请用户手动 Play 检查实际拖动和桌面穿透。
+
+拖动车位不会唤醒休息者或解除眩晕，复工后按最新车位返程。员工身体唤醒命中在 HUD 命中之后。
+
+[开发包 GM 面板](mine-gm.md) 沿用车位跟随和命中。矿点允许重叠，生成时仍保留基地和计数器区域。满编后新员工依次从实时车位出洞。

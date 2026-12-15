@@ -354,8 +354,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "UnityEditor.MainToolbarWindow\u200B"
   m_Pos:
     serializedVersion: 2
-    x: -1919
-    y: 51
+    x: 0
+    y: 0
     width: 1918
     height: 36
   m_SerializedDataModeController:
@@ -718,8 +718,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "Project Settings\u200B"
   m_Pos:
     serializedVersion: 2
-    x: -1919
-    y: 225
+    x: 0
+    y: 162
     width: 361
     height: 164
   m_SerializedDataModeController:
@@ -784,8 +784,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "Hierarchy\u200B"
   m_Pos:
     serializedVersion: 2
-    x: -1919
-    y: 87
+    x: 0
+    y: 24
     width: 361
     height: 112
   m_SerializedDataModeController:
@@ -804,8 +804,7 @@ MonoBehaviour:
   m_SceneHierarchy:
     m_TreeViewState:
       scrollPos: {x: 0, y: 0}
-      m_SelectedIDs:
-      - m_Data: -10222
+      m_SelectedIDs: []
       m_LastClickedID:
         m_Data: 0
       m_ExpandedIDs:
@@ -949,8 +948,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "Scene\u200B"
   m_Pos:
     serializedVersion: 2
-    x: -1557
-    y: 87
+    x: 363
+    y: 24
     width: 804
     height: 302
   m_SerializedDataModeController:
@@ -1899,9 +1898,8 @@ MonoBehaviour:
       m_Data: 2147483647
     m_ExpandedIDs:
     - m_Data: 0
-    - m_Data: 61278
-    - m_Data: 64040
-    - m_Data: 2147483647
+    - m_Data: 63946
+    - m_Data: 63948
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -1934,9 +1932,8 @@ MonoBehaviour:
       m_Data: 0
     m_ExpandedIDs:
     - m_Data: 0
-    - m_Data: 61278
-    - m_Data: 64040
-    - m_Data: 2147483647
+    - m_Data: 63946
+    - m_Data: 63948
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -2019,8 +2016,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "Console\u200B"
   m_Pos:
     serializedVersion: 2
-    x: -1919
-    y: 415
+    x: 0
+    y: 352
     width: 1167
     height: 578
   m_SerializedDataModeController:
@@ -2057,8 +2054,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "Inspector\u200B"
   m_Pos:
     serializedVersion: 2
-    x: -751
-    y: 87
+    x: 1169
+    y: 24
     width: 749
     height: 906
   m_SerializedDataModeController:
