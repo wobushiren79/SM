@@ -1,7 +1,9 @@
 ---
 name: mine-gear-system
-description: 创建、调整或排查 ScreenMiner 工人 3D 装备时使用。触发场景包括 WorkerGear 程序化网格、五级矿镐和手套、矿工头灯帽、搬运工长檐帽、矿簇和攀索模型、休息与眩晕时的遮挡、穿模、换装缓存与描边。
+description: 创建、调整或排查 ScreenMiner 工人个人装备和肤色时使用。触发场景包括 WorkerGear 程序化网格、五级矿镐和手套、矿工头灯帽、搬运工长檐帽、矿簇和攀索模型、拖拽、休息与眩晕时的遮挡、穿模、换装缓存与描边。
 watched_files:
+  - Assets/Scripts/Mining/Art/MinePixels.cs
+  - Assets/Scripts/Mining/UI/MineView.cs
   - Assets/Scripts/Mining/Art/WorkerGear.cs
   - Assets/Scripts/Mining/Art/WorkerRig.cs
   - Assets/Scripts/Mining/Art/WorkerRigPause.cs
@@ -15,9 +17,15 @@ watched_files:
 
 ## 穿戴入口
 
-[MineView.Draw](../../../Assets/Scripts/Mining/UI/MineView.cs) 向 `WorkerRig.Present` 传入工具等级。矿镐取 `game.Level(Talent.Pick)`，手套取 `-game.Level(Talent.Glove)`。使用等级 1～5 选择模型，伤害值和运量只用于玩法。工具、货物或动作状态变化时立即采样，其余时间装备与停工标记跟随骨骼采样，根位移逐帧更新。分组模型在同帧的 `AnimationGroup.Flush` 完成控制器求值和关节覆盖后检查握点，持续侧攀的背镐逐帧跟随手脚。
+[MineView.Draw](../../../Assets/Scripts/Mining/UI/MineView.cs) 按 `game.EquipmentLevel(w.Porter, w.Index)` 读取这名工人的工具等级，矿镐传正值、手套传负值给 `WorkerRig.Present`。1～5 级决定模型，伤害值和运量只用于玩法。研究决定上架，购买增加库存，个人换装后才换模型。工具、货物或动作状态变化时立即采样，其余时间装备与停工标记跟随骨骼采样，根位移逐帧更新。分组模型在同帧的 `AnimationGroup.Flush` 完成控制器求值和关节覆盖后检查握点，持续侧攀的背镐逐帧跟随手脚。
 
-[WorkerRig.ChangeTools](../../../Assets/Scripts/Mining/Art/WorkerRig.cs) 在首次穿戴或工种变化时，将帽子挂到 `Rig/Hips/Spine/Head`。`Eject`、`Roll`、`Rise` 期间只显示职业帽，隐藏矿镐、手套、货物与挂绳。离开入场状态时即使等级未变，也要按当前等级穿戴工具。动作、握点和朝向见 [mine-motion-system](../mine-motion-system/SKILL.md)。
+`game.SkinColor(w.Porter, w.Index)` 返回本人的 RGB。`WorkerRig.SetSkin(Color32)` 仅在通道值变化时更新 `_BaseColor`，保留普通与停工两套表情中的纹理和帧号。首次停工由 `CreatePauseMarks` 复制身体当前属性块，之后同步写入 `face` 和 `pauseFace`。严禁通过修改共享材质给个人换肤。
+
+桌面窗口使用纯黑色键。模型与界面色样在显示时调用 `WorkerRig.DisplaySkin`。RGB 最大通道小于 16 时，各通道同时增加相同差值，使最大通道达到 16，避免背光处透出桌面。调色滑杆数值和存档保留原始 RGB。
+
+[WorkerRig.ChangeTools](../../../Assets/Scripts/Mining/Art/WorkerRig.cs) 在首次穿戴或工种变化时，将帽子挂到 `Rig/Hips/Spine/Head`。`Unarmed` 在 `Eject`、`Roll`、`Rise`、`Drag`、`Fall` 和 `FallStunned` 期间只显示职业帽，隐藏矿镐、手套与手持物，离开顶边时同步隐藏挂绳。离开这些状态时即使等级未变，也要按当前等级穿戴工具。动作、握点和朝向见 [mine-motion-system](../mine-motion-system/SKILL.md)。
+
+检查从侧挖、顶攀、搬矿或投掷前摇切到拖拽时原工具与货物当帧收起，职业帽随头骨移到其他工人之前。松手恢复原深度，低处立即换装，高处保持空手到摔晕结束。落矿砸中时保留原手套与货物，和被拖起后的摔晕分别核对。
 
 工人根节点按 `world.WorkerHeight` 统一换算。设置为 100% 时身高基准为 49.6 像素，50%～150% 对应 24.8～74.4 像素，职业帽、镐、手套、矿块和挂绳均继承模型比例。保持装备网格原始尺寸，避免重复缩放。
 
@@ -29,7 +37,7 @@ watched_files:
 | 搬运工布帽 | `Cap` 的青蓝帽身、长檐、顶扣和菱形帽章。 |
 | 矿镐 | `Pick` 以握点为原点、镐喙朝局部正 X。钢、铜、金、翡翠、紫晶五档分别修改。 |
 | 手套 | `Glove` 沿前臂局部正 Y 包住手掌，由 `Limb.Glove` 镜像拇指。检查护指和腕部。 |
-| 手持矿块与挂绳 | `Ore` 按货物等级选色，`oreTier` 记录上次色档，同档再搬只需显示。`SetRope` 在动作切换时管理挂绳显隐，悬挂动作按手部位置调整长度。 |
+| 手持矿块与挂绳 | `Ore` 按货物等级选色，`oreTier` 记录上次色档，同档再搬只需显示。`SetRope` 在进出顶边时同步显隐双绳。`ApplyRopes` 在横移时接双手，仰挖和打盹时接腰部两侧。 |
 
 帽壳坐标相对头骨，保留原发型。[Worker.prefab](../../../Assets/LoadResources/Characters/Worker/Worker.prefab) 中 Hair 的局部位置约为 (0, 0.279, -0.025)，绕 X 旋转 90°。当前帽檐从头骨上方约 0.39 开始。更换发型后重新核对头顶与前额的包覆范围。
 
@@ -39,13 +47,19 @@ watched_files:
 
 侧攀到开采的交接由 `ShiftWall` 控制。`WallFrame.Tool.x` 为背挂点到近侧 `Grip` 的权重，`Tool.y` 为镐柄旋转角。反手够到背带时，权重在转接进度 0.46～0.54 从 0 变到 1，离开时相反。改握点时同时核对 `reach` 姿势与 `spine.TransformPoint` 的背挂点，避免交接时工具跳动。`PickFrame` 用 `MineOffset` 将骨架和握镐手一起移近矿体 0.24 倍身高。`MineWorkerTests.CheckWallRest` 核对两侧满级镐尖和脚尖位置，修改镐型时同步检查。
 
-休息或眩晕时在 [WorkerRigPause.cs](../../../Assets/Scripts/Mining/Art/WorkerRigPause.cs) 检查 `RestWall`、`RestCeiling` 和 `PauseGround`。侧墙 `WallReturn` 从击中帧反向收镐，`RestWall` 用背挂点让远手撑墙，顶边单绳保留真实握点，搬运工用 `HoldOre` 托住同一矿块。帽型改变后要核对低头、摇晃时的眼睛和头顶标记，避免帽檐遮脸。表情只写角色的属性块，装备仍使用独立的共享调色板。
+休息或眩晕时在 [WorkerRigPause.cs](../../../Assets/Scripts/Mining/Art/WorkerRigPause.cs) 检查 `RestWall`、`RestCeiling` 和 `PauseGround`。侧墙 `WallReturn` 从击中帧反向收镐，`RestWall` 用背挂点让远手撑墙，顶边双绳从左右顶锚斜挂到腰部，收镐时保持顶锚不动，搬运工用 `HoldOre` 托住同一矿块。帽型改变后要核对低头、摇晃时的眼睛和头顶标记，避免帽檐遮脸。点醒时检查 `UpdateWakeMark` 的感叹号与两种职业帽之间的空隙，顶边还要检查双绳收窄时的可读性。表情只写角色的属性块，装备仍使用独立的共享调色板。
 
 ## 网格与生命周期
 
 - `Loft` 的每个截面依次给出横向偏移、轴向距离和半径。工具默认六边，深度乘以 `1 / sin(60°)` 以保留原厚度。帽壳、帽檐用十二边，头灯用八边。改变截面或绕序时检查反向描边壳。
 - `Finish` 将各色区和反向壳合并到单一子网格后释放 CPU 副本。[MineGear.shader](../../../Assets/Resources/MineGear.shader) 读取顶点色 R、G、B 分别选择主色、副色、饰件色，顶点 A 区分表层与描边壳。材质的颜色参数用 RGB 存色、A 存光泽，描边色取自角色皮肤。
 - `Retain` 创建五档工具和两顶职业帽共七份共享材质。`Equip` 仅为镐与手套按档分开缓存网格，矿块只按档换色。装备着色器缺失或不受支持时改用 [Worker.shader](../../../Assets/LoadResources/Characters/Worker/Worker.shader) 三槽，表层顶点色固定为红色，避免误用角色体宽和面部通道。最后一次 `Release` 只释放临时材质与网格。
+
+## 工具模型图标
+
+[MinePixels.ToolIcon](../../../Assets/Scripts/Mining/Art/MinePixels.cs) 供个人装备页、商店、研究卡和底部预览共用。`WorkerGear.ToolPixels` 采用 `Builder(preview: true)`，复用 `Pick` 或 `Glove` 的表面三角形和三色顶点掩码，跳过反向壳。即使尚无工人绑定或场景使用三槽材质，仍可独立生成。不要为图标分配常驻模型或相机。
+
+`DrawIcon` 按职业调整角度和正交投影范围，`DrawFace` 按三角形法线计算切面明暗并以深度决定遮挡，色板与场景共用 `Colors`、`LeatherColor`、`TrimColor`。64×64 的投影留出两像素深色描边和透明边距。用 `MineWorkerTests.CheckToolIcons` 验证十种轮廓和图集释放，再检查 32×32 下的镐喙、护腕和晶刺。缓存见[像素图集指南](../mine-pixels-system/SKILL.md)。
 
 ## 实例化对照
 
@@ -57,4 +71,5 @@ watched_files:
 
 1. 编译后对比两种职业在左右朝向、抬头、低头时的轮廓，确保头发未穿帽、帽檐不挡眼、帽子随头转动。
 2. 逐级切换五套工具，分别在最小和最大尺寸检查握点、左右手、挥镐和抱矿。多人同档应共享网格，卸下装备后无残留。
-3. 遵循 [项目规范](../../../CLAUDE.md)，将实时 Play 验证留给用户。请用户反馈实际桌面尺寸下的佩戴与投掷截图。
+3. 用 [MineWorkerTests.CheckAppearance](../../../Assets/Editor/MineWorkerTests.cs) 比较同组两名搬运工，核对休息时换色、眩晕到复工、拖起时换手套、还原默认色及共享材质隔离。
+4. 遵循 [项目规范](../../../CLAUDE.md)，将实时 Play 验证留给用户。请用户反馈实际桌面尺寸下的佩戴与投掷截图。

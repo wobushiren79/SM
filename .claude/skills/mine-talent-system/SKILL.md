@@ -1,11 +1,18 @@
 ---
 name: mine-talent-system
-description: 修改研究树、等级节点、逐点矿级、分支前置、移速、镐伤、运量、成长价格或等级上限，以及排查研究树平移缩放、购买和解锁动画时使用。
+description: 维护研究树编辑器、等级节点、逐点矿级、跨项前置、移速、镐伤、运量、成长价格或等级上限，以及排查研究树平移缩放、购买和解锁动画时使用。
 watched_files:
+  - Assets/Editor/MineResearchEditorWindow.cs
+  - Assets/Editor/MineResearchCanvas.cs
+  - Assets/Scripts/Mining/MineResearchLayout.cs
+  - Assets/Scripts/Mining/MineResearchPath.cs
+  - Assets/Resources/MineResearchLayout.asset
   - Assets/Scripts/Bean/Game/MineSaveBean.cs
   - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/MineEquipment.cs
   - Assets/Scripts/Mining/MineGm.cs
   - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudEquipment.cs
   - Assets/Scripts/Mining/UI/MineHudResearch.cs
   - Assets/Scripts/Mining/UI/MineResearchMap.cs
   - Assets/Scripts/Mining/UI/MineResearchPress.cs
@@ -25,13 +32,28 @@ watched_files:
 
 1. `MineStepInfo` 的 id 为组号乘 100 加目标等级。第 1～8 组依次为 Speed、Dig、Ore、Crew、Veins、Pick、Glove、Drop。保持组内等级从 1 连续，cost 是到达该级的费用，amount 是效果。矿物另读 hp 和 coins。
 2. 移速 101～108 的 amount 为每秒 34、56、88、128、176、230、263、300 逻辑像素。`Advance` 直接读表，两职共用。手动帧率仅调整更新频率，按秒计算移动和挖掘进度。挖速按每分钟镐数配置。调数值后导出并逐行比对。
-3. 新档唯一入口是移速二级，价格 15。完成后可见移速三级及挖速、人数、矿级、手套二级。`ParentOf` 决定分支入口。挖速二级揭示矿镐，人数二级揭示矿点，首次提升一处矿点至二级揭示掉落。旧档已开启分支由 `Unlocked` 保留。
-4. 改分支时同步 `levels`、`maxLevels`、`TalentIcons`、`NodePoint`、标题和说明。旧枚举只追加。`Visible` 包含已研究等级和当前下一步，`Completed` 判断完成情况。`Upgrade(t, level)` 校验可见性、`NextLevel` 和余额，防止跨级及重复购买。
+3. 初始图以移速二级为入口，价格 15。完成后可见移速三级及挖速、人数、矿级、手套二级以及商店。实际顺序取自 [MineResearchLayout.asset](../../../Assets/Resources/MineResearchLayout.asset)。`ParentOf` 只查询二级入口的前置研究项，具体节点由 `Visible` 校验。
+4. 新研究同步 `levels`、`maxLevels`、`TalentIcons`、`Defaults`、标题和说明。旧枚举只追加。`Visible` 保留已研究等级，下一步需满足同项顺序与跨项前置。`Completed` 判断完成情况。`Upgrade(t, level)` 校验可见性、`NextLevel` 和余额，防止跨级及重复购买。
+
+## 商店与装备上架
+
+- `Talent.Shop`，存档下标 11。成长表 1401 为初始关闭，1402 花费 20 金币，`amount` 从 0 变为 1。初始图挂在 102 正下方 (0, -84)，矿级与手套分居左右。商店标题及说明为 1108、1109，图标复用 `coin`。
+- 6、7 组的二至五级节点各自解锁对应商品。商店研究和装备研究可以先后完成，缺一时禁止成交。1030、1031 仅填该档伤害或运量。第 15、16 组是单件价格行，没有研究节点。`ResearchIcon` 按档位显示在售模型的缩略图。
+- `Talent.Skin` 追加在商店之后，存档下标 12。`StepId` 跳过两组商品价格，取 1701、1702。初始关闭，完成商店后在 (0, -168) 显示肤色调节。花费 30 金币使 `amount` 从 0 变成 1，所有工人分别可调 RGB。标题与说明为 1130、1131，个人页未开放提示为 1132。旧色仍能显示。
+- `Level(Pick/Glove)` 表示已解锁的最高上架档位。工人伤害、容量与模型通过 [MineEquipment](../../../Assets/Scripts/Mining/MineEquipment.cs) 按个人穿戴读取。只研究、只购买时个人数值不变。见[商店与交易](../mine-trade-system/SKILL.md)。
+
+## 研究树编辑器
+
+- 点击工具栏最右侧「操作说明」打开 `OperationHelp` 速查表。弹窗可独立滚动，按 Esc、点击「关闭」或点击外部退出。修改快捷键或按钮行为时同步说明，并核对开关弹窗不改变选中节点、视角和草稿。
+- 在「游戏 → 屏幕矿工 → 研究树编辑器」打开 [窗口](../../../Assets/Editor/MineResearchEditorWindow.cs)。[画布](../../../Assets/Editor/MineResearchCanvas.cs) 支持滚轮缩放、空白或中键平移、F 定位、A 看全图。拖卡片改位置，Shift 拖所有后继。右侧可按名称或成长表行号查找、输入坐标和跳转前后节点。
+- 蓝线是同项必需的上一级。由前置的 + 拖到目标或在右侧选等级，替换目标的绿色跨项前置。Delete 仅断开跨项前置。二级无前置即开局可见，多入口时优先居中距原点最近者。「设为唯一入口」把其他入口接到选中的二级节点后。自动排版按前置深度从左往右，恢复默认取初始图。两种操作都支持撤销。
+- Ctrl+Z / Ctrl+Y 撤销和重做。Ctrl+S 写入独立资源。保存前校验成长表行号、前置、包含同项边的循环和至少 8 像素的间距。调整成长表上限后重新载入、检查缺失连线并保存。互斥的专注和恢复研究任一满级后另一条无法继续购买，安排后续时要单独检查这两种路线。
+- [MineResearchLayout](../../../Assets/Scripts/Mining/MineResearchLayout.cs) 的节点用 `MineGame.StepId` 对应成长表，`parentId` 为 0 时无跨项前置，`point` 以卡片中心为准，Y 向上。`ScreenMine.Enter` 每局读取一次。资源缺失或校验失败回退到初始图，规则测试省略布局也使用初始图。旧档已购进度不受改线影响，跨项矿级取最高已达等级。用 [MineResearchLayoutTests.Run](../../../Assets/Editor/MineResearchLayoutTests.cs) 检查换入口和双前置。
 
 ## 眩晕与休息
 
 - 原存档下标 0～7 和成长组 1～8 保持不变。9、10 组为招募。`Stun`、`RestChance`、`RestTime` 存档下标为 8～10，`Step` 从组 11～13 取值。每组 6 档，时间用十分之一秒，概率用百分数。`Seconds` 为界面和模拟共用的秒数换算。
-- 手套二级向右接防砸训练，矿镐二级向左接专注训练，矿点数量二级向右接快速恢复。名称用 1075～1077，效果用 1078～1080，模板的 `Value`、`ValueRange` 分别填前后数值。图标依次是盾牌、靶心和沙漏。
+- 初始图中手套二级向右接防砸训练，矿镐二级向左接专注训练，矿点数量二级向右接快速恢复。名称用 1075～1077，效果用 1078～1080，模板的 `Value`、`ValueRange` 分别填前后数值。图标依次是盾牌、靶心和沙漏。
 - 任一休息参数降为零后，`NoBreaks` 生效。`Redundant` 令另一分支未购买节点显示 1081、1082，`Cost` 返回零并拒绝购买。已研究等级仍可查看。升级时 `Sync` 重算当前等待，见[员工状态](../mine-pause-system/SKILL.md)。
 
 ## 逐点矿级
@@ -43,7 +65,9 @@ watched_files:
 
 ## 面板与连线
 
-[MineHudResearch](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs) 以研究项和目标等级定位节点。`NodePoint` 给出图坐标，`Previous` 取前一级或分支入口，`Connect` 在线路层绘制直角连接。首击用 1025～1032 在底栏预览上一级到目标等级的变化。矿点编号用 1072，未补齐时用 1016 提示先研究的等级。
+`CreateNode` 将 `MineResearchPress` 绑定到 `ActionBar` 的输出按钮，在返回的面层绘制进度。悬停和按下只缩放、旋转研究图标。测试拖出、缩放、连买时确认进度条、边框和图层仍各自响应。
+
+[MineHudResearch](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs) 按本局图坐标和 `ResearchStart` 定位节点，`Connect` 通过 [MineResearchPath](../../../Assets/Scripts/Mining/MineResearchPath.cs) 为同项和跨项分别绘制直角连接。首击用 1025～1032 在底栏预览上一级到目标等级的变化。矿点编号用 1072，未补齐时用 1016 提示先研究的等级。
 
 再点同一张卡片、长按 0.4 秒后松开或点击底栏按钮均走 `Research` 和 `Upgrade(t, level)`。[卡片](../../../Assets/Scripts/Mining/UI/MineResearchPress.cs) 在按下与点击时均需可买，长按期间只展示进度、目标与单价。每次最多扣费一次。同级矿点可原地连买，自动选中下一等级时清除 `Armed`，不替玩家确认。关窗和失焦也清除确认。
 
@@ -59,11 +83,11 @@ watched_files:
 
 ## GM 操作
 
-[开发版预设](../mine-gm-system/SKILL.md) 根据 `maxLevels`、`Current(Veins)` 与 `Capacity` 一次更新。全员满编只提升人数分支，全成就只提升现有矿点。最强预设会将两条免休息分支同时填满。正常研究购买继续按互斥和逐点规则判断。
+[开发版预设](../mine-gm-system/SKILL.md) 根据 `maxLevels`、`Current(Veins)` 与 `Capacity` 一次更新。全员满编只提升人数分支，全成就只提升现有矿点。最强预设会将两条免休息分支同时填满，为全员配齐最高档装备。正常研究购买继续按互斥和逐点规则判断。
 
 ## 验证
 
-- 检查开局单节点、五个后续选择依次显现、连续购买与关窗收尾、满级、余额不足、旧档和越界校正。初始三处煤矿第一次改造后核对 1/3 和下一矿点 2/3，补齐后开放三级。扩容后检查缺口提示、连线与掉落分支。
+- 检查开局单节点、六个后续选择依次显现、商店完成后单独揭示肤色调节、连续购买与关窗收尾、满级、余额不足、旧档和越界校正。初始三处煤矿第一次改造后核对 1/3 和下一矿点 2/3，补齐后开放三级。扩容后检查缺口提示、连线与掉落分支。
 - 收起计数器后升级人数研究，确认现有工人不重复出洞。展开后两职上限和金币与 `MineGame` 一致，箭头操作不改变选中节点。
 - 在[设置页](../mine-settings-system/SKILL.md)切换到较小屏幕后重开研究树，核对原选中项、节点价格与按钮命中。`SetDisplay` 仅回填屏幕信息，研究状态由 `RefreshTree` 从当前进度读取。
 - `MineRulesTests.Run()` 应覆盖开局速度、前置、逐级购买、矿级变化与实际产出。

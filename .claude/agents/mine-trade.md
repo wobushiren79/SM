@@ -1,28 +1,38 @@
 ---
 name: mine-trade
-description: 调整矿场金币、招募价格、人数上限、成交顺序与手动拾取、自动交付收益。
+description: 调整矿场金币、商店上架与购买、装备库存与穿戴、招募价格、人数上限、成交顺序与交付收益。
 tools: Read, Write, Edit, Glob, Grep, Bash
 skill: mine-trade-system
 watched_files:
   - Assets/Scripts/Bean/Game/MineSaveBean.cs
   - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/MineEquipment.cs
   - Assets/Scripts/Mining/MineGm.cs
   - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudEquipment.cs
   - Assets/Data/Excel/excel_mine_step[矿场成长].xlsx
   - Assets/Resources/JsonText/MineStepInfo.txt
 ---
 
-# 矿场金币与工人招募
+# 矿场金币、装备商店与工人招募
 
 先读 [mine-trade-system](../skills/mine-trade-system/SKILL.md)，从 [MineGame.cs](../../Assets/Scripts/Mining/MineGame.cs) 开始定位。
 
-维护 `HireCost`、`Hire`、`Pay` 与 `Deposit` 的交易边界。`Pay` 成交时递增 `ProgressRevision`，包括零费用预设。普通收款保留该版本，按缓存报价更新购买资格。修改每个职业的下一人价格时核对招募后的人数、余额、上限及即时保存。
+维护 `HireCost`、`Hire`、`BuyEquipment`、`Pay` 与 `Deposit` 的交易边界。`CommitProgress` 负责递增 `ProgressRevision`，包括零费用预设和换装。普通收款保留该版本，按缓存报价更新购买资格。修改每个职业的下一人价格时核对招募后的人数、余额、上限及即时保存。
+
+肤色调节单独研究 1702，解锁后可免费编辑个人 RGB。`SetSkin` 仅触发 `Changed`，拖动滑条时不会逐帧写盘或刷新成交状态。
+
+[MineEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 按第 14 组判断商店是否开启。矿镐和手套的研究等级决定可售档位，第 15、16 组分别定单价。[装备商店](../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 展示闲置量和持有总量。购买每次增加一件，换下的工具立即供同职业其他人使用。`EquipmentValue` 按个人穿戴等级算伤害或载量。检查默认工具、库存上限、余额不足、换装返还和重开恢复。
 
 招募只给新员工排队出洞。手动拾取和自动交付均在矿块抵达车斗时结算，并由 [mine-cart](mine-cart.md) 播放收货反馈。计数器收起时也应更新余额。手动调整帧率不改变进车结算条件。
+
+`MineHud.Refresh` 比较前后余额决定金币向上或向下翻动。数字和购买资格立即更新，不等待动效完成，读档不触发翻币。
 
 排查跨屏操作导致的误购时，核对 [设置页](mine-settings.md) 的切换按钮、[矿车](mine-cart.md) 命中和招募回调是否独立。
 
 调整 [成长表](../../Assets/Data/Excel/excel_mine_step%5B矿场成长%5D.xlsx) 后导出 JSON，数值只在源表维护。移速第 1～5 级只调 `amount`，首个移速研究仍需 15 金币。研究价格与前置归 [mine-talent](mine-talent.md)，运输规则归 [mine-haul](mine-haul.md)。
+
+研究树编辑器配置各级的跨项前置。检查前置未满足时余额和 `ProgressRevision` 均不变。
 
 研究交易按节点检查前置。矿级研究分矿点计价，扩容后新增矿点从最低级开始，旧矿块按自身等级入账。存档只记录已结算余额，旧档中的未售矿石直接忽略，不补发金币。
 

@@ -6,16 +6,16 @@ using UnityEngine.UI;
 public sealed partial class MineHud
 {
     #region 研究面板
-    private const int NodeWidth = 164, NodeHeight = 56;
-    private static readonly string[] TalentIcons =
-        { "speed", "dig", "ore", "crew", "veins", "pick", "glove", "drop", "shield", "focus", "recovery" };
+    private const int NodeWidth = MineResearchPath.Width, NodeHeight = MineResearchPath.Height;
+    internal static readonly string[] TalentIcons =
+        { "speed", "dig", "ore", "crew", "veins", "pick", "glove", "drop", "shield", "focus", "recovery", "coin", "miner" };
     private readonly Dictionary<(Talent, int), ResearchNode> researchNodes = new();
     private readonly List<ResearchNode> pricedNodes = new(TalentIcons.Length);
     private ResearchNode previewed;
     private bool researching;
     private MineResearchMap researchMap;
     private RectTransform graph, connections;
-    private (Talent talent, int level) selected = (Talent.Speed, 2);
+    private (Talent talent, int level) selected;
     private Text selection, selectedRank, targetSlot, description, researchCost, researchLabel, researchHint;
     private Image selectedIcon, researchCoin;
     private Button researchButton;
@@ -27,8 +27,8 @@ public sealed partial class MineHud
         public int level;
         public long cost;
         public bool done;
-        public RectTransform path;
-        public Image[] segments;
+        public RectTransform path, branch;
+        public Image[] segments, branchSegments;
         public CanvasGroup group;
         public Color borderColor;
         public bool wasVisible;
@@ -37,9 +37,10 @@ public sealed partial class MineHud
         public MineResearchPress press;
     }
 
-    /// <summary>裁剪区独立接收滚轮和拖动，顶部导航与底部预览固定在面板上。</summary>
+    /// <summary>裁剪区独立接收滚轮和拖动，导航与底栏按钮保留固定热区。</summary>
     private void BuildTree()
     {
+        selected = (game.ResearchStart.talent, game.ResearchStart.level);
         tree = Panel("Research", 724, 398, 1004);
         researchHint = Label(tree, 185, 6, 240, 21, 14, Gold, TextAnchor.MiddleCenter, game.Text(1105));
         Label(tree, 185, 26, 240, 19, 13, Muted, TextAnchor.MiddleCenter, game.Text(1035));
@@ -70,51 +71,23 @@ public sealed partial class MineHud
         researchCoin = Icon(tree, "coin", 450, 325, 16);
         researchCost = Label(tree, 472, 320, 70, 26, 16, Gold, TextAnchor.MiddleRight);
         description = Label(tree, 72, 346, 470, 30, 15, Light);
-        var button = ActionBar(tree, "Research", 556, 323, 144, 52, Mint, Research, false);
-        researchButton = button.GetComponent<Button>();
+        var button = ActionBar(tree, "Research", 556, 323, 144, 52, Mint, Research, out var purchase, false);
+        researchButton = purchase;
         researchLabel = Label(button, 6, 8, 132, 34, 17, Ink, TextAnchor.MiddleCenter);
     }
 
-    /// <summary>使用像素色块绘制加减号，缩放操作以视口中心为锚点。</summary>
+    /// <summary>加减号随按钮面层弹动，缩放操作以视口中心为锚点。</summary>
     private Button ZoomButton(int x, int direction)
     {
         var button = ActionBar(tree, direction > 0 ? "ZoomIn" : "ZoomOut", x, 11, 32, 32, Stone,
-            () => researchMap.Zoom(direction, Vector2.zero));
+            () => researchMap.Zoom(direction, Vector2.zero), out var zoom);
         Block(button, 9, 13, 14, 4, Light);
         if (direction > 0) Block(button, 14, 8, 4, 14, Light);
-        return button.GetComponent<Button>();
+        return zoom;
     }
     #endregion
 
     #region 节点与连线
-    /// <summary>以移速二级为原点，左右主干、上方移速和下方两支分别沿独立轨道延伸。</summary>
-    private static Vector2 NodePoint(Talent talent, int level)
-    {
-        int step = level - 1;
-        return talent switch
-        {
-            Talent.Speed => new Vector2(0, 84 * (step - 1)),
-            Talent.Dig => new Vector2(-194 * step, 0),
-            Talent.Crew => new Vector2(194 * step, 0),
-            Talent.Pick => new Vector2(-194, 84 * step),
-            Talent.Veins => new Vector2(194, 84 * step),
-            Talent.Ore => new Vector2(-102, -84 * step),
-            Talent.Glove => new Vector2(102, -84 * step),
-            Talent.Drop => new Vector2(-102 - 194 * step, -84),
-            Talent.Stun => new Vector2(102 + 194 * step, -84),
-            Talent.RestChance => new Vector2(-194 * (step + 1), 84),
-            Talent.RestTime => new Vector2(194 * (step + 1), 84),
-            _ => throw new System.ArgumentOutOfRangeException(nameof(talent))
-        };
-    }
-
-    /// <summary>同一分支从上一级延伸，二级入口挂到对应的前置节点。</summary>
-    private (Talent, int) Previous(Talent talent, int level)
-    {
-        return level > MineGame.UnlockLevel ? (talent, level - 1) :
-            (game.ParentOf(talent) ?? Talent.Speed, MineGame.UnlockLevel);
-    }
-
     /// <summary>将轴心放在线段起点，解锁时沿延伸方向缩放。两端各多留两像素连接直角。</summary>
     private static Image Segment(RectTransform path, Vector2 start, Vector2 end)
     {
@@ -127,44 +100,43 @@ public sealed partial class MineHud
         return line;
     }
 
-    /// <summary>按父卡片边缘到子卡片边缘的顺序创建连线。根节点下方两条支路分别拐弯。</summary>
-    private Image[] Connect(RectTransform path, Talent talent, int level, Vector2 point)
+    /// <summary>沿编辑器预览的折线逐段创建图元，支持任意方向的前置。</summary>
+    private Image[] Connect(RectTransform path, int from, Vector2 point)
     {
-        if (talent == Talent.Speed && level == 2) return System.Array.Empty<Image>();
-        var (parent, rank) = Previous(talent, level);
-        Vector2 source = NodePoint(parent, rank);
-        if (source.x != point.x && source.y != point.y)
-        {
-            Vector2 bend = (source + point) * 0.5f;
-            Vector2 turn = new Vector2(point.x, bend.y);
-            return new[]
-            {
-                Segment(path, new Vector2(bend.x, source.y - NodeHeight / 2), bend),
-                Segment(path, bend, turn),
-                Segment(path, turn, point + Vector2.up * (NodeHeight / 2))
-            };
-        }
-        Vector2 edge = (point - source).normalized * (source.x == point.x ? NodeHeight : NodeWidth) * 0.5f;
-        return new[] { Segment(path, source + edge, point - edge) };
+        if (from == 0) return System.Array.Empty<Image>();
+        var points = MineResearchPath.Build(game.ResearchNode(from).point, point, game.researchCenters);
+        var lines = new Image[points.Length - 1];
+        for (int i = 0; i < lines.Length; i++) lines[i] = Segment(path, points[i], points[i + 1]);
+        return lines;
     }
 
-    /// <summary>卡片复用按钮的同卡点击判定，金色进度沿底边展开。子图元不拦截拖动和滚轮。</summary>
+    /// <summary>装备研究直接展示该级商品，卡片与底栏读取同一张模型缩略图。</summary>
+    private Sprite ResearchIcon(Talent talent, int level) => talent is Talent.Pick or Talent.Glove
+        ? pixels.ToolIcon(talent == Talent.Glove, level)
+        : pixels.Icon(TalentIcons[(int)talent]);
+
+    /// <summary>固定卡片根节点判定同卡点击，交互只弹动图标，保留底边进度和外框解锁动画。</summary>
     private ResearchNode CreateNode(Talent talent, int level)
     {
-        Vector2 point = NodePoint(talent, level);
+        var layout = game.ResearchNode(MineGame.StepId(talent, level));
+        Vector2 point = layout.point;
         var path = Place(connections, $"{talent}_{level}", 0, 0, 0, 0);
+        var branch = layout.parentId == 0 ? null : Place(path, "Branch", 0, 0, 0, 0);
         var border = Block(graph, 0, 0, NodeWidth, NodeHeight, Steel);
         border.rectTransform.pivot = Vector2.one * 0.5f;
         border.rectTransform.anchoredPosition = point;
         var card = ActionBar(border.rectTransform, $"{talent}_{level}", 2, 2, NodeWidth - 4, NodeHeight - 4, Stone,
-            () => ClickNode(talent, level), false);
-        var press = card.gameObject.AddComponent<MineResearchPress>();
+            () => ClickNode(talent, level), out var control, false);
+        var press = control.gameObject.AddComponent<MineResearchPress>();
         press.map = researchMap;
         press.progress = Block(card, 0, NodeHeight - 8, NodeWidth - 4, 4, Gold).rectTransform;
         press.progress.localScale = new Vector3(0f, 1f, 1f);
-        Icon(card, TalentIcons[(int)talent], 8, 9, 32);
+        var icon = Paint(Place(card, TalentIcons[(int)talent], 8, 9, 32, 32), Color.white);
+        icon.sprite = ResearchIcon(talent, level);
+        control.UseIcon(icon.rectTransform);
         Label(card, 46, 3, 108, 22, 15, Light, TextAnchor.MiddleLeft, TalentName(talent));
-        Block(card, 46, 26, 24, 20, Night);
+        bool showRank = game.MaxLevel(talent) > MineGame.UnlockLevel;
+        if (showRank) Block(card, 46, 26, 24, 20, Night);
         researchMap.Include(point, border.rectTransform);
         return new ResearchNode
         {
@@ -172,10 +144,13 @@ public sealed partial class MineHud
             level = level,
             press = press,
             path = path,
-            segments = Connect(path, talent, level, point),
+            segments = Connect(path, layout.Previous, point),
+            branch = branch,
+            branchSegments = Connect(branch, layout.parentId, point),
             group = border.gameObject.AddComponent<CanvasGroup>(),
             border = border,
-            rank = Label(card, 46, 26, 24, 20, 14, Gold, TextAnchor.MiddleCenter, level.ToString()),
+            rank = Label(card, 46, 26, 24, 20, 14, Gold, TextAnchor.MiddleCenter,
+                showRank ? level.ToString() : ""),
             coin = Icon(card, "coin", 78, 28, 16),
             detail = Label(card, 76, 25, 78, 22, 14, Gold, TextAnchor.MiddleRight)
         };
@@ -205,7 +180,7 @@ public sealed partial class MineHud
         }
     }
 
-    /// <summary>按需创建可见等级。扩容时保留历史矿级，只暂时隐藏未开始研究的更高一级。</summary>
+    /// <summary>按需创建可见等级。已购节点保留，旧档或预设绕过的隐藏前置暂不绘制连线。</summary>
     private void RefreshTree()
     {
         pricedNodes.Clear();
@@ -229,6 +204,12 @@ public sealed partial class MineHud
                     node = CreateNode(talent, level);
                     researchNodes.Add((talent, level), node);
                 }
+                if (node.branch != null)
+                {
+                    var layout = game.ResearchNode(MineGame.StepId(talent, level));
+                    var parent = game.ResearchNode(layout.parentId);
+                    node.branch.gameObject.SetActive(game.Visible(parent.talent, parent.level));
+                }
                 bool done = node.done = game.Completed(talent, level);
                 bool current = level == next;
                 bool redundant = current && game.Redundant(talent);
@@ -245,6 +226,8 @@ public sealed partial class MineHud
                 node.detail.color = done || redundant ? Mint : !current ? Muted : cost > game.Gold ? Coral : Gold;
             }
         }
+        if (!game.Visible(selected.talent, selected.level))
+            selected = (game.ResearchStart.talent, game.ResearchStart.level);
         RefreshSelection();
     }
 
@@ -291,9 +274,10 @@ public sealed partial class MineHud
     /// <summary>固定栏预览该等级的变化、单次价格及下一处矿点。已研究节点仍然可以查看。</summary>
     private void Preview(Talent talent, int level, bool done, bool current, bool redundant, long cost)
     {
-        selectedIcon.sprite = pixels.Icon(TalentIcons[(int)talent]);
+        selectedIcon.sprite = ResearchIcon(talent, level);
         selection.text = TalentName(talent);
-        selectedRank.text = $"{level} / {game.MaxLevel(talent)}";
+        int limit = game.MaxLevel(talent);
+        selectedRank.text = limit > MineGame.UnlockLevel ? $"{level} / {limit}" : "";
         if (current && talent == Talent.Ore)
         {
             tokens.Clear();
@@ -359,16 +343,27 @@ public sealed partial class MineHud
             max = Vector2.Max(max, point);
         }
         Vector2 padding = new Vector2(NodeWidth / 2, NodeHeight / 2);
-        researchMap.Reveal(min - padding, max + padding, DrawUnlock, revealed.Count > 0);
+        Vector2 focus = revealed.Count > 0 ? revealed[0].border.rectTransform.anchoredPosition : min;
+        researchMap.Reveal(min - padding, max + padding, DrawUnlock, revealed.Count > 0, focus);
     }
 
-    /// <summary>根据研究枚举读取对应的本地化标题。</summary>
-    private string TalentName(Talent talent) => game.Text(talent < Talent.Stun
-        ? 1017 + (int)talent : 1075 + (int)talent - (int)Talent.Stun);
+    /// <summary>编辑器与游戏按同一组文本编号定位研究标题。</summary>
+    internal static int TalentNameId(Talent talent) => talent switch
+    {
+        Talent.Shop => 1108,
+        Talent.Skin => 1130,
+        < Talent.Stun => 1017 + (int)talent,
+        _ => 1075 + (int)talent - (int)Talent.Stun
+    };
 
-    /// <summary>比较所选节点与上一级效果，矿石同时显示耐久和单块价值。</summary>
+    /// <summary>根据研究枚举读取对应的本地化标题。</summary>
+    private string TalentName(Talent talent) => game.Text(TalentNameId(talent));
+
+    /// <summary>装备研究预览将上架的单件属性，其他成长项比较前后两级效果。</summary>
     private string EffectText(Talent talent, int level)
     {
+        if (talent == Talent.Shop) return game.Text(1109);
+        if (talent == Talent.Skin) return game.Text(1131);
         int before = game.Value(talent, level - 1);
         int after = game.Value(talent, level);
         tokens.Clear();
@@ -385,7 +380,9 @@ public sealed partial class MineHud
             tokens[TextReplaceEnum.Value] = $"{game.OreHp(before)} → {game.OreHp(after)}";
             tokens[TextReplaceEnum.ValueRange] = $"{game.OreValue(before)} → {game.OreValue(after)}";
         }
-        else tokens[talent == Talent.Pick ? TextReplaceEnum.AttackDamage : TextReplaceEnum.Value] = $"{before} → {after}";
+        else if (talent == Talent.Pick) tokens[TextReplaceEnum.AttackDamage] = after.ToString();
+        else if (talent == Talent.Glove) tokens[TextReplaceEnum.Value] = after.ToString();
+        else tokens[TextReplaceEnum.Value] = $"{before} → {after}";
         return TextHandler.Instance.GetTextReplace(game.Text(1025 + (int)talent), tokens);
     }
     #endregion
@@ -395,7 +392,7 @@ public sealed partial class MineHud
     private readonly List<ResearchNode> revealed = new(5);
     private readonly RectTransform[] glints = new RectTransform[4];
 
-    /// <summary>购买卡片回弹，沿各条新线路错峰揭示下一步。逐点改造与满级时也会反馈本次成交。</summary>
+    /// <summary>购买卡片回弹，同项与跨项连线一起展开。限制总错峰时间，确保任意数量的分支均能完整显现。</summary>
     private void DrawUnlock(float progress)
     {
         float pulse = progress < 0.18f ? Mathf.SmoothStep(0, 1, progress / 0.18f) :
@@ -407,8 +404,9 @@ public sealed partial class MineHud
         for (int i = 0; i < revealed.Count; ++i)
         {
             var node = revealed[i];
-            float t = progress - 0.04f * i;
+            float t = progress - Mathf.Min(0.04f * i, 0.18f);
             DrawPath(node.segments, Mathf.InverseLerp(0.08f, 0.41f, t), Mathf.InverseLerp(0.43f, 0.80f, t));
+            DrawPath(node.branchSegments, Mathf.InverseLerp(0.08f, 0.41f, t), Mathf.InverseLerp(0.43f, 0.80f, t));
             float pop = Mathf.InverseLerp(0.34f, 0.81f, t);
             float scale = pop < 0.62f ? Mathf.SmoothStep(0.72f, 1.05f, pop / 0.62f) :
                 Mathf.SmoothStep(1.05f, 1f, (pop - 0.62f) / 0.38f);

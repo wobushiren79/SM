@@ -112,12 +112,11 @@ internal sealed class MineView
         foreach (var rig in rigs) rig.transform.localScale = workerScale;
     }
 
-    /// <summary>同步动作、休息或眩晕、矿物和反馈。工人状态标记不受粒子特效开关影响。</summary>
+    /// <summary>按职业和职业内序号同步个人装备与 RGB 肤色，绘制动作、矿物及反馈。工人状态标记不受粒子特效开关影响。</summary>
     internal void Draw(float dt)
     {
         bool resized = appliedSize != world.SizeMultiplier;
         if (resized) ApplySize();
-        int pick = game.Level(Talent.Pick), gloves = game.Level(Talent.Glove);
         for (int i = 0; i < world.Workers.Count; ++i)
         {
             var w = world.Workers[i];
@@ -134,7 +133,9 @@ internal sealed class MineView
             var rig = rigs[i];
             if (w.Porter && (w.Resting || w.Stunned))
                 rig.FitGroundPause(world.PauseInset(w), world.WorkerHeight);
-            rig.Present(w, i, w.Porter ? -gloves : pick, dt, resized);
+            int level = game.EquipmentLevel(w.Porter, w.Index);
+            rig.Present(w, i, w.Porter ? -level : level, dt, resized);
+            rig.SetSkin(game.SkinColor(w.Porter, w.Index));
         }
         foreach (var group in groups) group.Flush();
         veins.Sample(world, game);

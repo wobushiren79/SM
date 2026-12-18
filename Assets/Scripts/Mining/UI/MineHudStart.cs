@@ -58,6 +58,9 @@ public sealed partial class MineHud
         Label(panel, 150, 12, 110, 28, 15, Muted, TextAnchor.MiddleRight, SlotText(1062, ActiveSlot));
     }
 
+    /// <summary>基地主页最近一次保存结果，切换语言时用于恢复提示。</summary>
+    internal bool? LastSaveResult { get; private set; }
+
     /// <summary>手动保存尚未完成时清除上次提示，切换语言也不提前显示成功。</summary>
     internal void BeginSave()
     {
@@ -65,7 +68,7 @@ public sealed partial class MineHud
         saveMessage.text = string.Empty;
     }
 
-    /// <summary>记录本次设置页的保存结果供切换语言时重绘。</summary>
+    /// <summary>在基地主页的操作提示行显示当前档位的保存结果。</summary>
     public void SaveResult(bool success)
     {
         LastSaveResult = success;
@@ -106,12 +109,12 @@ public sealed partial class MineHud
         Label(row, 84, 5, 110, 32, 18, tint, TextAnchor.MiddleLeft, TextHandler.Instance.MineText(id));
     }
 
-    /// <summary>整行点击继续或新建。右侧删除按钮独立接收点击，损坏的存档也能删除。</summary>
+    /// <summary>删除按钮直接挂在固定行根下，与摘要面层独立弹动，损坏的存档也能删除。</summary>
     private SlotRow CreateSlot(int slot, int y)
     {
-        var row = ActionBar(slots, $"Slot{slot}", 16, y, 426, 72, Stone, () => Choose(slot));
+        var row = ActionBar(slots, $"Slot{slot}", 16, y, 426, 72, Stone, () => Choose(slot), out var choose);
         Label(row, 12, 6, 78, 26, 16, Light, TextAnchor.MiddleLeft, SlotText(1046, slot));
-        var delete = ActionBar(row, "Delete", 344, 15, 70, 40, Night, () => AskDelete(slot));
+        var delete = ActionBar(choose.transform, "Delete", 344, 15, 70, 40, Night, () => AskDelete(slot), out var remove);
         Label(delete, 2, 0, 66, 38, 15, Coral, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1060));
         var details = Place(row, "Summary", 12, 36, 240, 26);
         Icon(details, "coin", 0, 5, 16);
@@ -119,8 +122,8 @@ public sealed partial class MineHud
         Icon(details, "porter", 185, 5, 16);
         return new SlotRow
         {
-            button = row.GetComponent<Button>(),
-            delete = delete.GetComponent<Button>(),
+            button = choose,
+            delete = remove,
             date = Label(row, 88, 6, 162, 26, 14, Muted, TextAnchor.MiddleRight),
             status = Label(row, 12, 36, 240, 26, 15, Muted),
             action = Label(row, 256, 15, 84, 38, 16, Mint, TextAnchor.MiddleCenter),

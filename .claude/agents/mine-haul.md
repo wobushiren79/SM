@@ -1,6 +1,6 @@
 ---
 name: mine-haul
-description: 处理搬运工底边寻矿、预订释放、手套容量、返程追车和抛投入账。
+description: 处理搬运工底边寻矿、预订释放、拖起时掉矿、手套容量、返程追车和抛投入账。
 tools: Read, Write, Edit, Glob, Grep, Bash
 skill: mine-haul-system
 watched_files:
@@ -12,6 +12,10 @@ watched_files:
 
 先读 [mine-haul-system](../skills/mine-haul-system/SKILL.md)，从 [MineWorldWorkers.cs](../../Assets/Scripts/Mining/MineWorldWorkers.cs) 开始定位。
 
+长按抓起时，先解除补货预订，再用 `DropCargo` 从原手持位置逐块掉矿并取消投掷。用 `DragPorter` 核对手套装有多块时的矿级、库存和重新落稳后的寿命。已投向车斗的货物继续原来的投递，抵达时按实际块数更新车斗。
+
+`MovePorter` 按 `EquipmentValue(true, w.Index)` 读取个人手套容量。换小手套保留已装货物，达到新容量时解除额外预订。右键不会打断搬运，长按仍会卸货。
+
 维护 `Reserve`、`MovePorter`、`Throw` 的衔接。弹跳期间保留落点，不开放搬运。装货距离取矿块半宽，随本局倍率变化，100% 时为 9.6 像素。投掷起点跟随 `WorkerHeight`，调整大小时保留手中货物和预订，矿车坐标保持原值。核对从落稳、手中到抛入矿车的库存转移，验证矿车在左右两端以及搬运途中拖动的情况。
 
 起身后 `Reserve` 调用 `FindAvailable` 从脚下分区向两侧寻找可见散矿。只在未淡出且未预订的前景中选取，空手取全局最近，带货只补距离严格小于 42 像素的同级矿。每次按真实横坐标和当前 `Owner` 比较，等距时与 `Surface()` 倒序一致，同位矿也可分别预订。预订后被遮住或超过 60 秒的矿保持不透明并保留 `GroundItem.Active` 和原 `Owner`。玩家抢先点走预订矿块时检查 `Lift` 是否解除双向预订，原块应飞往车斗，不能再次装货。总量用 `StockCount` 核对。保存不打断运输，重开时清空手持、预订和在途矿，不提前结算。
@@ -22,4 +26,4 @@ watched_files:
 
 交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。
 
-空手与抱矿的地面脚步都由 `AdvanceStride` 按水平路程推进，矿工侧墙的升降相位单独计算。`MovePorter` 在限速前用目标剩余距离判断到达和朝向，极短的帧尾子步也要保持行进方向。每装入一块就判定休息，醒来后再补货或返程。受击时 `ReleaseReservation` 解除预订，超时矿立即开始 1 秒淡出。受击取消投掷前摇，保留已装矿块。详见 [mine-pause](mine-pause.md)。
+空手与抱矿的地面脚步都由 `AdvanceStride` 按水平路程推进，矿工侧墙的升降相位单独计算。`MovePorter` 在限速前用目标剩余距离判断到达和朝向，极短的帧尾子步也要保持行进方向。每装入一块就判定休息，醒来后再补货或返程。点醒时头顶弹出感叹号，手中货物照常保留。受击时 `ReleaseReservation` 解除预订，超时矿立即开始 1 秒淡出。受击取消投掷前摇，保留已装矿块。详见 [mine-pause](mine-pause.md)。

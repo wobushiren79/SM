@@ -5,11 +5,24 @@ using System;
 public sealed class MineSaveBean
 {
     #region 存档内容
+    /// <summary>单名员工的工具等级和肤色。值类型使快照可直接复制整个数组。</summary>
+    [Serializable]
+    public struct Outfit
+    {
+        public int level;
+        // 不透明的 0xFFRRGGBB。旧档同名字段为 0～7 的色板编号。
+        public int skin;
+    }
+
     public long gold;
     public int miners = 1;
     public int porters = 1;
     [Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)]
-    public int[] levels = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+    public int[] levels = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+    // 从二级起记录各档的持有总数，包含员工正在使用的装备。
+    public int[] picks, gloves;
+    // 按职业内的稳定序号保存，一级工具每人自带。
+    public Outfit[] minerOutfits, porterOutfits;
     // 按矿点序号记录矿级。旧档没有此项，首次载入时继承原统一矿级。
     public int[] oreTiers;
     public float cartPosition = 1f;

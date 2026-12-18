@@ -13,13 +13,17 @@ watched_files:
 
 先读 [mine-session-system](../skills/mine-session-system/SKILL.md)，从 [ScreenMine.cs](../../Assets/Scripts/Mining/ScreenMine.cs) 开始定位。
 
-维护 `ScreenMine` 绑定的 Worker 和正交相机、共用画布、输入与定时任务。将启动阶段和选档后的生产阶段分开，检查反复返回时是否残留对象或回调。
+维护 `ScreenMine` 绑定的 Worker 和正交相机、共用画布、输入与定时任务。将启动阶段和选档后的生产阶段分开，检查反复返回时是否残留对象或回调。工人长按只对当前矿场有效，核对失焦、挂起、停用及返回选档时的 `CancelPress`。
 
-「开始游戏」打开统一的三槽列表。点击空档由 `Enter` 调用 `Create` 复核并保存，点击可读档直接继续。删除经 [mine-hud](mine-hud.md) 确认后只在零号启动界面调用 `DeleteSlot`。取消、删除和进场失败都不应覆盖现有存档。保存并返回时卸载旧局后直接打开三槽列表。
+「开始游戏」打开统一的三槽列表。点击空档由 `Enter` 调用 `Create` 复核并保存，点击可读档直接继续。删除经 [mine-hud](mine-hud.md) 确认后只在零号启动界面调用 `DeleteSlot`。取消、删除和进场失败都不应覆盖现有存档。局内保存和退出操作都从基地主页发起。保存并返回时卸载旧局后直接打开三槽列表。
 
-新建与读档都要安排全员出洞。核对 `WorkerLaunched` 和 `Collected` 的订阅与注销，确保基地弹动只影响当前局。
+`Enter` 在新建或读档成功后调用 `MineResearchLayout.Load()`，把当前[研究树](mine-talent.md)传给本局 `MineGame`。换语言时沿用这份布局。
 
-桌面窗口及显示器状态在场景内共享。`Awake` 初始化本机固定帧率，`Update` 每帧用同一份时间推进矿场、显示和车身，随后检测桌面命中。检查 `BuildHud` 重建时是否重新绑定切屏与调帧按钮、回填当前屏幕和所选帧率，窗口变化事件只订阅一次。
+`Enter` 和 `ReturnHome` 对称订阅及解绑 `WorkerInspected`、`WorkerDragged`，转发给当下的 HUD。调色经 `Changed` 标记待保存，沿用自动保存和离场提交。检查切档后装备、调色权限与个人 RGB 只来自当前档，旧面板不再响应右键或松手。
+
+新建与读档都要安排全员出洞。核对 `WorkerLaunched` 和 `Collected` 的订阅与注销，确保基地弹动与最近入车的七块矿石只影响当前局。
+
+桌面窗口及显示器状态在场景内共享。`Awake` 初始化本机固定帧率和抗锯齿，`Update` 每帧用同一份时间推进矿场、显示和车身，随后检测桌面命中。检查 `BuildHud` 重建时重新绑定切屏、帧率及抗锯齿按钮，回填屏幕、帧率、实际采样数和可用上限。窗口变化事件只订阅一次。临时管线随场景释放，切档时保留。
 
 存档文件读写由 [mine-save](mine-save.md) 负责，启动页按钮和面板布局归 [mine-hud](mine-hud.md)。每局只绑定一个 `MineSaveQueue`。换语言继续沿用，切档前确认最终快照已写入，旧局的手动保存结果不能显示到新局。`Enter` 后台读取主档和备份，离开选档页取消回调。新开矿场始终没有未交付矿石。
 

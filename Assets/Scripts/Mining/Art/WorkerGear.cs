@@ -11,10 +11,14 @@ internal static class WorkerGear
     private const int Metal = 0, Leather = 1, Trim = 2;
     private const int Crown = 0, Band = 1, Badge = 2;
     private const float OutlineWidth = 0.013f;
-    private static readonly Mesh[,] Models = new Mesh[(int)Kind.Cap + 1, 5];
-    private static readonly Material[][] Palettes = new Material[5][];
+    internal const int ToolTiers = 5;
+    internal const int IconSize = 64;
+    private static readonly Mesh[,] Models = new Mesh[(int)Kind.Cap + 1, ToolTiers];
+    private static readonly Material[][] Palettes = new Material[ToolTiers][];
     private static Material[] helmet, cap;
-    private static readonly Color32[] Colors =
+    private static readonly Color32 LeatherColor = new(130, 69, 42, 255);
+    private static readonly Color32 TrimColor = new(255, 217, 115, 255);
+    private static readonly Color32[] Colors = new Color32[ToolTiers]
     {
         new(132, 155, 185, 255), new(242, 126, 65, 255), new(255, 196, 44, 255),
         new(41, 222, 155, 255), new(184, 105, 255, 255)
@@ -30,11 +34,10 @@ internal static class WorkerGear
         if (++users != 1) return;
         Shader shader = LoadResourcesUtil.SyncLoadData<Shader>("MineGear");
         singleSlot = shader && shader.isSupported;
-        Color32 leather = new(130, 69, 42, 255), trim = new(255, 217, 115, 255);
         Color32 navy = new(28, 45, 74, 255), enamel = new(255, 251, 204, 255), teal = new(35, 173, 201, 255);
         if (!singleSlot)
         {
-            Material grip = Tint(skin, leather, 0.01f), detail = Tint(skin, trim, 0.085f);
+            Material grip = Tint(skin, LeatherColor, 0.01f), detail = Tint(skin, TrimColor, 0.085f);
             for (int i = 0; i < Colors.Length; ++i)
                 Palettes[i] = new[] { Tint(skin, Colors[i], 0.08f), grip, detail };
             helmet = new[] { Palettes[2][Metal], Tint(skin, navy, 0.025f), Tint(skin, enamel, 0.09f) };
@@ -52,7 +55,7 @@ internal static class WorkerGear
 
         Color ink = skin.GetColor("_InkColor");
         for (int i = 0; i < Colors.Length; ++i)
-            Palettes[i] = Palette(shader, ink, Paint(Colors[i], 0.08f), Paint(leather, 0.01f), Paint(trim, 0.085f));
+            Palettes[i] = Palette(shader, ink, Paint(Colors[i], 0.08f), Paint(LeatherColor, 0.01f), Paint(TrimColor, 0.085f));
         helmet = Palette(shader, ink, Paint(Colors[2], 0.08f), Paint(navy, 0.025f), Paint(enamel, 0.09f));
         cap = Palette(shader, ink, Paint(teal, 0.015f), Paint(navy, 0.025f), Paint(enamel, 0.09f));
     }
@@ -176,6 +179,15 @@ internal static class WorkerGear
             else renderer.sharedMaterials = palette;
         }
         return item;
+    }
+
+    /// <summary>复用佩戴工具的造型和分色，不依赖已出场工人、共享材质或摄像机。</summary>
+    internal static Color32[] ToolPixels(bool porter, int level)
+    {
+        var builder = new Builder(preview: true);
+        if (porter) builder.Glove(level);
+        else builder.Pick(level);
+        return builder.DrawIcon(porter, Colors[level - 1]);
     }
     #endregion
 
@@ -319,9 +331,15 @@ internal static class WorkerGear
         #region 网格构造
         private readonly List<Vector3> vertices = new();
         private readonly List<Color32> masks = new();
-        private readonly List<int>[] indices = singleSlot
-            ? new List<int>[] { new() }
-            : new List<int>[] { new(), new(), new() };
+        private readonly List<int>[] indices;
+        private readonly bool preview;
+
+        /// <summary>图标保留三色顶点掩码，跳过只在场景着色器中使用的反向描边壳。</summary>
+        internal Builder(bool preview = false)
+        {
+            this.preview = preview;
+            indices = preview || singleSlot ? new List<int>[] { new() } : new List<int>[] { new(), new(), new() };
+        }
 
         /// <summary>生成两端切角的杆件或箍带。</summary>
         private void Rod(int slot, float x, float y0, float y1, float radius, float depth = 1)
@@ -338,11 +356,11 @@ internal static class WorkerGear
             Loft(slot, origin, Quaternion.AngleAxis(angle, Vector3.forward), depth * depthScale, 6, rings);
         }
 
-        /// <summary>各截面依次给出横向偏移、轴向距离、半径，允许自定义朝向和切面数。反向壳由角色着色器外扩描边。</summary>
+        /// <summary>各截面给出横向偏移、轴向距离、半径。界面投影与场景网格共用表层，只有场景需要反向壳。</summary>
         private void Loft(int slot, Vector3 origin, Quaternion rotation, float depth, int sides, params Vector3[] rings)
         {
             // Worker 回退路径的绿、蓝通道表示体宽和面部，不能直接写入装备分色。
-            Color32 mask = (singleSlot ? slot : Metal) switch
+            Color32 mask = (indices.Length == 1 ? slot : Metal) switch
             {
                 Leather => new Color32(0, 255, 0, 255),
                 Trim => new Color32(0, 0, 255, 255),
@@ -362,7 +380,7 @@ internal static class WorkerGear
 
             int count = vertices.Count - first;
             int last = first + count - sides;
-            List<int> triangles = indices[singleSlot ? 0 : slot];
+            List<int> triangles = indices[indices.Length == 1 ? 0 : slot];
             int start = triangles.Count;
             for (int r = first; r < last; r += sides)
             {
@@ -379,6 +397,7 @@ internal static class WorkerGear
                 Triangle(triangles, first, first + i, first + i + 1);
                 Triangle(triangles, last, last + i + 1, last + i);
             }
+            if (preview) return;
             for (int i = 0; i < count; ++i)
             {
                 vertices.Add(vertices[first + i]);
@@ -410,6 +429,80 @@ internal static class WorkerGear
             mesh.RecalculateBounds();
             mesh.UploadMeshData(true);
             return mesh;
+        }
+        #endregion
+
+        #region 工具图标
+        /// <summary>正交投影真实工具网格，按外接矩形等比居中，给深色轮廓和透明边距各留两个像素。</summary>
+        internal Color32[] DrawIcon(bool porter, Color32 metal)
+        {
+            Quaternion view = Quaternion.AngleAxis(porter ? -16 : -45, Vector3.forward) *
+                (porter ? Quaternion.Euler(28, -44, 0) : Quaternion.Euler(15, 13, 0));
+            Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
+            for (int i = 0; i < vertices.Count; ++i)
+            {
+                Vector3 p = view * vertices[i];
+                vertices[i] = p;
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+            }
+            float scale = (IconSize - 8f) / Mathf.Max(max.x - min.x, max.y - min.y);
+            Vector3 offset = Vector3.one * ((IconSize - 1) * 0.5f) - (min + max) * (0.5f * scale);
+            for (int i = 0; i < vertices.Count; ++i) vertices[i] = vertices[i] * scale + offset;
+
+            var pixels = new Color32[IconSize * IconSize];
+            var depth = new float[pixels.Length];
+            System.Array.Fill(depth, float.NegativeInfinity);
+            var faces = indices[0];
+            for (int i = 0; i < faces.Count; i += 3)
+            {
+                int first = faces[i];
+                var mask = masks[first];
+                Color32 tint = mask.g != 0 ? LeatherColor : mask.b != 0 ? TrimColor : metal;
+                DrawFace(vertices[first], vertices[faces[i + 1]], vertices[faces[i + 2]], tint, pixels, depth);
+            }
+            // 按深度覆盖范围向外扩一圈，避免细长的镐柄和镐尖在深色面板上消失。
+            var ink = new Color32(18, 19, 34, 255);
+            for (int y = 2; y < IconSize - 2; ++y)
+            for (int x = 2; x < IconSize - 2; ++x)
+            {
+                int p = y * IconSize + x;
+                if (float.IsNegativeInfinity(depth[p])) continue;
+                for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx)
+                {
+                    int q = p + dy * IconSize + dx;
+                    if (dx * dx + dy * dy <= 4 && pixels[q].a == 0) pixels[q] = ink;
+                }
+            }
+            return pixels;
+        }
+
+        /// <summary>剔除背面，按三角形法线取侧上方棚拍光。重心坐标插值深度，保留遮挡关系。</summary>
+        private static void DrawFace(Vector3 a, Vector3 b, Vector3 c, Color32 tint, Color32[] pixels, float[] depth)
+        {
+            Vector3 ab = b - a, ac = c - a;
+            Vector3 cross = Vector3.Cross(ab, ac);
+            if (cross.z <= 0.0001f) return;
+            Vector3 n = cross.normalized;
+            float light = Mathf.Clamp01(Vector3.Dot(n, new Vector3(-0.423f, 0.739f, 0.524f)));
+            float shine = Mathf.Pow(Mathf.Max(0, Vector3.Dot(n, new Vector3(-0.32f, 0.63f, 0.707f))), 12f);
+            Color color = (Color)tint * (0.68f + 0.50f * light) + Color.white * (shine * 0.27f);
+            color.a = 1f;
+            Color32 pixel = color;
+            Vector3 min = Vector3.Min(a, Vector3.Min(b, c)), max = Vector3.Max(a, Vector3.Max(b, c));
+            for (int y = Mathf.CeilToInt(min.y); y <= max.y; ++y)
+            for (int x = Mathf.CeilToInt(min.x); x <= max.x; ++x)
+            {
+                float u = ((x - a.x) * ac.y - (y - a.y) * ac.x) / cross.z;
+                float v = ((y - a.y) * ab.x - (x - a.x) * ab.y) / cross.z;
+                if (u < 0 || v < 0 || u + v > 1f) continue;
+                int p = y * IconSize + x;
+                float z = a.z + u * ab.z + v * ac.z;
+                if (z <= depth[p]) continue;
+                depth[p] = z;
+                pixels[p] = pixel;
+            }
         }
         #endregion
     }

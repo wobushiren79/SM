@@ -1,6 +1,6 @@
 ---
 name: mine-tests-system
-description: 新增或运行矿场编辑态回归测试，排查研究、侧墙上下攀爬、散矿随机重叠、落地弹跳、员工出场、拾取回抛、重复投递、收益、丢档和挂机模拟异常。涉及 MineRulesTests.cs 的相关变更时使用。
+description: 新增或运行矿场编辑态回归测试，排查帧率与抗锯齿档位、离屏透明度、研究、侧墙上下攀爬、散矿随机重叠、落地弹跳、员工出场、拾取回抛、重复投递、收益、丢档和挂机模拟异常。涉及 MineRulesTests.cs、MineRenderTests.cs 等测试变更时使用。
 watched_files:
   - Assets/Editor/MineRulesTests.cs
   - Assets/Editor/MineAchievementTests.cs
@@ -11,6 +11,7 @@ watched_files:
   - Assets/Editor/MineWorkerTests.cs
   - Assets/Editor/MineRenderTests.cs
   - Assets/Editor/MineResearchTests.cs
+  - Assets/Editor/MineResearchLayoutTests.cs
 ---
 
 # 矿场规则与存档回归测试维护
@@ -22,7 +23,7 @@ watched_files:
 ## 修改步骤
 
 1. 先检查 Unity MCP 实例与编辑器状态，确保在 ScreenMiner 且未处于 Play。刷新代码后核对 Console 和 `Assembly-CSharp-Editor` 已包含入口。
-2. 执行 `MineRulesTests.Run()`，当前 32 组。测试使用固定种子，临时设置 `MineStepInfoCfg` 缓存并在 finally 还原。新增场景应验证可重复的行为，例如预订释放与余额变化，不能只检查无异常。
+2. 执行 `MineRulesTests.Run()`，当前 36 组。测试使用固定种子，临时设置 `MineStepInfoCfg` 缓存并在 finally 还原。新增场景应验证可重复的行为，例如预订释放与余额变化，不能只检查无异常。
 3. 执行 `MineSaveTests.Run()`。每次使用工程 Temp 下唯一目录并注入 `StoragePath`，所有 `Inspect` 调用传同一目录。异常和正常返回都要清理此次文件。
 4. 长时模拟按分钟统计 `Hit`、`Collected` 和 `CountStock`。核对挖出量减去库存和过期量 `ExpiredCount` 后乘单价等于实际入账。修改移速或掉落分布时不要用固定产量替代守恒断言。
 5. `SwitchDisplays` 使用模拟的左侧竖屏、主屏和上方同尺寸副屏，覆盖多位编号排序、循环、断开回退、屏幕为空、回抛途中切屏及入账。出场中两次调用 `Resize`，分别核对相位和发射次数不变，最后检查全员落地未越界。真实屏幕只读枚举和用户独立版验证见 [桌面窗口指南](../mine-desktop-system/SKILL.md)。
@@ -62,34 +63,57 @@ watched_files:
 
 ## 攀爬、落地与研究
 
+- [MineResearchLayoutTests.Run](../../../Assets/Editor/MineResearchLayoutTests.cs) 使用内存配置和独立预览场景。核对自环、隐含上一级的环路、缺失前置、重叠、换入口后居中、双前置的两种购买顺序、旧档、首处矿点解锁与折线绕行。原规则和手势回归继续使用初始图，不依赖策划当前保存的配置。
+
 - `GroundStride` 内的 `CheckPorterHeading` 在 15、30、60 FPS 的标准帧时长上交替增减 0.15 毫秒。左右两端分别检查走向待命点、预订矿和抱矿返程，逐帧核对真实位移、预订、负载、姿态与朝向。只用固定帧时长会漏掉极短子步导致的转身。
 - `DescendWalls` 在三档尺寸和初始、满级移速下改变左右墙目标高度，检查朝向、位移、下爬相位、原路返回的抓点及任务保持。`BounceBeforePickup` 核对两次弹跳、切屏、抢先拾取和落稳后的搬运。按屏宽与实际速度预留往返时长。
 - [MineAchievementTests.Verify](../../../Assets/Editor/MineAchievementTests.cs) 由规则入口在 `ResearchProgress` 后调用，验证首次研究解锁、扩容不重复颁发、旧档成就与尺寸事件顺序。
 - 另运行 `MineAchievementTests.Run()`，检查未解锁项只有纯黑奖杯且无文字，解锁后显示完整图文，覆盖再次打开、读档与横幅播放期间批量解锁。
 - [MineGmTests.Verify](../../../Assets/Editor/MineGmTests.cs) 在成就用例之后检查金币上限、单独满编、全成就、一键最强、重复指令与库存保留，并核对两职员工完整出场。
 - `ResearchProgress` 覆盖中心揭示、越级拒绝、单点扣费、重生、混合等级、扩容补升及旧版进度。`UpgradeAndHire` 升矿按在场矿点数循环，核对每次的耐久与花费。
-- [MineResearchTests.Run()](../../../Assets/Editor/MineResearchTests.cs) 单独创建预览场景，使用真实 HUD 按钮和内存档。按固定时刻采样 0.3 秒中途松开和 0.5 秒长按，检查松手前不扣款、移出与拖动取消、缩放、失焦与关窗的输入清理、余额不足及按住期间入账。核对余额跨过报价时按钮恢复可用且不误购，解锁动画、折叠计数、招募、设置提示与 GM 零费预设保持正确。核对自动选中后首击仅预览、同级矿点逐次购买、底栏操作及可见时视口不动。编辑态显式调用输入清理，不覆盖系统派发和真实帧率下的鼠标操作。
+- [MineResearchTests.Run()](../../../Assets/Editor/MineResearchTests.cs) 单独创建预览场景，使用真实 HUD 按钮和内存档。按固定时刻采样 0.3 秒中途松开和 0.5 秒长按，检查松手前不扣款、移出与拖动取消、缩放、失焦与关窗的输入清理、余额不足及按住期间入账。核对余额跨过报价时按钮恢复可用且不误购，解锁动画、折叠计数、招募、主页保存提示、设置与 GM 零费预设保持正确。核对自动选中后首击仅预览、同级矿点逐次购买、底栏操作及可见时视口不动。编辑态显式调用输入清理，不覆盖系统派发和真实帧率下的鼠标操作。
 - `MineSaveTests` 验证缺少 `oreTiers` 的旧档兼容、三槽逐点矿级和车位、主备恢复。`CheckWorldSave` 比较空场与 10 万块未售矿的实际主档，地面、手持和空中矿块不写入，保存时不清场，重开时不发钱。`CheckLargeLegacy` 另用 10 万条旧记录检查数组后面的字段、读取前后的余额与备份轮换。系统滚轮、语言切换和真实帧率仍需用户运行验证。
+
+## 商店、装备和肤色回归
+
+- `PersonalTools` 分别为两位矿工保留一级和穿上二级工具，对照同次挥镐的真实扣血。降级手套后检查在手库存和双向预订。`WithGloves` 通过购买和穿戴建立运输用例，`IdleHour` 使用一键最强配齐全员。
+- `ReleaseWorker` 在三种倍率下检查右键不唤醒、短按不开窗、拖起只打开一次和同帧松手补采。`MineResearchTests.CheckShop` 检查研究、空商店、商品范围、余额不足的射线、购买和原路返回换装、标题与研究和商店图标、拖动松手以及回弹时的四角限位。`CheckSkin` 从调色未开放开始，购买 1702 后改动三个通道并跨职业查看，检查色值、复用、重置和窗口展开。
+- `MineSaveTests.CheckEquipment` 覆盖旧档、无效数据、单件占用、转交、库存上限、肤色和读写。`MineGmTests.Verify` 区分满编和最强的工具配置。`MineSaveTests.CheckSkinMigration` 核对旧八色、未研究禁止调色和 RGB 读写。`MineWorkerTests.CheckToolIcons` 在无工人时检查十种投影的透明边距、独立轮廓、明暗、复用与释放。`CheckAppearance` 检查同组工人调色不串色、近黑颜色保护、停工表情和拖拽后恢复工具。
+- 用户在真实桌面手动验证右键、长按、松手后选色和跨屏命中。编辑态使用预览场景与临时存档。
 
 ## 员工停工回归
 
 - `PauseResearch` 从旧八项数组迁移，检查第 9～10 组招募、三种新研究前置和六档效果。分别升满专注和恢复，确认另一条不扣费、当前员工立即恢复。
-- `RestAfterWork` 对两职各取 64 个固定种子，核对最后一镐和每次装货的触发条件。侧挖须先回墙，贴墙后才开始计时，旧矿面不再命中身体。检查悬停、点击唤醒与矿脉重叠、超时和复工。`GroundStride` 用实际接地行程核对初始移速和三种身高下两职的步幅。`FillGloves` 和 `MoveBase` 用免休息档单测原定运输时序。
+- `RestAfterWork` 对两职各取 64 个固定种子，核对最后一镐和每次装货的触发条件。侧挖须先回墙，贴墙后才开始计时，旧矿面不再命中身体。检查悬停、点击唤醒与矿脉重叠、超时和复工。对照 `WakeRevision`，只有短按点醒才递增一次。`ReleaseWorker` 另查取消和长按不递增。`GroundStride` 用实际接地行程核对初始移速和三种身高下两职的步幅。`FillGloves` 和 `MoveBase` 用免休息档单测原定运输时序。
 - `FallingImpact` 按三种尺寸在帽顶附近分步推进真实轨迹，验证预订释放、持货、眩晕优先于休息、不可点醒和 5 秒或 0.5 秒后自动复工。`MineSaveTests` 另验三项等级按槽位保存。
+
+## 长按拖拽回归
+
+- `DragMiner` 在侧挖身体与矿脉的重叠处分别短按和长按。跨过 `DragHoldTime` 时双向解除占用，清除挥镐进度，另一名矿工可接手。检查拖起后取消仍会落下。
+- `DragPorter` 在落稳 55 秒后装入两块同级矿并预订第三块。抓起后原预订矿按原期限过期，手中两块从原处下落，落稳后各保留 60 秒再淡出，不产生收益。另在投掷前摇中抓起，短按工人身前的移动矿块，检查原目标只结算一次。
+- `ReleaseWorker` 用 `Press`、`Hold` 和 `Release` 检查短按唤醒、取消、按松手帧取最后位置及两倍身高的临界值。三档尺寸均检查两职触地后才按 `StunSeconds` 计时，并核对两侧贴边放下矿工后的第一步。
+- `MineWorkerTests.CheckDragPoses` 在独立预览中比较两职上臂旋转、工具显隐和根节点深度，拖拽超过一秒仍应挣扎。真实鼠标长按、跨出窗口、失焦和动作连贯性由用户手动 Play 验证。
 
 ## 验证
 
-- `MineChunkGraphicTests.VerifyCart` 按原生 56×36 切片核对车斗、车轮、轮间空隙、车身外侧和右上角 9×9 透明区。`VerifyVeins` 在矿点版本不变时添加 20 名排队员工，检查矿面与末位工人之间留有足够空间。
+- [MineResearchTests.CheckMotion](../../../Assets/Editor/MineResearchTests.cs) 手动推进 `AdvanceCart` 和 `MineHudButton.Advance`，核对开窗中断、悬停文字恢复原尺寸、按压回弹、禁用和折叠箭头热区。以 15 FPS 步长检查金币翻动、合并连续收款与关闭特效。`Verify` 另检查研究面板回弹期间的关闭按钮，以及图标弹动不影响边框和长按进度。
+
+- `MineChunkGraphicTests.VerifyCart` 按原生 56×36 切片检查初始空车、单块居中、满载七处切面及角标留白，清空后比较整张图集和原精灵引用。`VerifyVeins` 在矿点版本不变时添加 20 名排队员工，检查矿面与末位工人之间留有足够空间。
 - `MineWorkerTests.CheckDepth` 使用同一脚底坐标，在 100%、150%、50% 下检查 20 人的根位置和渲染器包围盒。转向和缩放不能换层，后排的身体、装备、挂绳、货物和休息标记不能穿入前排。
 - `MineSaveTests.CheckDeleteSlot` 用隔离目录核对删除主备、仅有备份、坏档、重建、缓存失效与其他槽隔离。Windows 编辑器中占用主档会触发一次预期的删除失败警告，需核对备份回滚。
 - `MineSaveTests.CheckSaveQueue` 通过同步信号暂停首笔写入，验证连续三次提交只写首笔和末笔，后续修改数组、车位或设置不能污染快照。`CheckPreviewCache` 验证主备变更刷新、主动失效以及 `Open` 重新读取。`CheckSaveRetry` 检查写入失败、重复等待与重新提交成功。实际临时文件替换和备份修复也须等待队列完成后核对。
 
 - [MineChunkGraphicTests.Run()](../../../Assets/Editor/MineChunkGraphicTests.cs) 用内存档从三处矿点扩至 100 处，验证单网格、原图集、三边几何、离屏颜色、血条、复位与释放。`VerifyGroundCache` 在数量不变时分别替换矿级、落点和车位，核对延迟提交及静止时不重复刷新。`VerifyFade` 每隔四分之一秒核对不透明度、静态几何复用及新矿恢复不透明。散矿另使用 512 块混级库存。正式显示层只建立地面和空中两张矿块网格，静止帧跳过重复提交，单击后有一块进入空中。遍历 `DesktopOverlay.FrameRates`，每档拾取一块同位前景，以 `dt = 1f / fps` 逐帧调用 `Advance(dt)` 和 `Draw(dt)` 共一秒。按飞行时长核对网格位置和角度、抵达时的余额、库存及连续空帧的网格清理。另检查原始 UV、重叠次序、三种尺寸、旋转缓出、采样后源数据改变、转空及复用。
 - [MineSparkGraphicTests.Run()](../../../Assets/Editor/MineSparkGraphicTests.cs) 在预览场景检查着色器诊断、慢帧首发、连击上限、开关、换屏和停用。GPU 路径将画布顶点另行上传到离屏网格，检查两个不同高度的敲击位置，再模拟不支持计算的精简路径。像素回读只用于编辑态测试。
-- `FillGloves` 调用 `CheckPorterSearch`，对照 `FindAvailable` 与 `Surface()` 的倒序全扫。检查三种倍率、五次移车、跨列等距、同位预订与释放、手捡、携货补取的严格 42 像素边界。对照时按对象引用判断。
-- [MineWorkerTests.Run()](../../../Assets/Editor/MineWorkerTests.cs) 在隔离预览中检查两职各十人的身体、头发、装备网格与单槽共享。`CheckWallRest` 对照双墙落镐时镐尖和脚尖位置、回墙中点、贴墙休息与起身后的骨架。`CheckWallStride` 在同组另一人步行时检查左右墙升降，支撑手和对侧脚尖每半周的纵向漂移应小于一像素。另在最小尺寸下验证 20 FPS 跨周期下爬时首帧即收镐贴墙。对奇偶下标分别用手动图推进原控制器，核对 60 帧窗口的脚步、30 次关节采样、逐帧根位移与落镐、离手。`CheckAnimationGroups` 对照两组工人和独立图的控制器进度、根位置与整套蒙皮骨骼，覆盖中途加入、独立变速、六档帧率切换、零时间重排、侧攀、停工与末位释放。设备支持实例化时对十顶不同朝向的安全帽做离屏逐像素对照。实际自动合批及帧耗时由用户手动 Play 核对。
-- [MineRenderTests.Run()](../../../Assets/Editor/MineRenderTests.cs) 核对 15、20、30、45、60、120 FPS 顺序、初始 60 FPS 和 `NormalizeFrameRate` 的合法值保留与非法值回退。只用内存数据，不读写 `PlayerPrefs` 或改变 `Application.targetFrameRate`。实际帧率和桌面穿透由用户在 Windows 独立版验证。
-- 八处入口均应返回成功文本，测试目录没有残留，预览场景关闭，控制台没有新增错误。
+- `FillGloves` 检查在途不显示、五块同批只收款一次、混合矿级在同一子步抵达时的先后及最近七块的淘汰顺序。`VerifyRestart` 检查重开清空车斗。再调用 `CheckPorterSearch`，对照 `FindAvailable` 与 `Surface()` 的倒序全扫。检查三种倍率、五次移车、跨列等距、同位预订与释放、手捡、携货补取的严格 42 像素边界。对照时按对象引用判断。
+- [MineWorkerTests.Run()](../../../Assets/Editor/MineWorkerTests.cs) 在隔离预览中检查两职各十人的身体、头发、装备网格与单槽共享。`CheckCeilingRopes` 从双向横移切入仰挖，检查蓄力、落镐和打盹时两条绳从腰部两侧斜向固定顶锚，拖起后同时隐藏。`CheckWallRest` 对照双墙落镐时镐尖和脚尖位置、回墙中点、贴墙休息与起身后的骨架。`CheckWakeMark` 在分组采样后核对侧墙、顶边与抱矿时的单个感叹号，覆盖跟随弹起、双绳居中、到期隐藏和再次停工替换。`CheckWallStride` 在同组另一人步行时检查左右墙升降，支撑手和对侧脚尖每半周的纵向漂移应小于一像素。另在最小尺寸下验证 20 FPS 跨周期下爬时首帧即收镐贴墙。对奇偶下标分别用手动图推进原控制器，核对 60 帧窗口的脚步、30 次关节采样、逐帧根位移与落镐、离手。`CheckAnimationGroups` 对照两组工人和独立图的控制器进度、根位置与整套蒙皮骨骼，覆盖中途加入、独立变速、六档帧率切换、零时间重排、侧攀、停工与末位释放。设备支持实例化时对十顶不同朝向的安全帽做离屏逐像素对照。实际自动合批及帧耗时由用户手动 Play 核对。
+- [MineRenderTests.Run()](../../../Assets/Editor/MineRenderTests.cs) 核对 15、20、30、45、60、120 FPS 顺序、初始 60 FPS 和 `NormalizeFrameRate` 的合法值保留与非法值回退。抗锯齿按 1、2、4、8 排列，默认 1 表示关闭。`CheckAntiAliasing` 交叉测试请求和设备上限，合法时取较小值，任一非法时回退到 1。
+- `CheckCoverage` 以 [MineGear.shader](../../../Assets/Resources/MineGear.shader) 在 32×32 ARGB32 临时纹理上画不透明三角形。对照 1× 和设备支持的所有多重采样档位。透明底按原尺寸解析后，角落 Alpha 应为 0、中心应为 255，只有多重采样应出现半覆盖像素。设备不支持时，报告跳过原因。
+- `CheckColorKey` 使用 `DesktopOverlay.ColorKeyBackground` 检查装备与默认 UI 材质的钢蓝色样本。背景必须纯黑，全部像素 Alpha 为 255，中心 RGB 各通道与 1× 的差值不得超过 2，多重采样斜边应有中间色。回读只发生在编辑态，结束后释放资源并还原活动纹理与异步编译设置。
+- `MineResearchTests.CheckSaveRow` 在隔离预览中核对 `Management` 的 `Save`、`Home`、`Quit` 位于 GM 下方同一行，检查顺序、边界、文案和各自的事件，确保 `Settings` 没有重复入口。用内存回调检查失败与重试，无需写盘或退出。`CheckPanels` 还要核对写入结果在返回主页时可见，关窗重开后恢复采矿提示。
+- [MineResearchTests.CheckPanels](../../../Assets/Editor/MineResearchTests.cs) 模拟 4× 和 8× 上限，检查 8× 按钮置灰与恢复。分别点击 2×、4×、8× 和关闭，每次应只请求对应值一次。选中项禁用，回填和重复点击不发请求，不触发帧率或存档操作。
+- 上述渲染设置测试不读写 `PlayerPrefs`，不更改帧率、质量资产或真实窗口。实际帧率、主相机采样、桌面外轮廓合成和鼠标穿透仍由用户在 Windows 独立版验证。
+- 九处入口均应返回成功文本，测试目录没有残留，预览场景关闭，控制台没有新增错误。
 - 对照具体变更列出需要用户手动验证的现象，例如窗口穿透、鼠标拖动、动画和切槽。
 
 配套流程见 [mine-workers-system](../mine-workers-system/SKILL.md)、[mine-save-system](../mine-save-system/SKILL.md)、[mine-loot-system](../mine-loot-system/SKILL.md)、[mine-haul-system](../mine-haul-system/SKILL.md)。按 [项目规范](../../../CLAUDE.md) 核对关注文件和用户手动 Play 项目。

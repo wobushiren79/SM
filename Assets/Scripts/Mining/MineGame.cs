@@ -1,8 +1,9 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>研究顺序决定存档下标，后续只在末尾增加。</summary>
-public enum Talent { Speed, Dig, Ore, Crew, Veins, Pick, Glove, Drop, Stun, RestChance, RestTime }
+public enum Talent { Speed, Dig, Ore, Crew, Veins, Pick, Glove, Drop, Stun, RestChance, RestTime, Shop, Skin }
 
 /// <summary>矿场经营规则。所有价格和效果均由 MineStepInfo 的目标等级行提供。</summary>
 public sealed partial class MineGame
@@ -11,7 +12,7 @@ public sealed partial class MineGame
     public const int UnlockLevel = 2;
     public const float MinSize = 0.5f, MaxSize = 1.5f;
     private readonly MineSaveBean data;
-    private readonly int[] maxLevels = new int[(int)Talent.RestTime + 1];
+    private readonly int[] maxLevels = new int[(int)Talent.Skin + 1];
     public event Action Changed;
     public event Action<AudioEnum> Sound;
     public event Action Purchased;
@@ -19,8 +20,8 @@ public sealed partial class MineGame
     public event Action<int> AchievementUnlocked;
     public event Action ExitRequested;
 
-    /// <summary>校验研究等级和人数，旧档已有矿点继承原统一矿级。</summary>
-    public MineGame(MineSaveBean save)
+    /// <summary>按研究和人数恢复矿级、装备及个人外观。独立的规则测试省略布局时使用初始树。</summary>
+    public MineGame(MineSaveBean save, MineResearchLayout layout = null)
     {
         data = save;
         Array.Resize(ref data.levels, maxLevels.Length);
@@ -30,9 +31,12 @@ public sealed partial class MineGame
             if (maxLevels[i] == 0) throw new InvalidOperationException($"矿场缺少成长配置 {(Talent)i}");
             data.levels[i] = Mathf.Clamp(data.levels[i], 1, maxLevels[i]);
         }
+        InitializeResearch(layout);
         RestoreOreTiers();
         data.miners = Mathf.Clamp(data.miners, 1, Capacity);
         data.porters = Mathf.Clamp(data.porters, 1, Capacity);
+        RestoreEquipment(false, ref data.picks, ref data.minerOutfits);
+        RestoreEquipment(true, ref data.gloves, ref data.porterOutfits);
         data.gold = Math.Max(0, data.gold);
         data.volume = float.IsFinite(data.volume) ? Mathf.Clamp01(data.volume) : 0.4f;
         data.sizeMultiplier = ClampSize(data.sizeMultiplier);
@@ -40,7 +44,7 @@ public sealed partial class MineGame
 
     /// <summary>当前可以消费的金币。</summary>
     public long Gold => data.gold;
-    /// <summary>招募、研究或零费用预设成交时递增，普通入账和设置不改变经营进度。</summary>
+    /// <summary>交易、换装或零费用预设完成后递增，普通入账、调色和设置不改变经营进度。</summary>
     internal int ProgressRevision { get; private set; }
     /// <summary>在岗矿工人数。</summary>
     public int Miners => data.miners;
@@ -86,9 +90,17 @@ public sealed partial class MineGame
     #endregion
 
     #region 成长与配置
-    /// <summary>成长表第 9、10 组用于招募。员工状态研究从第 11 组开始，存档下标仍然连续。</summary>
-    private static MineStepInfoBean Step(Talent t, int level) =>
-        MineStepInfoCfg.GetItemData(((int)t + (t >= Talent.Stun ? 3 : 1)) * 100 + level);
+    /// <summary>研究下标保持连续，成长表跳过招募组 9、10 和装备单价组 15、16。</summary>
+    internal static int StepId(Talent t, int level)
+    {
+        int group = (int)t + 1;
+        if (t >= Talent.Stun) group += 2;
+        if (t >= Talent.Skin) group += 2;
+        return group * 100 + level;
+    }
+
+    /// <summary>按研究节点对应的成长表行取价格和效果。</summary>
+    private static MineStepInfoBean Step(Talent t, int level) => MineStepInfoCfg.GetItemData(StepId(t, level));
 
     /// <summary>返回研究等级，矿石分支记录已经达到的最高矿级。</summary>
     public int Level(Talent t) => data.levels[(int)t];
@@ -99,7 +111,7 @@ public sealed partial class MineGame
     /// <summary>指定等级的实际效果值。</summary>
     public int Value(Talent t, int level) => Step(t, Mathf.Clamp(level, 1, MaxLevel(t))).amount;
 
-    /// <summary>当前生效的属性数值。</summary>
+    /// <summary>当前研究等级对应的数值。矿镐和手套只代表可上架的最高档，个人效果取 EquipmentValue。</summary>
     public int Current(Talent t) => Step(t, Level(t)).amount;
 
     /// <summary>防砸训练与快速恢复使用十分之一秒，界面和矿场共用此换算。</summary>
@@ -126,27 +138,58 @@ public sealed partial class MineGame
     /// <summary>每块矿石的销售单价。</summary>
     public int OreValue(int tier) => Step(Talent.Ore, tier).coins;
 
-    /// <summary>每条分支的依赖关系，根节点没有前置要求。</summary>
-    public Talent? ParentOf(Talent t) => t switch
+    #endregion
+
+    #region 研究路径
+    private readonly Dictionary<int, MineResearchLayout.Node> research = new();
+    internal readonly List<Vector2> researchCenters = new();
+
+    /// <summary>开窗默认选中及居中的入口。</summary>
+    internal MineResearchLayout.Node ResearchStart { get; private set; }
+
+    /// <summary>每局复制一次已验证的研究图，保证界面和购买使用同一套关系，旧配置失效时保留可玩性。</summary>
+    private void InitializeResearch(MineResearchLayout layout)
     {
-        Talent.Dig or Talent.Crew or Talent.Ore or Talent.Glove => Talent.Speed,
-        Talent.Pick => Talent.Dig,
-        Talent.Drop => Talent.Ore,
-        Talent.Veins => Talent.Crew,
-        Talent.Stun => Talent.Glove,
-        Talent.RestChance => Talent.Pick,
-        Talent.RestTime => Talent.Veins,
-        _ => null
-    };
+        var graph = layout ? layout.nodes : null;
+        if (layout && MineResearchLayout.Validate(graph, maxLevels, out _) is string error)
+        {
+            Debug.LogWarning($"研究树配置无效，使用初始布局。{error}", layout);
+            graph = null;
+        }
+        graph ??= MineResearchLayout.Defaults(maxLevels);
+        var start = MineResearchLayout.Start(graph);
+        foreach (var entry in graph)
+        {
+            var node = entry.Copy();
+            node.point -= start.point;
+            research.Add(node.Id, node);
+            researchCenters.Add(node.point);
+        }
+        ResearchStart = research[start.Id];
+    }
 
-    /// <summary>研究从全员移速向外展开，保留旧存档已开启的分支。</summary>
-    public bool Unlocked(Talent t) =>
-        Level(t) >= UnlockLevel || ParentOf(t) is not Talent parent || Level(parent) >= UnlockLevel;
+    /// <summary>查找本局的目标等级、前置及相对入口的坐标。</summary>
+    internal MineResearchLayout.Node ResearchNode(int id) => research[id];
 
-    /// <summary>已研究的节点和每条已开放分支的下一步可见，保留新增矿点前的研究记录。</summary>
+    /// <summary>返回分支入口的跨项前置，入口本身不需要前置时返回空。</summary>
+    public Talent? ParentOf(Talent t) => research.TryGetValue(StepId(t, UnlockLevel), out var node) &&
+        node.parentId != 0 ? research[node.parentId].talent : null;
+
+    /// <summary>已开启的分支始终保留，未开启的分支检查二级入口的指定前置。</summary>
+    public bool Unlocked(Talent t) => Level(t) >= UnlockLevel || Visible(t, UnlockLevel);
+
+    /// <summary>历史研究始终可见。下一步须同时满足逐级进度和跨项前置，矿级作为前置时按最高已达等级判断。</summary>
     public bool Visible(Talent t, int level) =>
-        level >= UnlockLevel && level <= MaxLevel(t) && Unlocked(t) &&
-        (level <= Level(t) || level == NextLevel(t));
+        level >= UnlockLevel && level <= MaxLevel(t) &&
+        (level <= Level(t) || level == NextLevel(t) && MeetsPrerequisite(research[StepId(t, level)]));
+
+    /// <summary>跨项前置必须达到指定等级，未配置时只需按同项等级推进。</summary>
+    private bool MeetsPrerequisite(MineResearchLayout.Node node)
+    {
+        if (node.parentId == 0) return true;
+        var parent = research[node.parentId];
+        return Level(parent.talent) >= parent.level;
+    }
 
     /// <summary>矿级需覆盖所有现有矿点才算完成，其余研究只需达到对应等级。</summary>
     public bool Completed(Talent t, int level) =>
@@ -230,13 +273,13 @@ public sealed partial class MineGame
     #endregion
 
     #region 交易
-    /// <summary>检查上限和余额后一次性扣款并招募。</summary>
+    /// <summary>检查上限和余额，为新员工准备默认装备后一次性扣款并招募。</summary>
     public bool Hire(bool porter)
     {
         long cost = HireCost(porter);
         if ((porter ? Porters : Miners) >= Capacity || cost <= 0 || Gold < cost) return false;
-        if (porter) data.porters++;
-        else data.miners++;
+        if (porter) ResizeOutfits(ref data.porterOutfits, ++data.porters);
+        else ResizeOutfits(ref data.minerOutfits, ++data.miners);
         Pay(cost);
         return true;
     }
@@ -259,13 +302,19 @@ public sealed partial class MineGame
         return true;
     }
 
-    /// <summary>成交后先更新余额和进度版本，再通知界面、在场对象与存档。</summary>
+    /// <summary>先扣除交易金额，再提交进度和购买音效。</summary>
     private void Pay(long cost)
     {
         data.gold -= cost;
+        CommitProgress(true);
+    }
+
+    /// <summary>同步界面、在场对象与存档。免费换装只更新进度，不播放购买声。</summary>
+    private void CommitProgress(bool purchase)
+    {
         ++ProgressRevision;
         Changed?.Invoke();
-        Sound?.Invoke(AudioEnum.MineBuy);
+        if (purchase) Sound?.Invoke(AudioEnum.MineBuy);
         Purchased?.Invoke();
     }
 

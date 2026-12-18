@@ -24,6 +24,7 @@ watched_files:
 - **AnimSearchWindow** - 动画搜索
 - **ImageResWindow** - 图片资源管理
 - **PixelArtPreviewWindow** - 像素图预览工具（多文件夹选择/拖拽 → Grid 预览全部图片 → 点击 Ping 定位；虚拟滚动 + AssetPreview 异步缩略图 + 预览缓存优化大量图片）
+- **ParticlePreviewWindow** - `框架/工具弹窗/粒子预览`。从 `Prefabs/Effect/ParticleSystem` 和 `Prefabs/Effect/VFX` 按目录、来源和关键词筛选，在独立编辑态场景中查看原生粒子与 VFX Graph。目录、取景模拟和图形输入分别由同目录的 `ParticlePreviewCatalog`、`ParticlePreviewStage`、`ParticlePreviewVfx` 负责，只改临时副本。
 
 ### Inspector 扩展
 - **InspectorBaseUIComponent** - UI 组件 Inspector

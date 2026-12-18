@@ -231,7 +231,7 @@ internal sealed class MineSaveQueue
     /// <summary>绑定本局的存档服务，保留该服务从备份恢复后的首次写入状态。</summary>
     internal MineSaveQueue(Func<MineSaveBean, bool> write) => this.write = write;
 
-    /// <summary>只复制已结算进度、设置和当前车位。锁保护缓冲区交接，不覆盖序列化和文件操作。</summary>
+    /// <summary>复制已结算进度、库存、个人穿戴与肤色、设置及车位。锁只保护缓冲区交接。</summary>
     internal void Queue(MineSaveBean data, MineWorld world)
     {
         lock (gate)
@@ -243,6 +243,10 @@ internal sealed class MineSaveQueue
             snapshot.porters = data.porters;
             snapshot.levels = (int[])data.levels.Clone();
             snapshot.oreTiers = (int[])data.oreTiers?.Clone();
+            snapshot.picks = (int[])data.picks?.Clone();
+            snapshot.gloves = (int[])data.gloves?.Clone();
+            snapshot.minerOutfits = (MineSaveBean.Outfit[])data.minerOutfits?.Clone();
+            snapshot.porterOutfits = (MineSaveBean.Outfit[])data.porterOutfits?.Clone();
             snapshot.volume = data.volume;
             snapshot.muted = data.muted;
             snapshot.effects = data.effects;

@@ -1,18 +1,21 @@
 using UnityEngine;
 
-/// <summary>停工时保留工作地点和手持物，用同一份暂停时间驱动姿势、脸部和状态标记。</summary>
+/// <summary>用停工时间同步打盹和眩晕的姿势、表情与标记，手动点醒后独立显示感叹号。</summary>
 public sealed partial class WorkerRig
 {
     #region 状态与表情
     private static readonly int ExpressionMap = Shader.PropertyToID("_ExpressionMap");
-    private bool paused, dizzy;
+    private bool paused, dizzy, fallStunned;
     private float elapsed, breath, pauseInset;
     private int expressionFrame;
     private MaterialPropertyBlock pauseFace;
     private SpriteRenderer[] marks;
     private Transform[] markTransforms;
+    private const float WakeDuration = 0.6f;
+    private int wakeRevision;
+    private float wakeLeft;
 
-    /// <summary>只在状态切换时更换贴图和开关标记。同一动作恢复时也要还原原有表情和脚步。</summary>
+    /// <summary>只在状态切换时更换贴图和开关标记，通知动作采样恢复表情和脚步。</summary>
     private bool SetPause(bool resting, bool stunned, float seconds)
     {
         elapsed = Mathf.Max(0, seconds);
@@ -27,20 +30,55 @@ public sealed partial class WorkerRig
             mark.enabled = active;
             if (active) mark.sprite = dizzy ? star : snore;
         }
-        if (!active)
-        {
-            // 编辑态没有 Animator 采样，用起身末帧复位，避免预览恢复待机时残留下蹲。
-            if (!Application.isPlaying)
-            {
-                Body(0.478f, 0, 0, 0, 0, 0);
-                left.Fold(0, 0);
-                right.Fold(0, 0);
-            }
-            return true;
-        }
+        if (!active) return true;
         pauseFace.SetTexture(ExpressionMap, dizzy ? spirals : eyelids);
         expressionFrame = -1;
         return true;
+    }
+
+    /// <summary>点醒首帧复用第一个睡眠标记。再次停工时交回全部标记，拖起或到时收起感叹号。</summary>
+    private void SetWakeMark(bool woke, float dt)
+    {
+        if (paused)
+        {
+            wakeLeft = 0;
+            return;
+        }
+        if (woke)
+        {
+            if (marks == null) CreatePauseMarks();
+            marks[0].sprite = exclamation;
+            wakeLeft = WakeDuration;
+        }
+        else wakeLeft = Mathf.Max(0, wakeLeft - dt);
+        if (Airborne) wakeLeft = 0;
+        marks[0].enabled = wakeLeft > 0f;
+    }
+
+    /// <summary>取采样后的头部中心，沿镜头方向移到本工人模型前方。</summary>
+    private Vector3 MarkAnchor(float scale)
+    {
+        Vector3 anchor = head.TransformPoint(0, 0.41f, -0.02f);
+        anchor.z = transform.position.z - scale;
+        return anchor;
+    }
+
+    /// <summary>感叹号在帽子上方弹起、回落并缩小。顶边居中放在双绳之间，给弹起峰值留出空间。</summary>
+    private void UpdateWakeMark()
+    {
+        float age = WakeDuration - wakeLeft;
+        float pop = Mathf.Sin(Mathf.PI * Mathf.Clamp01(age / 0.2f));
+        float scale = transform.lossyScale.y;
+        Vector3 anchor = MarkAnchor(scale);
+        anchor.y += (0.93f + 0.14f * pop) * scale;
+        if (OnCeiling(pose))
+        {
+            anchor.x = transform.position.x;
+            anchor.y = Mathf.Min(anchor.y, transform.position.y + (TetherHeight - 0.42f) * scale);
+        }
+        var symbol = markTransforms[0];
+        symbol.SetPositionAndRotation(anchor, Quaternion.identity);
+        symbol.localScale = Vector3.one * ((1.2f + 0.25f * pop) * Mathf.SmoothStep(0, 1, wakeLeft / 0.12f));
     }
 
     /// <summary>随骨骼采样更新表情和标记。标记沿用模型根的位移，采样时按头部位置重算浮动。</summary>
@@ -55,8 +93,7 @@ public sealed partial class WorkerRig
         }
 
         float scale = transform.lossyScale.y;
-        Vector3 anchor = head.TransformPoint(0, 0.41f, -0.02f);
-        anchor.z = transform.position.z - scale;
+        Vector3 anchor = MarkAnchor(scale);
         for (int i = 0; i < markTransforms.Length; i++)
         {
             float x, y, size;
@@ -104,21 +141,37 @@ public sealed partial class WorkerRig
         return WallFrame.Blend(climb, rest, elapsed / 0.26f);
     }
 
-    /// <summary>从仰挖收回手臂，靠远手单绳悬挂。身体随呼吸起伏，双腿错开摆动。</summary>
+    /// <summary>从仰挖收回握镐手，保持腰间双绳悬挂。身体随呼吸起伏，双腿错开摆动。</summary>
     private void RestCeiling(Limb near, Limb far)
     {
         float relax = Mathf.SmoothStep(0, 1, elapsed / 0.3f);
         float sway = Mathf.Sin(elapsed * 3.3f) * relax;
         Body(0.765f - (0.14f - 0.03f * breath) * relax, 0.034f + 0.067f * sway,
             18 + 5 * sway, 37 - (55 - 6 * breath) * relax, -2 + 6 * sway, 17 + 32 * relax);
-        far.Arm(154, 187, 31, 9);
         near.Arm(116 - 123 * relax, 163 - 137 * relax + 5 * sway, 24, 15);
         near.Leg(60 - 40 * relax + 20 * sway, -23 - 25 * relax + 11 * sway, -9);
         far.Leg(69 - 16 * relax + 14 * sway, -37 - 24 * relax + 19 * sway, -14);
         HoldPick(near.grip.position, 35 + 98 * relax + 6 * sway);
     }
 
-    /// <summary>搬运工休息时屈膝打盹，受击时先下蹲再左右摇晃。空手张臂平衡，有货则始终抱住。</summary>
+    /// <summary>双脚着地后屈膝缓冲并回弹，双臂从头侧甩落，再随上身左右踉跄保持平衡。</summary>
+    private void StaggerAfterFall()
+    {
+        float impact = Mathf.Exp(-9 * elapsed) * Mathf.Sin(23 * elapsed);
+        float lower = Mathf.SmoothStep(0, 1, elapsed / 0.12f);
+        float sway = Mathf.Sin(9 * elapsed) * lower;
+        float bend = 31 + 55 * impact + 5 * sway;
+        float height = 0.098f + 0.385f * Mathf.Cos(bend * Mathf.Deg2Rad);
+        Body(height, 0, 4 - 36 * impact, 28 * impact - 6 * sway, 18 * sway, 25 - 12 * sway);
+        left.Leg(bend, -bend, 0);
+        right.Leg(bend, -bend, 0);
+        float upper = 154 - 146 * lower;
+        float forearm = 185 - 145 * lower;
+        left.Arm(upper, forearm + 28 * sway, 60 - 22 * sway, 35);
+        right.Arm(upper, forearm - 28 * sway, 60 + 22 * sway, 35);
+    }
+
+    /// <summary>搬运工休息时屈膝打盹，落矿砸中时先下蹲再左右摇晃。空手张臂平衡，有货则始终抱住。</summary>
     private void PauseGround()
     {
         float sway = dizzy ? Mathf.Sin(elapsed * 10) : breath;
@@ -143,11 +196,11 @@ public sealed partial class WorkerRig
 
     #region 共享状态图集
     private static int pauseUsers;
-    private static Sprite snore, star;
+    private static Sprite snore, star, exclamation;
     private static Texture2D eyelids, spirals;
     private static Material markMaterial;
 
-    /// <summary>第一次停工时建立三个可复用的标记。所有工人共用两套四帧表情与两种像素图案。</summary>
+    /// <summary>首次显示状态时建立三个可复用的标记。所有工人共用两套四帧表情与三种像素图案。</summary>
     private void CreatePauseMarks()
     {
         if (++pauseUsers == 1)
@@ -161,6 +214,10 @@ public sealed partial class WorkerRig
             star = MakeMark(new Color32(255, 183, 28, 255),
                 ".....#.....", "....#W#....", "....#W#....", ".###WWW###.", "#WWWWWWW++#",
                 ".#+WWWW++#.", "..#+WW++#..", "..#+++++#..", "..#++#++#..", ".#+##.##+#.", ".##.....##.");
+            exclamation = MakeMark(new Color32(255, 207, 43, 255),
+                "....#####....", "...#WW+++#...", "...#W++++#...", "...#W++++#...",
+                "...#+++++#...", "....#+++#....", "....#+++#....", "....#####....",
+                ".............", "....#####....", "....#W++#....", "....#+++#....", "....#####....");
         }
         pauseFace = new MaterialPropertyBlock();
         body.GetPropertyBlock(pauseFace);
@@ -172,6 +229,7 @@ public sealed partial class WorkerRig
             markTransforms[i] = mark.transform;
             markTransforms[i].SetParent(transform, false);
             marks[i] = mark.AddComponent<SpriteRenderer>();
+            marks[i].enabled = false;
             marks[i].sharedMaterial = markMaterial;
             marks[i].sortingOrder = 1;
         }
@@ -240,14 +298,16 @@ public sealed partial class WorkerRig
         return sprite;
     }
 
-    /// <summary>模型随局销毁，最后一位使用标记的工人归还共享资源。</summary>
+    /// <summary>最后一位使用标记的工人离场时释放三种符号、表情和共享材质。</summary>
     private void ReleasePauseArt()
     {
         if (marks == null || --pauseUsers != 0) return;
         Release(snore.texture);
         Release(star.texture);
+        Release(exclamation.texture);
         Release(snore);
         Release(star);
+        Release(exclamation);
         Release(markMaterial);
         Release(eyelids);
         Release(spirals);

@@ -1,9 +1,10 @@
 ---
 name: mine-pixels
-description: ScreenMiner 原生像素美术。维护 MinePixels 的字符调色板、矿车入口、五级矿脉和矿块、经营与研究图标、图集切片及共享纹理释放。
+description: ScreenMiner 原生像素美术和工具模型投影。维护 MinePixels 的字符调色板、矿车入口、五级矿脉和矿块、个人装备、商店与研究图标、图集切片及共享纹理释放。
 tools: Read, Write, Edit, Glob, Grep, Bash
 skill: mine-pixels-system
 watched_files:
+  - Assets/Scripts/Mining/Art/WorkerGear.cs
   - Assets/Scripts/Mining/Art/MinePixels.cs
 ---
 
@@ -11,7 +12,8 @@ watched_files:
 
 先读 [mine-pixels-system](../skills/mine-pixels-system/SKILL.md)，从 [MinePixels.cs](../../Assets/Scripts/Mining/Art/MinePixels.cs) 定位字符矩阵、布局与调色板。
 
-- 以原生像素尺寸设计轮廓、切面和高光，保留清晰深色描边。基地只画居中的满载矿车，双轮贴底，轮间和右上角的角标空间保持透明。
+- 以原生像素尺寸设计轮廓、切面和高光，保留清晰深色描边。`DrawCart` 画空车，双轮贴底。`SetCartLoad` 在车沿上方复用七块以内的入车矿石，保留轮间和角标处的透明区域。
+- 商店研究和入口复用 `coin`。个人页、货架、矿镐与手套研究卡及预览按档位取 `ToolIcon(porter, level)`。原图 64×64，通常显示为 32×32。使用 [WorkerGear](../../Assets/Scripts/Mining/Art/WorkerGear.cs) 的模型和分色，独立图集在 `Dispose` 中释放。RGB 色样由 `WorkerRig.DisplaySkin` 处理近黑色。
 - 新增图标时检查键名、切片边界和图集余量。调整矿车图案时检查 [mine-cart](mine-cart.md) 的透明命中，调整矿物时检查 [mine-view](mine-view.md) 的三边朝向。
 - 员工研究的盾牌、靶心和沙漏占用三个 16×16 格子。奖杯 `trophy` 用于矿种发现成就，21 个图标格已用满。头顶标记及眼睛贴图另由 [mine-motion](mine-motion.md) 管理。
 - 使用 [mine-session](mine-session.md) 创建的共用实例。面板刷新、开采、切换档位时复用缓存。矿脉沿用图集原生切片，由 `MineVeinGraphic` 给单一矿面网格绑定图集和共用无光照材质。矿物显示倍率和贴边冒出由 `MineView` 控制，设置 100% 对应原始美术的 4/5，矿车与菜单图标保持原尺寸。

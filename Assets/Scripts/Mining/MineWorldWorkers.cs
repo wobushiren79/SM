@@ -9,12 +9,14 @@ internal sealed partial class MineWorld
     internal const float ReturnToWallTime = 0.36f;
     // 贴墙时身体中心距边框的距离，以身高为单位。骨架和点击判定共用。
     internal const float WallReach = 0.37f;
+    // 侧挖时相对寻路位置向矿面靠近的距离，以身高为单位。
+    internal const float MineReach = 0.24f;
     // Move 两步共 0.708 个模型单位，转向 62° 后投影到屏幕约为身高的三分之一。
     private const float WalkStride = 0.333f;
     // 侧墙每次换手，支撑手和对侧脚尖相对躯干移动 0.45 个模型单位。
     internal const float WallStride = 0.48f;
 
-    internal enum PauseKind { None, Rest, Stun }
+    internal enum PauseKind { None, Rest, Stun, FallStun }
 
     internal sealed class Worker
     {
@@ -29,12 +31,20 @@ internal sealed partial class MineWorld
         internal Chunk Reserved;
         internal PauseKind Pause;
         internal float PauseTime;
+        // 仅短按点醒时递增，显示层据此区分手动唤醒和自然复工。
+        internal int WakeRevision;
 
         /// <summary>休息允许鼠标催工，眩晕只能等恢复。</summary>
         internal bool Resting => Pause == PauseKind.Rest;
 
-        /// <summary>落矿冲击会中断休息，两种状态互斥。</summary>
-        internal bool Stunned => Pause == PauseKind.Stun;
+        /// <summary>落矿砸中和高处摔落使用同一眩晕时限。</summary>
+        internal bool Stunned => Pause is PauseKind.Stun or PauseKind.FallStun;
+
+        /// <summary>摔落后播放单独的着地和眩晕动作。</summary>
+        internal bool FallStunned => Pause == PauseKind.FallStun;
+
+        /// <summary>被提起或下落中脱离工作路径，不接单也不参与地面落矿碰撞。</summary>
+        internal bool InAir => Pose is WorkerPose.Drag or WorkerPose.Fall;
 
         /// <summary>包括排队、空中团身、着地翻滚和起身，期间不接矿场任务。</summary>
         internal bool Entering => Waiting || Pose is WorkerPose.Eject or WorkerPose.Roll or WorkerPose.Rise;
@@ -121,6 +131,155 @@ internal sealed partial class MineWorld
     }
     #endregion
 
+    #region 长按与拖放
+    internal const float DragHoldTime = 0.3f;
+    internal event System.Action<Worker, Vector2> WorkerInspected;
+    internal event System.Action<Vector2> WorkerDragged;
+    private Worker pressedWorker;
+    private (Worker sleeper, Chunk chunk, Vein vein) pendingTap;
+    private Vector2 pressPoint, grabOffset;
+
+    /// <summary>按下已锁定员工，包含等待长按和正在拖动两种阶段。</summary>
+    internal bool HasPress => pressedWorker != null;
+
+    /// <summary>可右键查看的工人和可点击的矿物均需拦截桌面穿透。</summary>
+    internal bool HitTest(Vector2 point) => WorkerAt(point, inspect: true) != null || PickMineral(point) != default;
+
+    /// <summary>右键仅查看工人。保留当前工作、预订、休息和眩晕状态。</summary>
+    internal void Inspect(Vector2 point)
+    {
+        if (HasPress) return;
+        var w = WorkerAt(point, inspect: true);
+        if (w != null) WorkerInspected?.Invoke(w, BodyOrigin(w) + Vector2.up * (WorkerHeight * 0.5f));
+    }
+
+    /// <summary>按下时锁定最近的员工和身体上的抓取点，未按到人时立即执行采矿或拾取。</summary>
+    internal void Press(Vector2 point)
+    {
+        if (HasPress) return;
+        pressedWorker = WorkerAt(point);
+        if (pressedWorker == null)
+        {
+            Pointer(point, true);
+            return;
+        }
+        pressPoint = point;
+        pendingTap = TapAt(point);
+        grabOffset = (point - BodyOrigin(pressedWorker)) / WorkerHeight;
+    }
+
+    /// <summary>长按成立才中断工作并打开一次装备页。后续只更新脚底位置。</summary>
+    internal void Hold(Vector2 point, float elapsed)
+    {
+        var w = pressedWorker;
+        if (w == null) return;
+        bool started = w.Pose != WorkerPose.Drag;
+        if (started)
+        {
+            if (elapsed < DragHoldTime) return;
+            pendingTap = default;
+            if (w.Stunned)
+            {
+                CancelPress();
+                return;
+            }
+            ReleaseVein(w);
+            ReleaseReservation(w);
+            if (w.Load > 0) DropCargo(w);
+            Resume(w);
+            w.Throw = w.Phase = 0;
+            w.Pose = WorkerPose.Drag;
+        }
+        w.Position = ClampAirPosition(point - grabOffset * WorkerHeight);
+        var center = w.Position + Vector2.up * (WorkerHeight * 0.5f);
+        if (started) WorkerInspected?.Invoke(w, center);
+        else WorkerDragged?.Invoke(center);
+    }
+
+    /// <summary>松手帧也检查长按时长和最后位置。只有短按才处理原按下点的唤醒、拾取或敲击。</summary>
+    internal void Release(Vector2 point, float elapsed)
+    {
+        Hold(point, elapsed);
+        if (!HasPress) return;
+        var tap = pendingTap;
+        CancelPress();
+        if (tap != default) Tap(tap, pressPoint);
+    }
+
+    /// <summary>失焦时丢弃待判定的短按，已拖起的员工与正常松手一样从最后位置落地。</summary>
+    internal void CancelPress()
+    {
+        var w = pressedWorker;
+        pressedWorker = null;
+        pendingTap = default;
+        if (w == null || w.Pose != WorkerPose.Drag) return;
+        w.Phase = 0;
+        if (w.Position.y > Floor + 2f * WorkerHeight)
+            w.Pose = WorkerPose.Fall;
+        else
+        {
+            w.Position.y = Floor;
+            w.Pose = WorkerPose.Idle;
+        }
+    }
+
+    /// <summary>按可见身体就近命中。查看允许选中已出洞的工人，抓取仍排除入场、眩晕和下落。</summary>
+    private Worker WorkerAt(Vector2 point, bool restingOnly = false, bool inspect = false)
+    {
+        Worker nearest = null;
+        float best = float.PositiveInfinity;
+        foreach (var w in Workers)
+        {
+            if (w.Waiting || !inspect && (w.Entering || w.Stunned || w.InAir) || restingOnly && !w.Resting) continue;
+            Vector2 d = point - BodyOrigin(w);
+            float half = w.Pose is WorkerPose.CeilingMine or WorkerPose.CeilingClimb ? 0.41f : 0.36f;
+            if (Mathf.Abs(d.x) > WorkerHeight * half || d.y < 0 || d.y > WorkerHeight * 1.04f) continue;
+            d.y -= WorkerHeight * 0.52f;
+            if (d.sqrMagnitude >= best) continue;
+            nearest = w;
+            best = d.sqrMagnitude;
+        }
+        return nearest;
+    }
+
+    /// <summary>把贴墙、侧挖、回墙与靠边打盹的骨架横移计入抓取位置。</summary>
+    private Vector2 BodyOrigin(Worker w)
+    {
+        float climb = WallInset - WorkerHeight * WallReach;
+        float offset = w.Pose switch
+        {
+            WorkerPose.WallClimb or WorkerPose.WallDescend => climb * w.Facing,
+            WorkerPose.WallMine => WorkerHeight * MineReach * w.Facing,
+            WorkerPose.WallReturn => Mathf.SmoothStep(WorkerHeight * MineReach, climb, w.Phase) * w.Facing,
+            _ => PauseInset(w)
+        };
+        return w.Position + Vector2.right * offset;
+    }
+
+    /// <summary>拖到视口外时保留身体和落地点，横向边距也能容纳着地后的眩晕标记。</summary>
+    private Vector2 ClampAirPosition(Vector2 p)
+    {
+        float margin = WorkerHeight * 0.48f;
+        return new Vector2(Mathf.Clamp(p.x, margin, Width - margin), Mathf.Clamp(p.y, Floor, Height - WorkerHeight * 1.04f));
+    }
+
+    /// <summary>从静止自由落下，按触地时刻分割本步，只有触地后的时间计入眩晕。</summary>
+    private void Fall(Worker w, float dt)
+    {
+        float height = w.Position.y - Floor;
+        float distance = Gravity * (w.Phase + 0.5f * dt) * dt;
+        if (distance < height)
+        {
+            w.Position.y -= distance;
+            w.Phase += dt;
+            return;
+        }
+        float contact = Mathf.Sqrt(w.Phase * w.Phase + 2f * height / Gravity) - w.Phase;
+        w.Position.y = Floor;
+        Stun(w, PauseKind.FallStun, Mathf.Clamp(contact, 0, dt));
+    }
+    #endregion
+
     #region 休息和眩晕
     /// <summary>每次破矿或装货只抽取一次。侧挖先收镐回到墙面，顶边已有吊索，搬运工已有地面支撑。</summary>
     private bool TryRest(Worker w)
@@ -136,9 +295,19 @@ internal sealed partial class MineWorld
         return true;
     }
 
-    /// <summary>回墙途中不接单，到墙后才开始休息。跨过动作边界的时间计入下一阶段，免休息立即生效。</summary>
+    /// <summary>拖放、回墙和停工期间不接单。跨过动作边界的时间计入下一阶段，研究效果立即生效。</summary>
     private float WorkTime(Worker w, float dt)
     {
+        if (w.Pose == WorkerPose.Drag)
+        {
+            w.Phase += dt;
+            return 0;
+        }
+        if (w.Pose == WorkerPose.Fall)
+        {
+            Fall(w, dt);
+            if (w.Pose == WorkerPose.Fall) return 0;
+        }
         if (w.Pose == WorkerPose.WallReturn)
         {
             float left = (1f - w.Phase) * ReturnToWallTime;
@@ -170,28 +339,6 @@ internal sealed partial class MineWorld
         w.PauseTime = 0;
     }
 
-    /// <summary>按当前身高和靠边补偿判断睡着的员工，重叠时选择距点击最近的一名。</summary>
-    private bool WakeAt(Vector2 point, bool press)
-    {
-        Worker nearest = null;
-        float best = float.PositiveInfinity;
-        foreach (var w in Workers)
-        {
-            if (!w.Resting) continue;
-            Vector2 d = point - w.Position;
-            d.x -= PauseInset(w);
-            float half = w.Pose == WorkerPose.CeilingMine ? 0.41f : 0.36f;
-            if (Mathf.Abs(d.x) > WorkerHeight * half || d.y < 0 || d.y > WorkerHeight * 1.04f) continue;
-            d.y -= WorkerHeight * 0.52f;
-            if (d.sqrMagnitude >= best) continue;
-            nearest = w;
-            best = d.sqrMagnitude;
-        }
-        if (nearest == null) return false;
-        if (press) Resume(nearest);
-        return true;
-    }
-
     /// <summary>侧墙唤醒点跟随贴墙后的身体。搬运工的手套和标记靠边时向屏幕内侧补偿。</summary>
     internal float PauseInset(Worker w)
     {
@@ -201,7 +348,7 @@ internal sealed partial class MineWorld
         return Mathf.Clamp(w.Position.x, margin, Width - margin) - w.Position.x;
     }
 
-    /// <summary>下降穿过帽顶时插值判定命中，解除搬运预订并让超时目标立即开始淡出。</summary>
+    /// <summary>落矿只砸地面搬运工，下降穿过帽顶时插值判定命中。</summary>
     private void CheckImpact(Vector2 from, Vector2 to, float dt)
     {
         float contact = Floor + WorkerHeight + ChunkWidth * 0.4f;
@@ -211,14 +358,19 @@ internal sealed partial class MineWorld
         float reach = WorkerHeight * 0.26f + ChunkWidth * 0.4f;
         foreach (var w in Workers)
         {
-            if (!w.Porter || w.Entering || Mathf.Abs(w.Position.x + PauseInset(w) - x) > reach) continue;
-            ReleaseReservation(w);
-            w.Pause = PauseKind.Stun;
-            // 本步工人尚未推进，扣除碰撞前的时间。后续落矿命中只重置眩晕时间。
-            w.PauseTime = -fraction * dt;
-            w.Throw = w.Phase = 0;
-            w.Pose = w.Load > 0 ? WorkerPose.Carry : WorkerPose.Idle;
+            if (!w.Porter || w.Entering || w.InAir || Mathf.Abs(w.Position.x + PauseInset(w) - x) > reach) continue;
+            Stun(w, PauseKind.Stun, fraction * dt);
         }
+    }
+
+    /// <summary>受击或摔落均释放预订并重置同一个停工时钟，扣除本步碰撞前的时间。</summary>
+    private void Stun(Worker w, PauseKind cause, float beforeImpact)
+    {
+        ReleaseReservation(w);
+        w.Pause = cause;
+        w.PauseTime = -beforeImpact;
+        w.Throw = w.Phase = 0;
+        w.Pose = w.Load > 0 ? WorkerPose.Carry : WorkerPose.Idle;
     }
     #endregion
 
@@ -289,6 +441,14 @@ internal sealed partial class MineWorld
     #endregion
 
     #region 矿工
+    /// <summary>矿点破碎或矿工被抓起时清除双方关联，未完成的挥镐不带到下一个目标。</summary>
+    private static void ReleaseVein(Worker w)
+    {
+        if (w.Target != null) w.Target.Owner = null;
+        w.Target = null;
+        w.Swing = 0;
+    }
+
     /// <summary>地面与抱矿共用 Move 步幅，顶边独立换手。侧墙由实际升降距离驱动。</summary>
     private void AdvanceStride(Worker w, float distance, float dt)
     {
@@ -296,9 +456,19 @@ internal sealed partial class MineWorld
         w.Phase = Mathf.Repeat(w.Phase + Mathf.Min(4.2f * dt, Mathf.Abs(distance) / (WorkerHeight * stride)), 1f);
     }
 
-    /// <summary>按最短路径预订和移动，侧墙按实际高度差换手。破矿后判定休息，目标被抢先挖完时重新分配。</summary>
+    /// <summary>从墙脚回到路径，按最短路寻矿，落镐时读取本人的装备伤害，破矿后判定休息。</summary>
     private void MoveMiner(Worker w, float speed, float cadence, float dt)
     {
+        if (w.Position.y == Floor && (w.Position.x < WallInset || w.Position.x > Width - WallInset))
+        {
+            float edge = Mathf.Clamp(w.Position.x, WallInset, Width - WallInset);
+            float x = Mathf.MoveTowards(w.Position.x, edge, speed * dt);
+            w.Pose = WorkerPose.Walk;
+            w.Facing = edge > w.Position.x ? 1 : -1;
+            AdvanceStride(w, x - w.Position.x, dt);
+            w.Position.x = x;
+            return;
+        }
         float start = DistanceAt(w.Position);
         float goal = 0f;
         if (w.Target == null)
@@ -348,7 +518,7 @@ internal sealed partial class MineWorld
         w.Phase = Mathf.Min(w.Swing, 1f);
         if (w.Swing < 1f) return;
         w.Swing -= 1f;
-        if (Strike(w.Target, game.Current(Talent.Pick))) TryRest(w);
+        if (Strike(w.Target, game.EquipmentValue(false, w.Index))) TryRest(w);
     }
     #endregion
 
@@ -401,9 +571,11 @@ internal sealed partial class MineWorld
         return result;
     }
 
-    /// <summary>按目标剩余距离判断到达，空手和抱矿共用步幅。投掷前矿车被拖远则保留货物、重新接近。</summary>
-    private void MovePorter(Worker w, float speed, float dt, int capacity)
+    /// <summary>按本人手套容量补货。换小手套后保留已装货物，满载即解除补货预订并回车。</summary>
+    private void MovePorter(Worker w, float speed, float dt)
     {
+        int capacity = game.EquipmentValue(true, w.Index);
+        if (w.Load >= capacity && w.Reserved != null) ReleaseReservation(w);
         if (w.Reserved == null && w.Load < capacity && w.Throw <= 0) Reserve(w);
         if (w.Reserved != null && Mathf.Abs(w.Position.x - w.Reserved.Position.x) <= ChunkWidth * 0.5f)
         {
@@ -439,6 +611,26 @@ internal sealed partial class MineWorld
         AdvanceStride(w, dx, dt);
     }
 
+    /// <summary>抛投和被拖起时都从当前手持位置离手，靠边打盹时跟随身体补偿。</summary>
+    private Vector2 CargoOrigin(Worker w) =>
+        BodyOrigin(w) + new Vector2(w.Facing * WorkerHeight * 0.32f, WorkerHeight * 0.65f);
+
+    /// <summary>在抓起前的位置放下全部货物，多块矿在手边散开，落点避开矿车通道。</summary>
+    private void DropCargo(Worker w)
+    {
+        var from = CargoOrigin(w);
+        for (int i = 0; i < w.Load; ++i)
+        {
+            float x = from.x + (i - (w.Load - 1) * 0.5f) * ChunkWidth * 0.6f;
+            // 车道两侧压缩到同一条分界线，稍微向外留量，避免还原横坐标时跳到车的另一侧。
+            if (Mathf.Abs(x - CartX) <= CartGap)
+                x = x < CartX ? CartX - CartGap - 0.01f : CartX + CartGap + 0.01f;
+            float offset = Mathf.Clamp(CompactX(x), ChunkMargin, FreeWidth - ChunkMargin);
+            DropChunk(from, w.Cargo, offset, 0);
+        }
+        w.Load = w.Cargo = 0;
+    }
+
     /// <summary>从面向矿车的一侧抛出手中各块矿石，给同一趟货物不同的弧高。</summary>
     private void Throw(Worker w, float dt)
     {
@@ -446,7 +638,7 @@ internal sealed partial class MineWorld
         w.Throw += dt;
         w.Phase = Mathf.Min(1f, w.Throw / ThrowTime);
         if (w.Throw < ThrowTime) return;
-        var from = w.Position + new Vector2(w.Facing * WorkerHeight * 0.32f, WorkerHeight * 0.65f);
+        var from = CargoOrigin(w);
         for (int i = 0; i < w.Load; ++i)
             Launch(from, w.Cargo, Travel.Flying, TossDuration, 4f * (40f + i * 12f));
         w.Load = 0;

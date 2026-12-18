@@ -1,9 +1,11 @@
 ---
 name: mine-text-system
-description: 维护矿场离线中英文切换、矿物成就、研究、大小与帧率设置、开发版 GM、存档及切屏提示、UIText 登记和替换参数。涉及 MineServices.cs 或 MineHudGm.cs 的文案变更时使用。
+description: 维护矿场离线中英文切换、矿物成就、研究、商店、换装与肤色、大小、帧率与抗锯齿设置、开发版 GM、存档及切屏提示、UIText 登记和替换参数。涉及 MineServices.cs、MineHudEquipment.cs 或 MineHudGm.cs 的文案变更时使用。
 watched_files:
   - Assets/Scripts/Mining/MineServices.cs
   - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudEquipment.cs
+  - Assets/Scripts/Mining/UI/MineHudResearch.cs
   - Assets/Scripts/Mining/UI/MineHudStart.cs
   - Assets/Scripts/Mining/UI/MineHudGm.cs
   - Assets/Data/Excel/excel_language[多语言_FrameWork].xlsx
@@ -33,6 +35,23 @@ watched_files:
 - 1004 是「研究 / Research」入口，1035 提示拖动平移和滚轮缩放。1072 在研究底栏显示「下一矿点 {Value}/{ValueRange}」或「Next site {Value}/{ValueRange}」，其中 `{Value}` 是下一次升级的矿点编号，`{ValueRange}` 是总数。当前进度由卡片单独显示，1073、1074 为完成状态与居中操作。
 - 1105「再点节点或长按研究 / Click again or hold to research」说明原地购买手势。长按进度满且可购买时用 1106「松开研究 / Release to research」。切换语言后核对两种提示，松开或取消时不再显示 1106。
 
+## 商店与个人装备
+
+[研究面板](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs) 的 1030、1031 说明商店上架和装备后的属性。传入目标等级的镐伤 `{AttackDamage}` 或运量 `{Value}`。1108 兼作商店入口、标题和研究名称，1109 说明开放后可购买已研究的装备。
+
+[个人装备与商店](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 共用同一组物品名称和数值。调整界面时检查以下对应关系。
+
+| ID | 文案用途 |
+|---|---|
+| 1110～1115 | 矿工和搬运工编号、矿镐和手套等级、伤害和运量，均替换 `{Value}` |
+| 1116～1121 | 肤色、已装备、装备、待研究、去购买、使用中 |
+| 1122～1124 | 购买、空闲 / 持有、已购满，空闲数排在持有总数之前 |
+| 1125～1127 | 商店空货架、右键或拖起换装提示、需解锁商店 |
+| 1128、1129 | 装备和单价表头，英文用 Gear 区别于 1118 的 Equip |
+| 1130～1132 | 肤色调节研究名称、效果说明、装备页尚未解锁 RGB 的提示 |
+
+商店研究完成后，检查 1702 节点使用 1130「肤色调节 / Skin Color」和 1131 的逐人调色说明。购买研究前，1132 应明确提示同名研究。解锁后核对 1116「肤色 / Skin tone」和 1084「重置 / Reset」。重置只影响当前工人的肤色，设置页重置大小的文案也继续使用 1084。
+
 ## 眩晕与休息研究
 
 | 名称 ID | 中英文标题 | 效果 ID | [成长表](../../../Assets/Data/Excel/excel_mine_step%5B矿场成长%5D.xlsx) 的数值单位 |
@@ -45,9 +64,9 @@ watched_files:
 
 专注训练或快速恢复任一满级，全员都不再休息。另一分支显示 1081「已免休息 / No breaks」和 1082 的原因说明。英文标题最多 10 个字符，避免挤压研究卡片。
 
-## 大小、帧率设置与矿物成就
+## 大小、帧率、抗锯齿设置与矿物成就
 
-1083 为角色与矿石大小，1084 为重置。1104 仅提供帧率设置标题「帧率 / FPS」。切换语言时检查标题更新且所选帧率不变。
+1083 为角色与矿石大小，1084 为重置。1104 为「帧率 / FPS」，1107 为「抗锯齿 / Anti-aliasing」。抗锯齿关闭档复用 1011「关 / Off」，其余档位由界面显示采样倍数。切换语言时检查两个标题与关闭档文案更新，英文标题不截断，帧率与抗锯齿的选中状态不变。
 
 1085 是成就列表标题，1086 是达成提示，1092、1093 分别表示已达成、未达成。
 
@@ -66,7 +85,7 @@ watched_files:
 
 | 操作 ID | 操作名称 | 说明 ID | 效果 |
 |---|---|---|---|
-| 1096 | 一键最强 / Max everything | 1099 | 研究全部满级、解锁成就并招满两个工种 |
+| 1096 | 一键最强 / Max everything | 1099 | 研究全部满级、解锁成就并招满两个工种、配齐顶级装备 |
 | 1097 | 解锁全部成就 / Unlock all achievements | 1100 | 所有矿点升至最高矿级 |
 | 1098 | 全员满编 / Fill both crews | 1101 | 人数上限升满，招满矿工和搬运工 |
 
@@ -85,12 +104,15 @@ watched_files:
 
 ## 验证
 
-- 检查 1046、1050、1062 的 `{Value}`，逐一确认显示当前槽号。手动保存写入成功后显示 1055，保存失败显示 1056，读取失败显示 1057。核对切换语言后仍按最近的保存结果显示，GM 预设的 1103 只表示预设已完成。
+- `ActionBar` 返回的 `Face` 承载按钮文字，悬停停稳后只整像素上移。检查两种语言下档位摘要和右侧独立删除按钮之间的间距，以及开发版预设完成标识是否完整。
+
+- 检查 1046、1050、1062 的 `{Value}`，逐一确认显示当前槽号。基地主页的 1053、1054、1012 依次为手动保存、保存并返回选档和保存并退出，检查中英文均单行显示。按钮下方默认显示 1034，手动保存写入成功后显示 1055，保存失败显示 1056，读取失败显示 1057。核对切换语言后仍按最近的保存结果显示，GM 预设的 1103 只表示预设已完成。
 - 核对 1064 取屏幕编号，避免复用存档槽号。确认两张表的 1068 都保留中文逗号。
 - 比对两种语言的每个 ID、非空文案与占位符集合。核对初始页不依赖 Steam 或已加载进度，研究说明无残余花括号。
 - 核对切换语言后打开新菜单、返回选档、进入另一档及重启时语言一致，英文选项和失败提示不截字。
 - 按矿石等级 2～5 替换 1087，检查四项成就的标题和矿名一一对应。英文布局重点核对 `Jade in the Rough` 和 `Unlock Amethyst for the first time`。
-- 开发版切换语言后打开 GM，检查 1097 的英文标题在 220 像素内显示完整，1099 的 `Max research, all achievements, full crews` 在 304 像素内可读，并核对 1102、1103 的用途。
+- 开发版切换语言后打开 GM，检查 1097 的英文标题在 220 像素内显示完整，1099 的 `Max research & gear, full crews, all achievements` 在 304 像素内可读，并核对 1102、1103 的用途。
+- 核对 1034 提示点击采矿或拾取、右键换装。让另一名同职业工人占用最后一件已购装备，检查 1121 的使用中状态与 1123 下的零空闲量一致。
 - `BuildCounters` 使用色块绘制箭头，无需额外字形和文本 ID。核对两侧人数的 45 像素宽度、长金额的 `Amount` 格式和重新展开后的数值。
 
 配套流程见 [mine-hud-system](../mine-hud-system/SKILL.md)、[mine-talent-system](../mine-talent-system/SKILL.md)。按 [项目规范](../../../CLAUDE.md) 核对关注文件和用户手动 Play 项目。

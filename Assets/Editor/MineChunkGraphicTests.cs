@@ -15,7 +15,7 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
     private static readonly Vector2[] Corners = { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
     private static readonly int[] Triangles = { 0, 1, 2, 0, 2, 3 };
 
-    /// <summary>临时加载成长表和图集，核对矿车轮廓与矿物绘制，结束后释放预览对象并还原缓存。</summary>
+    /// <summary>临时加载成长表和图集，核对车斗装矿、透明轮廓与矿物绘制，结束后释放预览对象并还原缓存。</summary>
     public static string Run()
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode)
@@ -41,12 +41,12 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
             if (graphic.raycastTarget || graphic.mainTexture != pixels.Chunk(1).texture)
                 throw new InvalidOperationException("合批图元拦截了输入或未使用矿块图集");
 
-            VerifyCart(pixels.Cart);
+            VerifyCart(pixels);
             VerifyVeins(rect, pixels);
             VerifyFade(rect, pixels);
             VerifyGroundCache(graphic, pixels);
             Verify(graphic, pixels);
-            return $"矿车透明区域、满编遮挡和矿物合批通过。已检查 100 个矿点、耐久条、淡出和复用，{Count} 块散矿的双层绘制、各帧率下的拾取交付、重叠顺序、五级图集、三种尺寸、飞行和弹跳角度及清空。";
+            return $"空车、七块矿显示与透明区域、满编遮挡和矿物合批通过。已检查 100 个矿点、耐久条、淡出和复用，{Count} 块散矿的双层绘制、各帧率下的拾取交付、重叠顺序、五级图集、三种尺寸、飞行和弹跳角度及清空。";
         }
         finally
         {
@@ -59,9 +59,10 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
     #endregion
 
     #region 矿车、矿点与耐久
-    /// <summary>车斗可点击，原矿洞、轮间与菜单角标区域保持透明。坐标以切片左下角为原点。</summary>
-    private static void VerifyCart(Sprite cart)
+    /// <summary>核对空车、单块与七块混合装载的图集像素，车身、轮间和菜单角标区域不受影响。</summary>
+    private static void VerifyCart(MinePixels atlas)
     {
+        var cart = atlas.Cart;
         var rect = cart.rect;
         if (rect.size != new Vector2(56, 36) || !cart.texture.isReadable)
             throw new InvalidOperationException("矿车切片尺寸或透明命中纹理异常");
@@ -69,9 +70,34 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
         if (pixels[18 * 56 + 28].a < 0.5f || pixels[28 * 56 + 7].a >= 0.5f || pixels[28].a >= 0.5f ||
             pixels[16].a < 0.5f || pixels[39].a < 0.5f)
             throw new InvalidOperationException("矿车车斗、车轮或背景的透明命中异常");
+        for (int i = 22 * 56; i < pixels.Length; ++i)
+            if (pixels[i].a != 0) throw new InvalidOperationException("空车残留固定矿石");
+
+        var original = cart.texture.GetPixels32();
+        atlas.SetCartLoad(new[] { 1, 0, 0, 0, 0, 0, 0 });
+        if (cart.texture.GetPixel(28, (int)rect.y + 26).a < 0.5f)
+            throw new InvalidOperationException("单块矿石未在车斗中央显示");
+
+        int[] tiers = { 4, 3, 1, 2, 5, 3, 4 };
+        atlas.SetCartLoad(tiers);
+        var loaded = cart.texture.GetPixels((int)rect.x, (int)rect.y, 56, 36);
+        // 取各矿块自左上角起 (5, 3) 的未遮挡切面，按车图左下角换算采样点。
+        (int x, int y)[] samples = { (22, 26), (32, 25), (12, 25), (42, 25), (27, 32), (17, 30), (37, 30) };
+        for (int i = 0; i < tiers.Length; ++i)
+        {
+            var ore = atlas.Chunk(tiers[i]).rect;
+            var expected = cart.texture.GetPixel((int)ore.x + 5, (int)ore.yMax - 4);
+            var (x, y) = samples[i];
+            if (expected.a == 0 || loaded[y * 56 + x] != expected)
+                throw new InvalidOperationException($"车斗第 {i + 1} 块矿的矿级或位置不符");
+        }
         for (int y = 27; y < 36; ++y)
             for (int x = 47; x < 56; ++x)
-                if (pixels[y * 56 + x].a >= 0.5f) throw new InvalidOperationException("矿车遮住菜单角标预留区域");
+                if (loaded[y * 56 + x].a >= 0.5f) throw new InvalidOperationException("矿车遮住菜单角标预留区域");
+
+        atlas.SetCartLoad(default);
+        if (cart != atlas.Cart || !System.Linq.Enumerable.SequenceEqual(original, cart.texture.GetPixels32()))
+            throw new InvalidOperationException("清空车斗后未复原图集或替换了矿车精灵");
     }
 
     /// <summary>检查同一矿场从三处扩至一百处，招募、手动受击、切屏、重生与静止时的显示。</summary>

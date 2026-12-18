@@ -64,24 +64,18 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         Pan(offset);
     }
 
-    /// <summary>限制空白区域。即使拖到不同分支之间，也至少保留一个可点的节点。</summary>
+    /// <summary>按可见图的外接矩形限位，允许连续拖动穿过相距超过一屏的分支之间的空白。</summary>
     private void Pan(Vector2 offset)
     {
         Vector2 edge = viewport.sizeDelta * 0.5f - new Vector2(36, 18);
-        Vector2 correction = Vector2.zero;
-        float nearest = float.PositiveInfinity;
+        Vector2 min = Vector2.zero, max = Vector2.zero;
         foreach (var (center, card) in nodes)
         {
             if (!card.gameObject.activeSelf) continue;
-            Vector2 p = offset + center * zoom;
-            Vector2 delta = new Vector2(Mathf.Clamp(p.x, -edge.x, edge.x) - p.x,
-                Mathf.Clamp(p.y, -edge.y, edge.y) - p.y);
-            if (delta.sqrMagnitude >= nearest) continue;
-            correction = delta;
-            nearest = delta.sqrMagnitude;
-            if (nearest == 0f) break;
+            min = Vector2.Min(min, center);
+            max = Vector2.Max(max, center);
         }
-        graph.anchoredPosition = offset + correction;
+        graph.anchoredPosition = Vector2.Max(-edge - max * zoom, Vector2.Min(edge - min * zoom, offset));
     }
     #endregion
 
@@ -172,8 +166,8 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     private float startScale, endScale;
     private bool following;
 
-    /// <summary>新分支越界时才移动视口。尽可能保持当前倍率和鼠标下的卡片位置。</summary>
-    internal void Reveal(Vector2 min, Vector2 max, System.Action<float> draw, bool hasNewNodes)
+    /// <summary>新分支越界时移动视口。最小倍率仍无法同时显示时，优先完整展示一个新节点。</summary>
+    internal void Reveal(Vector2 min, Vector2 max, System.Action<float> draw, bool hasNewNodes, Vector2 focus)
     {
         Vector2 size = max - min;
         startScale = zoom;
@@ -181,6 +175,12 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         startOffset = graph.anchoredPosition;
         Vector2 edge = viewport.sizeDelta * 0.5f;
         Vector2 lower = -edge - min * endScale, upper = edge - max * endScale;
+        if (lower.x > upper.x || lower.y > upper.y)
+        {
+            Vector2 half = new Vector2(MineResearchPath.Width, MineResearchPath.Height) * 0.5f;
+            lower = -edge - (focus - half) * endScale;
+            upper = edge - (focus + half) * endScale;
+        }
         endOffset = new Vector2(Mathf.Clamp(startOffset.x, lower.x, upper.x),
             Mathf.Clamp(startOffset.y, lower.y, upper.y));
         following = hasNewNodes && !Dragging && (startOffset != endOffset || startScale != endScale);

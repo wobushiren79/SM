@@ -1,7 +1,8 @@
 ---
 name: mine-pixels-system
-description: 创建、修改或排查 ScreenMiner 像素图集和图标时使用。覆盖 MinePixels 的字符矩阵、调色板、矿车透明命中、五级矿物、研究与菜单图标、切片尺寸、缓存和释放。
+description: 创建、修改或排查 ScreenMiner 像素图集和图标时使用。覆盖 MinePixels 的字符矩阵、调色板、矿车透明命中、五级矿物、装备模型投影、研究与菜单图标、切片尺寸、缓存和释放。
 watched_files:
+  - Assets/Scripts/Mining/Art/WorkerGear.cs
   - Assets/Scripts/Mining/Art/MinePixels.cs
 ---
 
@@ -21,16 +22,22 @@ watched_files:
 ## 修改步骤
 
 1. 先在 `Colors` 查调色板。点号表示透明，井号为深色外轮廓。矩阵区分大小写，所有行与第一行等宽。调整共用颜色时检查其他使用同一字符的图标。
-2. `DrawCart` 只绘制满载矿车，车斗居中对齐入车落点，双轮贴底。车身外和轮间透明，右上角 9×9 像素留给 [MineHud](../../../Assets/Scripts/Mining/UI/MineHud.cs) 单独布置 18×18 菜单角标。矿车图使用 0.5 的透明度命中阈值。保持纹理可读，详见 [mine-cart-system](../mine-cart-system/SKILL.md)。
+2. `DrawCart` 只绘制 56×22 的空车身，`Draw` 在切片顶部预留 `CartRim` 的 14 行。`SetCartLoad` 按最新到最早填入前四后三个位置，只有一块或三块时居中。绘制时从后往前复制 `Chunk(tier)` 的非透明像素，截到车沿为止。仅矿级序列改变时更新原图集并调用 `Apply(false, false)`，传空序列清除矿堆。车身外和轮间透明，右上角 9×9 像素留给 [MineHud](../../../Assets/Scripts/Mining/UI/MineHud.cs) 单独布置 18×18 菜单角标。矿车图使用 0.5 的透明度命中阈值。保持纹理可读，详见 [mine-cart-system](../mine-cart-system/SKILL.md)。
 3. 修改矿物时在 `DrawOres` 同步维护矿脉和对应矿块。煤、铜、金、翡翠、紫晶依次为 1～5 级，以 `tier - 1` 访问数组。默认岩层在上、晶簇朝下，左右旋转交给 [mine-view-system](../mine-view-system/SKILL.md)。工人手持的立体矿块另见 [mine-gear-system](../mine-gear-system/SKILL.md)。
 4. 新增图标时在 `DrawIcons` 中使用唯一的键。当前 21 个图标格已满。增加第 22 个之前调整布局或图集尺寸。`Icon(key)` 直接索引字典，改名后核对 [mine-hud-system](../mine-hud-system/SKILL.md) 的调用处及 `TalentIcons` 顺序。
 
 | 用途 | 图标键 |
 | --- | --- |
 | 经营与入口 | `coin`、`miner`、`porter`、`tree`、`settings` |
-| 按研究枚举顺序 | `speed`、`dig`、`ore`、`crew`、`veins`、`pick`、`glove`、`drop`、`shield`、`focus`、`recovery` |
+| 按研究枚举顺序 | `speed`、`dig`、`ore`、`crew`、`veins`、`pick`、`glove`、`drop`、`shield`、`focus`、`recovery`、`coin`（商店复用） |
 | 首次发现矿种的成就 | `trophy` |
 | 设置与导航 | `sound`、`back`、`close`、`quit` |
+
+## 装备模型图集
+
+个人装备页、商店、矿镐与手套研究卡和底部预览按实际档位调用 `ToolIcon(bool porter, int level)`。研究树仍为其他分支使用 `TalentIcons` 中的原生像素键。工具图标由 [WorkerGear.ToolPixels](../../../Assets/Scripts/Mining/Art/WorkerGear.cs) 取五档真实模型和材质色板生成，投影、遮挡与描边见[装备指南](../mine-gear-system/SKILL.md)。
+
+装备使用独立的 320×128 RGBA32 图集，按需生成每格 64×64 的精灵，双线性过滤后以 32×32 显示。以左下角为原点，矿镐行在下、手套行在上，列号取等级减一。刷新和换页时复用精灵，`Dispose` 释放所有已生成的切片与纹理。核对 `MineWorkerTests.CheckToolIcons` 在创建任何工人之前就能检查透明留边、明暗、轮廓差异、缓存和回收。
 
 ## 矿脉材质
 
@@ -38,6 +45,6 @@ watched_files:
 
 ## 生命周期与验证
 
-- [ScreenMine.Awake](../../../Assets/Scripts/Mining/ScreenMine.cs) 创建一次图集，返回选档和重建 HUD 复用它。`OnDestroy` 调用 `Dispose`，先释放精灵和共享矿脉材质再释放纹理。保持 Point 采样、Clamp 边界、关闭 mipmap，并用 `Apply(false, false)` 保留 CPU 像素。
+- [ScreenMine.Awake](../../../Assets/Scripts/Mining/ScreenMine.cs) 创建一次图集，返回选档和重建 HUD 复用它。`OnDestroy` 调用 `Dispose`，先释放精灵和共享矿脉材质再释放纹理。原生像素图集保持 Point 采样，两张图集都用 Clamp 边界、关闭 mipmap，并用 `Apply(false, false)` 保留 CPU 像素。
 - 编辑态检查字符均已登记、矩阵宽高正确、各切片没有重叠或越界。可单独创建 `MinePixels`，检查所有 `Sprite.rect` 和共享的 `texture`，在 `finally` 中释放。用原生尺寸和两倍尺寸核对深浅背景下的描边、切面和小图标辨识度。
 - 按 [项目规范](../../../CLAUDE.md) 请用户手动 Play 检查矿车透明区域穿透、角标点击、三边矿石方向与研究图标。涉及付费服务时先核对用户授权。

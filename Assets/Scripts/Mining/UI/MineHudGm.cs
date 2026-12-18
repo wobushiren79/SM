@@ -11,13 +11,13 @@ public sealed partial class MineHud
     private readonly (GmPreset preset, Button button, Text state)[] gmRows =
         new (GmPreset, Button, Text)[3];
 
-    /// <summary>将测试入口放在成就按钮下方，沿用管理页的命中和移车逻辑。</summary>
+    /// <summary>将测试入口放在成就和存档操作之间，给上下两行各留六像素间距。</summary>
     private void BuildGmButton()
     {
-        var button = ActionBar(menu, "GM", 16, 296, 288, 44, Night, OpenGm);
-        Icon(button, "speed", 12, 5, 32);
-        Label(button, 54, 4, 160, 32, 18, Gold, TextAnchor.MiddleLeft, game.Text(1094));
-        Icon(button, "back", 246, 13, 16).rectTransform.localRotation = Quaternion.Euler(0, 180, 0);
+        var button = ActionBar(menu, "GM", 16, 296, 288, 38, Night, OpenGm);
+        Icon(button, "speed", 12, 2, 32);
+        Label(button, 54, 1, 160, 32, 18, Gold, TextAnchor.MiddleLeft, game.Text(1094));
+        Icon(button, "back", 246, 10, 16).rectTransform.localRotation = Quaternion.Euler(0, 180, 0);
     }
 
     /// <summary>展示生效档位、金币余额和三种独立的测试预设。</summary>
@@ -49,17 +49,17 @@ public sealed partial class MineHud
         Label(button, 3, 4, 110, 32, 16, Gold, TextAnchor.MiddleCenter, $"+{Amount(amount)}");
     }
 
-    /// <summary>说明每个预设会更改的进度，右侧显示执行结果。</summary>
+    /// <summary>预设说明和执行结果共用面层，由固定按钮控制完成后的禁用状态。</summary>
     private void GmRow(int index, GmPreset preset, string icon, int title, int description)
     {
         bool all = preset == GmPreset.MaxAll;
         var row = ActionBar(gmPanel, preset.ToString(), 16, 178 + index * 68, 364, 62,
-            all ? Pine : Stone, () => game.GmApply(preset), false);
+            all ? Pine : Stone, () => game.GmApply(preset), out var button, false);
         Icon(row, icon, 10, 13, 32);
         Label(row, 52, 4, 220, 26, 17, all ? Mint : Light, TextAnchor.MiddleLeft, game.Text(title));
         Label(row, 52, 29, 304, 25, 14, Muted, TextAnchor.MiddleLeft, game.Text(description));
         var state = Label(row, 272, 4, 80, 26, 14, Mint, TextAnchor.MiddleRight, game.Text(1103));
-        gmRows[index] = (preset, row.GetComponent<Button>(), state);
+        gmRows[index] = (preset, button, state);
     }
 
     /// <summary>打开面板或经营进度变化时更新预设状态，普通入账只需同步计数器的余额。</summary>

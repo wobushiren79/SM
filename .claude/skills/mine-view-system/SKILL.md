@@ -1,6 +1,6 @@
 ---
 name: mine-view-system
-description: 调整或排查 ScreenMiner 游戏内显示时使用。覆盖 MineView 的模型与画布坐标换算、休息和眩晕显示、矿点朝向和血条、散矿和抛掷显示、图元复用、特效开关、金币飘字跟随矿车。
+description: 调整或排查 ScreenMiner 游戏内显示时使用。覆盖 MineView 的模型与画布坐标换算、拖拽分层、休息和眩晕显示、矿点朝向和血条、散矿和抛掷显示、图元复用、特效开关、金币飘字跟随矿车。
 watched_files:
   - Assets/Scripts/Mining/UI/MineView.cs
   - Assets/Scripts/Mining/UI/MineVeinGraphic.cs
@@ -18,19 +18,20 @@ watched_files:
 
 [ScreenMine.Enter](../../../Assets/Scripts/Mining/ScreenMine.cs) 在选档成功后创建模型层、矿物层和 [MineView](../../../Assets/Scripts/Mining/UI/MineView.cs)，再创建覆盖在矿物层之上的矿车界面。`ScreenMine.Update` 每帧取 `dt = Mathf.Min(Time.unscaledDeltaTime, 0.5f)`，先 `world.Advance(dt)`，再 `view.Draw(dt)`。桌面帧率由玩家选择，目标为 15、20、30、45、60 或 120 FPS，默认 60。世界按实际经过的时间推进，每个模拟子步最长 1/30 秒。回到选档页时本局的世界和显示层一同释放，图集保留给下一局。涉及跨局事件时检查 [mine-session-system](../mine-session-system/SKILL.md) 的注销流程。
 
-1. `Graphic<T>` 一律使用左下锚点。四个全幅容器按耐久、地面、空中、前景特效的顺序创建，复用图元时仍保持原层级。保持 `raycastTarget = false`，矿物命中由 [MineWorld.Pointer](../../../Assets/Scripts/Mining/MineWorld.cs) 统一判断。
+1. `Graphic<T>` 一律使用左下锚点。四个全幅容器按耐久、地面、空中、前景特效的顺序创建，复用图元时仍保持原层级。保持 `raycastTarget = false`，矿物命中由 [MineWorld.PickMineral](../../../Assets/Scripts/Mining/MineWorld.cs) 判断，工人命中由 [WorkerAt](../../../Assets/Scripts/Mining/MineWorldWorkers.cs) 判断。
 2. `Draw` 按工人列表下标复用模型，按出洞顺序创建并跳过仍在队尾等待的工人。抛出、翻滚和起身的位移均由世界提供，避免再叠加高度。横纵坐标乘 0.01 转为世界单位，缩放使用 `world.WorkerHeight / (100 × WorkerRig.Height)`。模型与矿点同时偏移时，先查 `ScreenMine.Resize` 的画布比例、正交相机位置和尺寸。
-3. 每个绘制帧调用 [WorkerRig.Present](../../../Assets/Scripts/Mining/Art/WorkerRig.cs)，传入工人、列表下标、工具等级、`dt` 和倍率变化标记。矿镐传正等级，手套传负等级。创建时先用 `Join` 按全局序号奇偶选组。循环结束后用两次 `AnimationGroup.Flush` 完成本帧已请求的采样，保留每人的控制器和时间。根位置有变化即写入。持续侧攀按行程逐帧更新关节，常规骨骼、挂绳和标记按 30 Hz 节拍同步采样，低于 30 FPS 时每帧采样，换装、转向、落镐、离手、停工及复工立即刷新。动作错位时查 [mine-motion-system](../mine-motion-system/SKILL.md)，握点或外观问题查 [mine-gear-system](../mine-gear-system/SKILL.md)。
-4. 将工人的 `Resting`、`Stunned`、`PauseTime` 原样传入。搬运工停工时先调用 [WorkerRigPause.FitGroundPause](../../../Assets/Scripts/Mining/Art/WorkerRigPause.cs)，按 `world.PauseInset(w)` 和 `world.WorkerHeight` 给靠边的手套和标记留出空间。侧挖时骨架向矿面移动 0.24 倍身高，根坐标保留寻路位置，`WallReturn` 的横移由骨架执行。贴墙后才出现睡眠标记，唤醒命中与 `ClimbOffset` 共用 `WallReach`。
-5. 每名工人首次停工创建三个可复用精灵，睡眠显示渐大的 Z，眩晕显示环绕星。两者与脸部表情都不受 `game.Effects` 控制，恢复时隐藏，最后一位使用者离场后回收共享资源。标记不接收射线，点击唤醒由世界层判断。
+3. 每个绘制帧调用 [WorkerRig.Present](../../../Assets/Scripts/Mining/Art/WorkerRig.cs)，传入工人、列表下标、个人工具等级、`dt` 和倍率变化标记。用 `game.EquipmentLevel(w.Porter, w.Index)` 取等级，矿镐传正值，手套传负值。接着用 `SetSkin(game.SkinColor(w.Porter, w.Index))` 同步本人 RGB。模型和色样共用 `DisplaySkin` 的近黑保护。创建时先用 `Join` 按全局序号奇偶选组。循环结束后用两次 `AnimationGroup.Flush` 完成本帧已请求的采样，保留每人的控制器和时间。根位置有变化即写入。持续侧攀按行程逐帧更新关节，常规骨骼、挂绳和标记按 30 Hz 节拍同步采样，低于 30 FPS 时每帧采样，换装、转向、落镐、离手、停工及复工立即刷新。动作错位时查 [mine-motion-system](../mine-motion-system/SKILL.md)，握点或外观问题查 [mine-gear-system](../mine-gear-system/SKILL.md)。
+4. 将工人的 `Resting`、`Stunned`、`FallStunned` 和 `PauseTime` 原样传入。搬运工停工时先调用 [WorkerRigPause.FitGroundPause](../../../Assets/Scripts/Mining/Art/WorkerRigPause.cs)，按 `world.PauseInset(w)` 和 `world.WorkerHeight` 给靠边的手套和标记留出空间。侧挖时骨架向矿面移动 `MineWorld.MineReach` 倍身高，根坐标保留寻路位置，`WallReturn` 的横移由骨架执行。贴墙后才出现睡眠标记，唤醒命中与 `ClimbOffset` 共用 `WallReach`。顶边仰挖和打盹时，双绳的上端相对模型根固定，下端随腰部移动。缩放和转身时核对两绳向外分开，保持在工人所在深度。
+5. 每名工人首次显示状态时创建三个可复用精灵，睡眠显示渐大的 Z，眩晕显示环绕星，恢复时隐藏。`Present` 发现 `WakeRevision` 改变时立即用首个精灵显示黄色感叹号，0.6 秒后收起。所有标记与脸部表情都不受 `game.Effects` 控制，最后一位使用者离场后回收共享资源。标记不接收射线，点击唤醒由世界层判断。
 
 如果传给显示层的位置、目标或数量已有偏差，沿数据来源分别检查 [矿工沿边寻路](../mine-workers-system/SKILL.md)、[矿点和开采](../mine-ore-system/SKILL.md)、[掉落与独立拾取](../mine-loot-system/SKILL.md) 或 [搬运和交付](../mine-haul-system/SKILL.md)。
 
 ## 绘制顺序和矿点冒出
 
 - `Scale = ArtScale × SizeMultiplier`。设置为 100% 时沿用原始尺寸的 4/5，身高 49.6。`ApplySize` 只在倍率变化时同步已有工人根。矿点与耐久条随世界布局版本同步。散矿按新 `ChunkWidth` 采样，矿车、菜单和逻辑移速保持原值。
-- 正交相机朝 +Z。工人根的 Z 为全局列表下标乘 `WorkerRig.DepthStep`，下标小的在前。间距按两倍最大身高计算，转向、缩放和新员工加入都不会改变已有工人的层次。保持脚底 XY 和世界命中坐标一致。
-- [MineVeinGraphic](../../../Assets/Scripts/Mining/UI/MineVeinGraphic.cs) 在模型层用一张动态网格绘制所有矿点，排序为 `short.MinValue`。`Sample` 先按含排队者的总人数将矿面放在最后一名工人后方，空场 Z 为 1。索引按矿点序号排列，受损矿点的水平耐久条在同一个画布图元中按相同顺序绘制。矿面重叠时大序号在前，`MineWorld.Pointer` 逆序判断可见范围。共享 `MinePixels.VeinMaterial`，避免依赖场景光源。图集切片保持 100 PPU，坐标换算与工人一致。
+- 正交相机朝 +Z。工人根的 Z 为全局列表下标乘 `WorkerRig.DepthStep`，下标小的在前。间距按两倍最大身高计算，转向、缩放和新员工加入都不会改变已有工人的层次。仅 `Drag` 期间临时改为 `-DepthStep`，动画组与模型下标保留，松手即回原层。
+- 拖起时清除骨架的贴墙横移与停工标记。拖拽与自由下落均以世界层脚底 XY 为准，关节按各自动作秒数采样。落地时 `FallStunned` 触发独立的屈膝与踉跄动作，标记与转圈眼复用 `Stunned` 显示。检查短距离松手、摔晕恢复和再受击时工具无残影。
+- [MineVeinGraphic](../../../Assets/Scripts/Mining/UI/MineVeinGraphic.cs) 在模型层用一张动态网格绘制所有矿点，排序为 `short.MinValue`。`Sample` 先按含排队者的总人数将矿面放在最后一名工人后方，空场 Z 为 1。索引按矿点序号排列，受损矿点的水平耐久条在同一个画布图元中按相同顺序绘制。矿面重叠时大序号在前，`MineWorld.PickMineral` 逆序判断可见范围。共享 `MinePixels.VeinMaterial`，避免依赖场景光源。图集切片保持 100 PPU，坐标换算与工人一致。
 - 矿点数量和 `VeinRevision` 都不变时跳过几何更新。容量按需扩充，位置、图集坐标分别更新变化的顶点区间。仅冒出或回缩时不刷新耐久条。销毁时释放模型网格，图集和材质由入口持有。
 - 从 `Vein.Depth` 计算贴边位置和长度，先从屏幕外滑出，伸长时保持根部贴边，最后回到寻路锚点。可见中心由 `Vein.VisibleCenter` 提供。
 - `Batch<T>` 把网格挂在左下轴心的全幅容器上。地面和空中分别用 [MineChunkGraphic](../../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 共享原 128×128 图集。`Sample` 传入 `GroundLayoutRevision` 时采样地面，否则逐帧计算空中旋转。按绘制槽位缓存地面偏移和两层矿级，不持有矿块。`UpdateGeometry` 独立提交有变化的位置、UV 和颜色数组，数量相同时复用索引。仅透明度改变时复用位置和 UV。图层销毁时释放私有网格。检查 `effectLayer` 在空中层之后，碎屑在收入文字下方，两者都不盖住矿车菜单。

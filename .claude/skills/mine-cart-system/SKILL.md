@@ -3,6 +3,7 @@ name: mine-cart-system
 description: 调整或排查 ScreenMiner 矿车基地时使用。涵盖出洞与收货弹动、计数器箭头、矿车和菜单角标沿底边拖动、局部穿透、面板跟随、分辨率适配、坐标存档和搬运目标同步。
 watched_files:
   - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudEquipment.cs
   - Assets/Scripts/Mining/UI/MineHudAchievements.cs
   - Assets/Scripts/Mining/ScreenMine.cs
   - Assets/Scripts/Mining/MineWorld.cs
@@ -22,11 +23,18 @@ watched_files:
 2. `OnDrag` 把按下点与当前点转换成画布局部坐标。横向位移除以可移动宽度，叠加起始车位后限制在 0～1。`SetCart` 只布置界面，用户拖动才触发 `CartMoved`，恢复位置时不重复派发。
 3. `HitTest` 在拖动中保持命中。`OnEndDrag` 应用最后一段位移并释放捕获，失焦时清理指针。平时先检查可见面板、计数器箭头和角标，再按矿车实时矩形与精灵透明度判断。数字底板可穿透，拖动箭头只取消单击。[ScreenMine.Update](../../../Assets/Scripts/Mining/ScreenMine.cs) 汇总鼠标按下、HUD 和矿物命中，再调用 [DesktopOverlay.Interactive](../../../Assets/Scripts/Mining/DesktopOverlay.cs)。
 
-布局按画布逻辑单位计算。宽度为 W 时，车斗坐标为 `(64 + (W - 128) × cartPosition, 36)`。设置中的尺寸倍率仅用于工人和矿物，保留 `CartPosition`、车斗和菜单位置。矿车静止时宽 112、高 72，左右各保留 8。`SetCart` 将矿车底边中心放在地面，角标单独定位。`FollowCart` 分别约束计数器与当前面板。菜单结构见 [mine-hud-system](../mine-hud-system/SKILL.md)。
+4. `ScreenMine.OnPick` 先排除 HUD，再允许 `MineWorld.Press` 锁定工人。已拖起工人时，`OnRelease` 即使指针在车身上也要交给矿场。核对两种拖动不会互相触发。搬运工脱手的矿按 `CartGap` 避开车道，不计收入。
+
+布局按画布逻辑单位计算。宽度为 W 时，车斗坐标为 `(64 + (W - 128) × cartPosition, 36)`。设置中的尺寸倍率仅用于工人和矿物，保留 `CartPosition`、车斗和菜单位置。矿车静止时宽 112、高 72，左右各保留 8。`SetCart` 将矿车底边中心放在地面，角标单独定位。`FollowCart` 分别约束计数器与跟车面板，含商店。菜单结构见 [mine-hud-system](../mine-hud-system/SKILL.md)。
+
+[个人装备页](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 在右键或拖起工人时打开。它与商店共用 `visible`，定位按工人位置和画布边界计算。将矿车移到屏幕另一端，检查装备页没有被移到车位。未研究和已研究肤色调节时，分别在 760×560 四角检查 `PlaceEquipment` 的开窗回弹与限位。从装备页进入商店后再检查跟车和命中。
 
 ## 车身弹动
 
-- `WorkerLaunched` 经 `ScreenMine.LaunchWorker` 调用 `PulseCart(true)` 拉伸车身，`Collected` 经 `ReceiveOre` 调用 `PulseCart(false)` 下压车身。手动与自动抛投都在抵达时触发收货。过期消失没有收货、飘字或车身反馈。
+- 面板围绕中心短暂弹出，`FollowCart` 从静止左边距加上轴心偏移定位。角标的三条横杠在 0.16 秒内折成关闭符号，18×18 的射线区域不变。快速开关或拖到最左、最右时核对角标及面板命中。
+- `Readout` 以箭头中心为轴，收起需 0.12 秒，展开需 0.22 秒，中途反向从当前缩放继续。箭头根始终固定，`CountersExpanded` 在点击时立即切换，切换语言时直接恢复目标状态。
+
+- `WorkerLaunched` 经 `ScreenMine.LaunchWorker` 调用 `PulseCart(true)` 拉伸车身，`Collected` 经 `ReceiveOre` 调用 `PulseCart(false)` 下压车身。手动与自动抛投抵达时，`MoveChunks` 逐块按抵达时间写入 `CartTiers`，新矿在前，空位为零。同一子步内扣除各自超出的飞行时间，完全同时抵达时后加入 `Airborne` 的优先。`ReceiveOre` 仅刷新一次矿堆并弹动一次。返回选档时 `BuildHud` 清空矿堆，换语言时沿用当前矿级序列。过期消失没有收货、飘字或车身反馈。
 - `AdvanceCart(dt)` 在每帧命中测试前更新。低帧率下复查拖动松手、面板跟随与点选帧率按钮，调帧不应触发移车。车底固定，0.08 秒到主形变，0.18 秒反弹，0.28 秒复原。连发从当前缩放继续，保持车斗坐标、角标、箭头和弹窗位置不变。
 - 出洞时只读计数区快速降至 18% 不透明度，第 0.33 秒开始恢复，第 0.52 秒恢复完成。连续出洞可延长，收货不改变计时。核对收起计数器后出洞不会重新展开。
 - [MineHudAchievements.ShowAchievement](../../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 先刷新成就册，再判断是否已有横幅在播。连续解锁时册内立即显示所有已达成项，未达成项保持纯黑奖杯。播放期间暂时隐藏 `stats`，计数器和箭头一起退出显示及命中。`AdvanceAchievement` 在最后一条播完后恢复父节点，保留原来展开或折叠的状态。分别检查连续解锁、播放中切换语言及隐藏箭头处的点击穿透。
@@ -47,9 +55,10 @@ watched_files:
 ## 研究与语言
 
 - 拖动研究图时由 `MineResearchMap` 捕获指针，不能触发 `CartMoved`。拖出视口后释放，检查桌面恢复穿透。
+- 将[研究树](../mine-talent-system/SKILL.md)分支摆到视口外，移车至左右两端后分别平移研究图。检查 `FollowCart` 只调整面板位置，研究图平移不改变 `CartPosition`。
 - 切换语言时用 `SetCart` 回填归一化位置，`RestoreSettings` 恢复箭头和计数器。矿块落地弹跳只改变矿块姿态，到车时才触发收货弹动。
 
-拖动车身经过休息或眩晕中的搬运工时，位置更新只影响投递目标和让出车位的散矿。持货者原地保留货物。眩晕打断投掷前摇，复工按当前 `CartX` 追车。
+拖动车身经过休息或眩晕中的搬运工时，位置更新只影响投递目标和让出车位的散矿。持货者原地保留货物。点醒感叹号不参与 `HitTest`，移车本身也不触发唤醒。眩晕打断投掷前摇，复工按当前 `CartX` 追车。
 
 ## 开发版入口与矿点
 

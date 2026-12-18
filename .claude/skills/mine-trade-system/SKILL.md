@@ -1,16 +1,18 @@
 ---
 name: mine-trade-system
-description: 调整矿场金币、招募价格、人数上限、成交顺序与手动拾取、自动交付收益。 涉及 MineGame.cs 的相关变更时使用。
+description: 调整矿场金币、商店上架和单件购买、个人装备与肤色、招募价格、人数上限、成交顺序与交付收益时使用。
 watched_files:
   - Assets/Scripts/Bean/Game/MineSaveBean.cs
   - Assets/Scripts/Mining/MineGame.cs
+  - Assets/Scripts/Mining/MineEquipment.cs
   - Assets/Scripts/Mining/MineGm.cs
   - Assets/Scripts/Mining/UI/MineHud.cs
+  - Assets/Scripts/Mining/UI/MineHudEquipment.cs
   - Assets/Data/Excel/excel_mine_step[矿场成长].xlsx
   - Assets/Resources/JsonText/MineStepInfo.txt
 ---
 
-# 矿场金币与工人招募维护
+# 矿场金币、装备商店与工人招募维护
 
 ## 源码与数据
 
@@ -19,16 +21,29 @@ watched_files:
 ## 修改步骤
 
 1. `MineGame` 从存档取得金币与人数。新进度已有两职各一人，招募查询 `900 + 矿工目标人数` 或 `1000 + 搬运工目标人数` 对应的 cost。只调价格时使用 [excel-io](../excel-io/SKILL.md) 更新源表并导出。
-2. `RefreshHire` 在管理页打开及经营进度变化时取价，普通收款只对照报价更新按钮。`Hire` 独立校验余额、价格、职业上限并增加对应人数。`Pay` 扣款并递增 `ProgressRevision`，再派发 `Changed`、成交音效与 `Purchased`。`ScreenMine.Purchase` 同步世界后立即保存。招募只给新员工排队出洞，升级不重播出洞动画。
+2. `RefreshHire` 在管理页打开及经营进度变化时取价，普通收款只对照报价更新按钮。`Hire` 独立校验余额、价格、职业上限并增加对应人数。`Pay` 扣款后由 `CommitProgress` 递增 `ProgressRevision`，再派发 `Changed`、成交音效与 `Purchased`。`ScreenMine.Purchase` 同步世界后立即保存。招募只给新员工排队出洞，升级不重播出洞动画。
 3. 点击与自动抛出的矿块都只在抵达车斗后调用 `Deposit`。按货物实际等级计算售价，长整型余额接近上限时饱和处理。`Collected` 触发飘字与[车身弹动](../mine-cart-system/SKILL.md)。收起计数器再交付，展开后余额应与实际到账金额一致。
+
+## 商店与个人装备
+
+- [MineEquipment](../../../Assets/Scripts/Mining/MineEquipment.cs) 以 `ShopOpen` 判断商店开放，取成长表第 14 组的 `amount`。进入研究视野后仍需购买 1402。矿镐和手套各从二级起按研究进度上架，第 6、7 组继续提供研究价格与伤害、载量。研究本身不发装备。
+- `EquipmentCost` 按 1500 加矿镐档位或 1600 加手套档位查询单件 `cost`。未开店或未上架时返回 0。`BuyEquipment` 复核单价、余额及 `EquipmentLimit`（每档按该职业最终人数封顶），一次增加一件，不替员工穿戴。
+- [MineHudEquipment](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 的 `RefreshShop` 只排列单价为正的已上架商品，并按「闲置 / 持有」更新数量。个人页点已上架但无闲置件的工具只进入商店，需另点购买按钮。
+- `Owned` 显示已持有总量，`Available` 扣除已穿戴数量。一级工具每人自带。`Equip` 原地替换个人档位，旧工具自动返还。换装通过 `CommitProgress(false)` 刷新与保存，不扣款，不播放购买音效。`EquipmentValue` 按员工穿戴计算实际伤害或运量。
+- 肤色调节使用第 17 组，完成 1702 后 `SkinUnlocked` 开放编辑。`SkinColor` 始终返回现有 RGB，`SetSkin` 仅在颜色变化时派发 `Changed`，不递增 `ProgressRevision`、不触发 `Purchased`。滑条变动由自动保存或下一次提交写盘。
+- 运行 [MineSaveTests.Run](../../../Assets/Editor/MineSaveTests.cs) 中的 `CheckEquipment`，检查商店和装备研究分别生效、余额刚好、库存用尽、转交、肤色隔离、超买拒绝与旧档恢复。
 
 ## 研究扣费
 
 `Upgrade(t, level)` 要求目标可见且等于 `NextLevel(t)`。矿石按目标等级总价除以初始矿点数向上取整，扩容不改变单价。每次成功只升级一处，`OreSlot` 从 1 开始。检查补升低级矿点时按实际目标收费，余额不足、越级和重复购买已完成节点均不得扣款。
 
+在[研究树编辑器](../mine-talent-system/SKILL.md)给某一级增加跨项前置后，先只满足同项上一级，验证 `Upgrade` 拒绝交易。补齐前置后按原成长表报价扣款一次。
+
 `Step` 对新增研究跳过招募组。检查旧档两种职业第二人的价格仍为 25、20。任一休息参数降到零后，另一条未完成分支的 `Cost` 返回 0，`Upgrade` 拒绝无效消费。
 
 ## 结算反馈
+
+计数器可见且特效开启时，余额增加让金币向上翻动，减少则向下翻动。0.26 秒内同方向的变化共用一次动画。折叠期间仍同步余额，首次回填与零费用预设不播放收支反馈。
 
 `Deposit` 保留入车后播放 `MineCoin` 的时机。首个矿点达到新矿级后，`Upgrade` 在 `Pay` 返回时触发 [新矿成就](../mine-achievement-system/SKILL.md)，复用交易保存，不单独增减金币。
 

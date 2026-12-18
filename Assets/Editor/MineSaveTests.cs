@@ -9,7 +9,7 @@ using UnityEngine;
 public sealed class MineSaveTests : MineStepInfoCfg
 {
     #region 存档回归
-    /// <summary>验证单槽新建与删除、后台读写、预览缓存、旧档兼容、未售矿物隔离与备份保护。</summary>
+    /// <summary>验证单槽新建与删除、后台读写、预览缓存、旧档兼容、装备与肤色、未售矿隔离与备份保护。</summary>
     public static string Run()
     {
         Check(!Application.isPlaying, "只支持编辑态");
@@ -49,7 +49,7 @@ public sealed class MineSaveTests : MineStepInfoCfg
                 Check(info.Exists && info.Readable && info.Gold == save.gold && info.Miners == 2 &&
                     info.Porters == i && !string.IsNullOrEmpty(info.Modified), "摘要与存档内容不一致");
                 var loaded = slot.Open();
-                Check(loaded.levels.Length == 11 && loaded.levels[(int)Talent.Stun] == i + 1 &&
+                Check(loaded.levels.Length == (int)Talent.Skin + 1 && loaded.levels[(int)Talent.Stun] == i + 1 &&
                     loaded.levels[(int)Talent.RestChance] == i + 2 && loaded.levels[(int)Talent.RestTime] == i,
                     "眩晕与休息研究没有独立保存");
                 Check(loaded.sizeMultiplier == save.sizeMultiplier, "大小设置未按槽位保存");
@@ -91,7 +91,7 @@ public sealed class MineSaveTests : MineStepInfoCfg
             CheckPreviewCache(folder);
             long bytes = CheckWorldSave(first, original);
             var migration = CheckLargeLegacy(folder);
-            return $"空场与积压 10 万块未售矿的主档一致，均为 {bytes} 字节。合成大旧档由 {migration.before} 字节缩至 {migration.after} 字节。后台读写、快照隔离、合并、重试、三槽预览、单槽删除与重建、旧档兼容、研究与矿级、设置与车位、备份修复与坏档保护通过。";
+            return $"空场与积压 10 万块未售矿的主档一致，均为 {bytes} 字节。合成大旧档由 {migration.before} 字节缩至 {migration.after} 字节。后台读写、快照隔离、合并、重试、三槽预览、单槽删除与重建、旧档兼容、研究与矿级、商店与个人装备、肤色、设置与车位、备份修复与坏档保护通过。";
         }
         finally
         {
@@ -247,12 +247,110 @@ public sealed class MineSaveTests : MineStepInfoCfg
             var reopened = new MineWorld(new MineGame(loaded), loaded, 1280, 720, 13);
             Check(reopened.StockCount == 0 && loaded.gold == 123 && reopened.CartPosition == 0.25f,
                 "读档未正确区分本局库存、已结算金币与当前车位");
+            CheckSkinMigration();
+            CheckEquipment(slot);
             return bytes;
         }
         finally
         {
             dicData = original;
         }
+    }
+    #endregion
+
+    #region 商店与装备
+    /// <summary>旧档的八色编号均应保留原样。缺少肤色研究只禁止编辑，重复读档不再转换。</summary>
+    private static void CheckSkinMigration()
+    {
+        Color32[] palette =
+        {
+            new(255, 255, 255, 255), new(255, 217, 182, 255), new(225, 157, 96, 255), new(156, 94, 67, 255),
+            new(255, 138, 157, 255), new(126, 224, 175, 255), new(104, 196, 252, 255), new(187, 155, 248, 255)
+        };
+        var save = new MineSaveBean
+        {
+            miners = palette.Length, levels = new[] { 2, 1, 1, 6, 1, 1, 1, 1, 1, 1, 1, 2 },
+            minerOutfits = new MineSaveBean.Outfit[palette.Length]
+        };
+        for (int i = 0; i < palette.Length; ++i) save.minerOutfits[i].skin = i;
+        var game = new MineGame(save);
+        Check(game.ShopOpen && !game.SkinUnlocked && !game.SetSkin(false, 1, palette[0]),
+            "旧商店档丢失开店进度或未经研究就能换肤");
+        var reopened = new MineGame(save);
+        for (int i = 0; i < palette.Length; ++i)
+            Check(reopened.SkinColor(false, i).Equals(palette[i]), $"旧档肤色 {i} 迁移错误");
+    }
+
+    /// <summary>使用生产成长表和隔离档，验证上架、逐件购买、返还、肤色及损坏进度校正。</summary>
+    private static void CheckEquipment(MineSaveService slot)
+    {
+        Color32 white = new(255, 255, 255, 255), black = new(0, 0, 0, 255), custom = new(18, 203, 79, 255);
+        var legacy = new MineSaveBean { gold = 100, levels = new[] { 2, 2, 1, 1, 1, 3, 2, 1, 1, 1, 1 } };
+        var migrated = new MineGame(legacy);
+        Check(!migrated.ShopOpen && !migrated.BuyEquipment(false, 2) && migrated.Gold == 100 &&
+            migrated.Level(Talent.Pick) == 3 && migrated.Owned(false, 3) == 0 &&
+            migrated.EquipmentLevel(false, 0) == 1 && migrated.SkinColor(true, 0).Equals(white), "旧档补发装备或丢失研究进度");
+
+        var save = new MineSaveBean { gold = 10_000 };
+        var game = new MineGame(save);
+        Check(!game.Upgrade(Talent.Shop) && game.Upgrade(Talent.Speed) && game.Upgrade(Talent.Shop) && game.ShopOpen &&
+            !game.BuyEquipment(true, 2) && !game.BuyEquipment(false, 2), "未满足前置开放商店或空店可以购买");
+        Check(game.Upgrade(Talent.Dig) && game.Upgrade(Talent.Pick) && game.Upgrade(Talent.Glove) &&
+            game.Owned(false, 2) == 0 && !game.Equip(false, 0, 2) && game.EquipmentValue(true, 0) == 1,
+            "研究直接赠送装备或改变了实际能力");
+        Check(!game.SkinUnlocked && !game.SetSkin(false, 0, custom) && game.SkinColor(false, 0).Equals(white) &&
+            MineGame.StepId(Talent.Skin, 2) == 1702 && game.Upgrade(Talent.Skin) && game.SkinUnlocked,
+            "肤色编辑未独立受第 17 组研究控制");
+        long price = game.EquipmentCost(false, 2);
+        int changed = 0, saved = 0, buys = 0;
+        game.Changed += () => ++changed;
+        game.Purchased += () => ++saved;
+        game.Sound += sound => { if (sound == AudioEnum.MineBuy) ++buys; };
+        save.gold = price - 1;
+        Check(price > 0 && !game.BuyEquipment(false, 2) && !game.BuyEquipment(false, 3) &&
+            !game.BuyEquipment(true, 1) && game.Gold == price - 1 && saved == 0, "余额不足或未上架时仍能购买");
+        save.gold = price;
+        Check(game.BuyEquipment(false, 2) && !game.BuyEquipment(false, 2) && game.Gold == 0 &&
+            game.Available(false, 2) == 1 && game.EquipmentLevel(false, 0) == 1 &&
+            !game.Equip(true, 0, 2) && game.Equip(false, 0, 2) && !game.Equip(false, 0, 2) &&
+            game.EquipmentValue(false, 0) == game.Value(Talent.Pick, 2) && game.Available(false, 2) == 0,
+            "单件扣款、手动穿戴、职业隔离或伤害错误");
+        int revision = game.ProgressRevision;
+        Check(!game.SetSkin(true, -1, custom) && !game.SetSkin(false, game.Miners, custom) &&
+            game.SetSkin(false, 0, new Color32(18, 203, 79, 0)) && !game.SetSkin(false, 0, custom) &&
+            game.SkinColor(false, 0).Equals(custom) && game.SkinColor(true, 0).Equals(white) &&
+            changed == 3 && saved == 2 && buys == 1 && game.ProgressRevision == revision,
+            "调色越界、透明度未固定、重复刷新或滑动触发即时写盘");
+        save.gold = 10_000;
+        Check(game.Hire(false) && game.EquipmentLevel(false, 1) == 1 && game.SkinColor(false, 1).Equals(white) &&
+            !game.Equip(false, 1, 2) && game.Equip(false, 0, 1) && game.Available(false, 2) == 1 &&
+            game.Equip(false, 1, 2) && game.Owned(false, 2) == 1, "新员工复制了装备或换下后无法转交");
+        Check(game.BuyEquipment(true, 2) && game.Equip(true, 0, 2) && game.SetSkin(true, 0, black) &&
+            game.EquipmentValue(true, 0) == game.Value(Talent.Glove, 2), "手套未按穿戴档位生效");
+
+        var queue = new MineSaveQueue(slot.SaveAtomic);
+        queue.Queue(save, null);
+        Check(queue.Drain(), "保存个人装备失败");
+        var loaded = slot.Open();
+        var restored = new MineGame(loaded);
+        Check(restored.ShopOpen && restored.SkinUnlocked && restored.Gold == game.Gold &&
+            restored.SkinColor(false, 0).Equals(custom) && restored.SkinColor(false, 1).Equals(white) &&
+            restored.EquipmentLevel(false, 0) == 1 && restored.EquipmentLevel(false, 1) == 2 &&
+            restored.SkinColor(true, 0).Equals(black) && restored.EquipmentLevel(true, 0) == 2 &&
+            restored.Owned(true, 2) == 1 && restored.Available(false, 2) == 0, "重开丢失商店、库存、穿戴或肤色");
+        for (int i = 1; i < restored.EquipmentLimit; ++i)
+            Check(restored.BuyEquipment(true, 2), "未满编时无法提前备货");
+        long balance = restored.Gold;
+        Check(!restored.BuyEquipment(true, 2) && restored.Gold == balance, "库存达到上限后仍能扣款");
+
+        loaded.minerOutfits[0].level = 2;
+        loaded.minerOutfits[1].skin = int.MaxValue;
+        loaded.picks[1] = 1;
+        loaded.gloves[0] = int.MaxValue;
+        var repaired = new MineGame(loaded);
+        Check(repaired.EquipmentLevel(false, 0) == 2 && repaired.EquipmentLevel(false, 1) == 1 &&
+            repaired.SkinColor(false, 1).Equals(white) && repaired.Owned(false, 3) == 0 &&
+            repaired.Owned(true, 2) == repaired.EquipmentLimit, "损坏档允许多占、越级穿戴或持有越界");
     }
     #endregion
 
@@ -273,15 +371,24 @@ public sealed class MineSaveTests : MineStepInfoCfg
                 started.Set();
                 firstVerified = Thread.CurrentThread != owner && release.Wait(10000) &&
                     snapshot.gold == 10 && snapshot.levels[0] == 1 && snapshot.oreTiers[0] == 2 &&
+                    snapshot.picks[0] == 1 && snapshot.minerOutfits[0].level == 2 &&
+                    snapshot.gloves[0] == 1 && snapshot.porterOutfits[0].skin == 1 &&
                     snapshot.cartPosition == 0.25f && !snapshot.muted;
                 return false;
             }
             return order == 2 && firstVerified && snapshot.gold == 30 &&
                 snapshot.levels[0] == 3 && snapshot.oreTiers[0] == 4 &&
+                snapshot.picks[0] == 2 && snapshot.minerOutfits[0].level == 1 &&
+                snapshot.gloves[0] == 3 && snapshot.porterOutfits[0].skin == 2 &&
                 snapshot.cartPosition == 0.5f && snapshot.muted;
         });
         Check(queue.Drain() && !queue.Failed, "空队列不应报告写入失败");
-        var save = new MineSaveBean { gold = 10, oreTiers = new[] { 2 }, cartPosition = 0.25f };
+        var save = new MineSaveBean
+        {
+            gold = 10, oreTiers = new[] { 2 }, cartPosition = 0.25f, picks = new[] { 1 }, gloves = new[] { 1 },
+            minerOutfits = new MineSaveBean.Outfit[] { new() { level = 2 } },
+            porterOutfits = new MineSaveBean.Outfit[] { new() { skin = 1 } }
+        };
         bool success;
         try
         {
@@ -292,11 +399,15 @@ public sealed class MineSaveTests : MineStepInfoCfg
             save.gold = 30;
             save.levels[0] = 3;
             save.oreTiers[0] = 4;
+            save.picks[0] = save.porterOutfits[0].skin = 2;
+            save.gloves[0] = 3;
+            save.minerOutfits[0].level = 1;
             save.cartPosition = 0.5f;
             save.muted = true;
             queue.Queue(save, null);
             save.gold = 40;
             save.levels[0] = save.oreTiers[0] = 5;
+            save.picks[0] = save.gloves[0] = save.minerOutfits[0].level = save.porterOutfits[0].skin = 4;
             save.cartPosition = 1f;
             save.muted = false;
         }

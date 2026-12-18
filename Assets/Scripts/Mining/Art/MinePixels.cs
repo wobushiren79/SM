@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>桌面矿场的像素图集。每局共用一张 128×128 纹理，菜单刷新和矿点重生只读缓存。</summary>
+/// <summary>桌面矿场共用 128×128 像素图集，车斗矿堆随收货变化。装备模型投影另用一张按需创建的图集。</summary>
 public sealed class MinePixels : System.IDisposable
 {
     #region 精灵缓存
@@ -11,8 +11,10 @@ public sealed class MinePixels : System.IDisposable
     private readonly Sprite[] veins = new Sprite[5];
     private readonly Sprite[] chunks = new Sprite[5];
     private Texture2D atlas;
+    private readonly Sprite[,] toolIcons = new Sprite[2, WorkerGear.ToolTiers];
+    private Texture2D toolAtlas;
 
-    /// <summary>56×36 的满载矿车入口，右上角为菜单角标预留空位。</summary>
+    /// <summary>56×36 的矿车入口，车身与实时矿堆共用透明命中轮廓，右上角留给菜单角标。</summary>
     public Sprite Cart { get; }
 
     /// <summary>场景内矿脉共享无光照材质，沿用图集颜色，与工人按深度遮挡。</summary>
@@ -44,7 +46,31 @@ public sealed class MinePixels : System.IDisposable
     /// <summary>按功能名取 16×16 的图标。</summary>
     public Sprite Icon(string key) => icons[key];
 
-    /// <summary>退出时释放精灵、矿脉材质与共享纹理。</summary>
+    /// <summary>按职业和档位缓存 64×64 模型投影，供装备、商店和研究界面以 32×32 显示。</summary>
+    public Sprite ToolIcon(bool porter, int level)
+    {
+        int row = porter ? 1 : 0;
+        ref var sprite = ref toolIcons[row, level - 1];
+        if (sprite) return sprite;
+        const int size = WorkerGear.IconSize;
+        if (!toolAtlas)
+        {
+            toolAtlas = new Texture2D(WorkerGear.ToolTiers * size, 2 * size, TextureFormat.RGBA32, false)
+            {
+                name = "ScreenMiner Tools", filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave
+            };
+        }
+        int x = (level - 1) * size, y = row * size;
+        toolAtlas.SetPixels32(x, y, size, size, WorkerGear.ToolPixels(porter, level));
+        toolAtlas.Apply(false, false);
+        sprite = Sprite.Create(toolAtlas, new Rect(x, y, size, size), Vector2.one * 0.5f, 100, 0, SpriteMeshType.FullRect);
+        sprite.name = porter ? $"Glove{level}" : $"Pick{level}";
+        sprite.hideFlags = HideFlags.HideAndDontSave;
+        return sprite;
+    }
+
+    /// <summary>退出时释放精灵、矿脉材质、矿场像素图集及已生成的装备投影图集。</summary>
     public void Dispose()
     {
         if (atlas == null) return;
@@ -52,6 +78,9 @@ public sealed class MinePixels : System.IDisposable
         foreach (Sprite sprite in icons.Values) Release(sprite);
         foreach (Sprite sprite in veins) Release(sprite);
         foreach (Sprite sprite in chunks) Release(sprite);
+        foreach (Sprite sprite in toolIcons)
+            if (sprite) Release(sprite);
+        if (toolAtlas) Release(toolAtlas);
         Release(VeinMaterial);
         Release(atlas);
         atlas = null;
@@ -91,15 +120,15 @@ public sealed class MinePixels : System.IDisposable
     /// <summary>把六位 RGB 色值转为不透明像素。</summary>
     private static Color32 Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
-    /// <summary>字符矩阵从上往下排，写入时换算为 Unity 贴图的左下原点。</summary>
-    private Sprite Draw(string name, int x, int y, params string[] rows)
+    /// <summary>字符矩阵从上往下排，切片顶部可预留透明行，写入时换算为贴图的左下原点。</summary>
+    private Sprite Draw(string name, int x, int y, string[] rows, int paddingTop = 0)
     {
         int width = rows[0].Length;
-        int height = rows.Length;
+        int height = rows.Length + paddingTop;
         var pixels = new Color32[width * height];
-        for (int row = 0; row < height; ++row)
+        for (int row = 0; row < rows.Length; ++row)
         {
-            int offset = (height - 1 - row) * width;
+            int offset = (rows.Length - 1 - row) * width;
             for (int column = 0; column < width; ++column)
                 pixels[offset + column] = Colors[rows[row][column]];
         }
@@ -130,22 +159,60 @@ public sealed class MinePixels : System.IDisposable
 
     #region 矿车和矿石
 
-    /// <summary>绘制居中的木斗矿车与晶矿，双轮贴底，车身外留透明背景。</summary>
-    private Sprite DrawCart() => Draw("Cart", 0, 0,
-        "..............................##........................",
-        ".............................#II#.......................",
-        "...................W........#WIA#.......................",
-        ".............####..W.......#IIAAJ#......................",
-        "............#mWWmWWWWW....#IIAAAJ#.....###..............",
-        "............#mMmmMMW#....#IIAAAJJ#...##ffF#.............",
-        ".............#mMMMVWM#..#IIAAAAJJT###WffFU#.............",
-        ".............#mMMMVVVM##IIAAAAJJJT#fWWWFFU#.............",
-        "............####MMVVVM#IIAAAAAJJJT#FfWFUUu#.............",
-        "..........##55ZZ#VVVVM#IAAAAAJJJTT#FfFFUU###............",
-        ".........#f54ZZZQ#####IAAAAAAJ#####FFUUU#wLL##..........",
-        "........#444ZZQZ##wwLL#AAAAAJ#55ZZ##UU##LLLGGY#.........",
-        "........#Z4ZZZQ#wLLLGGY#AAAJ#54ZZZZQ##wLLGGGYY#.........",
-        ".......#ZZZQQQ#LLLGGGYy#AAA#Z4ZZZQQQ#LLGGGGYYy#.........",
+    private const int CartRim = 14;
+    // 以车图左上角为原点。先填前排中间和两侧，再填后排，右上角留给菜单角标。
+    private static readonly (int x, int y)[] CartSlots =
+    {
+        (17, 6), (27, 7), (7, 7), (37, 7),
+        (22, 0), (12, 2), (32, 2)
+    };
+    private readonly int[] shownTiers = new int[CartSlots.Length];
+
+    /// <summary>复用图集中的矿块像素，由后向前填到车沿为止。空列表还原空车，外观相同时跳过上传。</summary>
+    internal void SetCartLoad(System.ReadOnlySpan<int> tiers)
+    {
+        bool changed = false;
+        int count = 0;
+        for (int i = 0; i < shownTiers.Length; ++i)
+        {
+            int tier = i < tiers.Length ? tiers[i] : 0;
+            if (tier != 0) ++count;
+            if (shownTiers[i] == tier) continue;
+            shownTiers[i] = tier;
+            changed = true;
+        }
+        if (!changed) return;
+
+        var sheet = atlas.GetPixelData<Color32>(0);
+        var cart = Cart.rect;
+        int origin = ((int)cart.yMax - 1) * Size + (int)cart.x;
+        for (int y = 0; y < CartRim; ++y)
+            for (int x = 0; x < cart.width; ++x)
+                sheet[origin - y * Size + x] = default;
+
+        // 前排单数时右移半个间距，保持矿堆居中。
+        int shift = count is 1 or 3 ? 5 : 0;
+        for (int i = count - 1; i >= 0; --i)
+        {
+            var source = Chunk(shownTiers[i]).rect;
+            var (left, top) = CartSlots[i];
+            for (int y = 0; y < source.height && top + y < CartRim; ++y)
+            {
+                int from = ((int)source.yMax - 1 - y) * Size + (int)source.x;
+                int to = origin - (top + y) * Size + left + shift;
+                for (int x = 0; x < source.width; ++x)
+                {
+                    var pixel = sheet[from + x];
+                    if (pixel.a != 0) sheet[to + x] = pixel;
+                }
+            }
+        }
+        atlas.Apply(false, false);
+    }
+
+    /// <summary>绘制居中的空木斗矿车，车沿上方十四行留给入车矿块，双轮贴底。</summary>
+    private Sprite DrawCart() => Draw("Cart", 0, 0, new[]
+    {
         ".....##############################################.....",
         "....#5WWWWW555445WW55555555555555555555WW4455555554#....",
         "....#4334433332124444444433##3333444444212333333332#....",
@@ -167,7 +234,8 @@ public sealed class MinePixels : System.IDisposable
         "...........#21#ybb#12#............#21#ybb#12#...........",
         "............#2111112#..............#2111112#............",
         ".............#32222#................#32222#.............",
-        "..............#####..................#####..............");
+        "..............#####..................#####.............."
+    }, CartRim);
 
     /// <summary>矿脉和对应的矿块采用相同色阶，煤块与金属保留碎边，宝石突出切面。</summary>
     private void DrawOres()

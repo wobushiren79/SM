@@ -16,7 +16,7 @@ public sealed partial class MineGame
         Purchased?.Invoke();
     }
 
-    /// <summary>判断预设是否已经满足，兼顾扩容后的低级矿点和两条互斥的免休息研究。</summary>
+    /// <summary>判断预设是否已经满足。一键最强还要求全员实际穿戴最高档工具。</summary>
     internal bool GmCompleted(GmPreset preset)
     {
         bool fullCrew = Level(Talent.Crew) == MaxLevel(Talent.Crew) && Miners == Capacity && Porters == Capacity;
@@ -26,10 +26,28 @@ public sealed partial class MineGame
         if (!fullCrew || !fullOre) return false;
         for (int i = 0; i < maxLevels.Length; i++)
             if (data.levels[i] != maxLevels[i]) return false;
+        return WearingBest(false) && WearingBest(true);
+    }
+
+    /// <summary>检查该职业每名员工的工具档位，换回低档后可以再次使用一键最强。</summary>
+    private bool WearingBest(bool porter)
+    {
+        int best = MaxLevel(EquipmentTalent(porter));
+        foreach (var outfit in Outfits(porter))
+            if (outfit.level != best) return false;
         return true;
     }
 
-    /// <summary>一次应用整个预设，仅同步并保存一次。未获得的成就按矿级依次通知。</summary>
+    /// <summary>补齐本职业的最高档装备并全员穿戴，保留肤色和其他档位库存。</summary>
+    private void EquipBest(bool porter)
+    {
+        int best = MaxLevel(EquipmentTalent(porter));
+        var outfits = Outfits(porter);
+        if (best >= UnlockLevel) Stock(porter)[best - UnlockLevel] = outfits.Length;
+        for (int i = 0; i < outfits.Length; ++i) outfits[i].level = best;
+    }
+
+    /// <summary>批量补齐员工、装备或矿级，仅同步并保存一次。未获得的成就按矿级依次通知。</summary>
     internal void GmApply(GmPreset preset)
     {
         if (GmCompleted(preset)) return;
@@ -40,6 +58,13 @@ public sealed partial class MineGame
         {
             data.levels[(int)Talent.Crew] = MaxLevel(Talent.Crew);
             data.miners = data.porters = Capacity;
+            ResizeOutfits(ref data.minerOutfits, Miners);
+            ResizeOutfits(ref data.porterOutfits, Porters);
+        }
+        if (preset == GmPreset.MaxAll)
+        {
+            EquipBest(false);
+            EquipBest(true);
         }
         if (preset is GmPreset.MaxAll or GmPreset.Achievements)
         {

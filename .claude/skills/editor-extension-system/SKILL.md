@@ -32,6 +32,7 @@ EditorWindow (Unity)
 ├── SkinMeshEditorWindow           # 皮肤网格编辑器
 ├── ProjectAssetCollectorWindow    # 项目资源收集器
 ├── PixelArtPreviewWindow          # 像素图预览工具（多文件夹拖拽→Grid预览→点击Ping定位；虚拟滚动+AssetPreview异步缩略图）
+├── ParticlePreviewWindow          # 框架粒子库、编辑态播放和三维取景
 ├── StyleBaseWindow                # 样式基础窗口
 └── PixelDaEditorWindow            # PixelDa 像素美术生成 (AI 文生图/图编辑/图生视频/抽帧/音乐)
 ```
@@ -283,6 +284,17 @@ Popup 类型的 Hierarchy 扩展。
 - **音乐**用方波合成 ABC 记谱模拟 8-bit chiptune（实现常见 ABC 子集），非原工具的 music21+8bit 音色库渲染。
 
 > 该工具有专属开发文档：[pixelda](../pixelda/SKILL.md) skill 与 [pixelda](../../agents/pixelda.md) agent，详细功能/接口/线程模型见其中。
+
+---
+
+## 粒子预览（ParticlePreviewWindow）
+
+从 `框架/工具弹窗/粒子预览` 打开。窗口与以下类都在 `Assets/FrameWork/Editor/Base/Window/`。
+
+- `ParticlePreviewCatalog.cs` 递归索引框架 `Prefabs/Effect/ParticleSystem` 下的预制体及同级 `VFX` 下的图。实际子目录决定分类，PixelFX 的中文名和辅助搜索词来自粒子目录下可选的 `README.md`，没有索引也可以按文件名找。刷新和搜索无需实例化全部资源。
+- `ParticlePreviewWindow.cs` 仅绘制可见行，支持来源、分类和多关键词交集筛选。上下键切换，空格播放或暂停，拖动时间轴后保持暂停。左键旋转，右键或中键平移，滚轮缩放，F 恢复取景。
+- `ParticlePreviewStage.cs` 用 `PreviewRenderUtility` 管理独立场景。原生粒子保留预制旋转，显式重启根系统并连同子级按 60 帧每秒模拟。按距离发射或含拖尾的效果支持移动演示。空场景中的软粒子淡出仅在临时材质上关闭。切换资源、关闭窗口或离开编辑态时释放副本和预览资源。
+- `ParticlePreviewVfx.cs` 对图的临时组件提供示例输入和时长估算。窗口在编辑器更新时读取上一帧的 GPU 模拟结果，再推进时间轴。部分图在独立预览场景里可能没有画面，可点“打开图”检查场景输入和渲染通道。工具不修改原始图、预制体或材质，无需进入 Play 模式。
 
 ---
 

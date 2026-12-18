@@ -22,6 +22,7 @@ internal sealed partial class MineWorld
     internal const float Wall = Inset + Body * 0.62f;
     internal const float Ceiling = Inset + Body * 1.33f;
     private const float Floor = 4f;
+    private const float Gravity = 1780f;
     internal const float Ground = 2f + ChunkSize * 0.5f;
     private const float TossDuration = 0.42f;
     private const float FirstBounce = 0.2f;
@@ -91,6 +92,13 @@ internal sealed partial class MineWorld
 
     /// <summary>手动回收与搬运投递共用的入账位置。</summary>
     private Vector2 Basket => new Vector2(CartX, 36f);
+
+    private const int CartCapacity = 7;
+    private readonly int[] cartTiers = new int[CartCapacity];
+    private readonly double[] cartArrivals = new double[CartCapacity];
+
+    /// <summary>本局最近入车的七块矿，最新的在前，空位为零。已结算的矿不再计入库存。</summary>
+    internal ReadOnlySpan<int> CartTiers => cartTiers;
 
     /// <summary>前景结构变化或可见矿块开始淡出时通知显示层重新采样。</summary>
     internal int GroundRevision { get; private set; }
@@ -329,7 +337,7 @@ internal sealed partial class MineWorld
         if (Width != width || Height != height) Layout(width, height, SizeMultiplier);
     }
 
-    /// <summary>保持攀附边、工作点和动作相位，按新尺寸定位。地面搬运工不随倍率水平平移。</summary>
+    /// <summary>保持攀附边、工作点和动作相位。拖放中的工人保留离地高度比例，不吸附到墙面或地面。</summary>
     private void Layout(float width, float height, float multiplier)
     {
         float oldTop = Top, oldBody = WorkerHeight;
@@ -348,6 +356,12 @@ internal sealed partial class MineWorld
                 continue;
             }
             Vector2 p = Vector2.Scale(w.Position, new Vector2(sx, sy));
+            if (w.InAir || w.FallStunned)
+            {
+                p.y = Floor + (w.Position.y - Floor) * sy;
+                w.Position = ClampAirPosition(p);
+                continue;
+            }
             if (w.Porter || w.Position.y == Floor) p.y = Floor;
             else if (w.Position.y >= oldTop)
             {
@@ -424,7 +438,6 @@ internal sealed partial class MineWorld
     {
         float speed = game.Current(Talent.Speed);
         float cadence = game.Current(Talent.Dig) / 60f;
-        int capacity = game.Current(Talent.Glove);
         double end = groundTime + seconds;
         while (seconds > 0)
         {
@@ -444,7 +457,7 @@ internal sealed partial class MineWorld
                 }
                 float work = WorkTime(w, step);
                 if (work <= 0) continue;
-                if (w.Porter) MovePorter(w, speed, work, capacity);
+                if (w.Porter) MovePorter(w, speed, work);
                 else MoveMiner(w, speed, cadence, work);
             }
         }
@@ -481,38 +494,59 @@ internal sealed partial class MineWorld
         }
     }
 
-    /// <summary>依次检查休息工人、空中矿、附近地面矿和贴边矿脉。中间空白区允许桌面穿透。</summary>
+    /// <summary>即时点击和延后确认的短按共用同一套目标优先级。</summary>
     internal bool Pointer(Vector2 point, bool press)
     {
-        if (WakeAt(point, press)) return true;
+        var target = TapAt(point);
+        if (press) Tap(target, point);
+        return target != default;
+    }
+
+    /// <summary>一次只选择一个短按目标，休息工人优先于矿块和矿脉。</summary>
+    private (Worker sleeper, Chunk chunk, Vein vein) TapAt(Vector2 point)
+    {
+        var sleeper = WorkerAt(point, true);
+        if (sleeper != null) return (sleeper, null, null);
+        var (chunk, vein) = PickMineral(point);
+        return (null, chunk, vein);
+    }
+
+    /// <summary>短按只作用于原目标。工人仍在打盹才唤醒并提示，移动中的矿块只要仍可取就响应。</summary>
+    private void Tap((Worker sleeper, Chunk chunk, Vein vein) target, Vector2 point)
+    {
+        if (target.sleeper is { Resting: true } sleeper)
+        {
+            Resume(sleeper);
+            ++sleeper.WakeRevision;
+        }
+        else if (target.chunk is { Index: >= 0, Fading: false, State: not Travel.Flying }) Collect(target.chunk);
+        else if (target.vein != null && target.vein.Contains(point)) Strike(target.vein, 1);
+    }
+
+    /// <summary>按空中矿、附近地面矿和贴边矿脉的顺序返回悬停或按下时的目标。</summary>
+    private (Chunk chunk, Vein vein) PickMineral(Vector2 point)
+    {
         float radius = PickupRadius;
         for (int i = Airborne.Count - 1; i >= 0; --i)
         {
             var c = Airborne[i];
             if (c.State == Travel.Flying || (point - c.Position).sqrMagnitude > radius * radius) continue;
-            if (press) Collect(c);
-            return true;
+            return (c, null);
         }
         if (placedCount > Airborne.Count && Mathf.Abs(point.y - GroundY) <= radius)
         {
             var hit = GroundHit(point, radius);
-            if (hit != null)
-            {
-                if (press) Collect(hit);
-                return true;
-            }
+            if (hit != null) return (hit, null);
         }
         // 覆盖冒出峰值及像素坐标舍入，三边附近仍以每块矿脉实际的 Contains 为准。
         float reach = 2f * OreInset * EmergePeak + 0.01f;
-        if (point.x > reach && point.x < Width - reach && point.y < Height - reach) return false;
+        if (point.x > reach && point.x < Width - reach && point.y < Height - reach) return default;
         for (int i = Veins.Count - 1; i >= 0; --i)
         {
             var vein = Veins[i];
-            if (!vein.Contains(point)) continue;
-            if (press) Strike(vein, 1);
-            return true;
+            if (vein.Contains(point)) return (null, vein);
         }
-        return false;
+        return default;
     }
 
     /// <summary>倒序命中可拾取前景。精确图元优先，半径容错取最前一块，已预订矿仍可手捡。</summary>
@@ -570,12 +604,7 @@ internal sealed partial class MineWorld
             AnimateVein(vein);
             return false;
         }
-        if (vein.Owner != null)
-        {
-            vein.Owner.Target = null;
-            vein.Owner.Swing = 0;
-            vein.Owner = null;
-        }
+        if (vein.Owner != null) ReleaseVein(vein.Owner);
         int drops = game.Current(Talent.Drop);
         for (int i = 0; i < drops; ++i)
         {
@@ -593,11 +622,7 @@ internal sealed partial class MineWorld
                 x = vein.Side < 0 ? distance : FreeWidth - distance;
                 speedY = 110f + 215f * (float)random.NextDouble();
             }
-            float fall = origin.y - GroundY;
-            float time = (speedY + Mathf.Sqrt(speedY * speedY + 3560f * fall)) / 1780f;
-            var chunk = Launch(origin, vein.Tier, Travel.Falling, time, 890f * time * time);
-            chunk.Lane = x / FreeWidth;
-            Claim(chunk);
+            DropChunk(origin, vein.Tier, x, speedY);
         }
         Place(vein);
         return true;
@@ -605,6 +630,16 @@ internal sealed partial class MineWorld
     #endregion
 
     #region 散矿布局与运动
+
+    /// <summary>破矿或手持矿脱手时逐块登记落点，沿重力轨迹下落，弹跳结束后统一开始新的地面寿命。</summary>
+    private void DropChunk(Vector2 origin, int tier, float offset, float speedY)
+    {
+        float fall = origin.y - GroundY;
+        float time = (speedY + Mathf.Sqrt(speedY * speedY + 2f * Gravity * fall)) / Gravity;
+        var chunk = Launch(origin, tier, Travel.Falling, time, 0.5f * Gravity * time * time);
+        chunk.Lane = offset / FreeWidth;
+        Claim(chunk);
+    }
 
     /// <summary>先裁剪可落地区间再随机抽取，防止越界样本集中吸附在边缘。</summary>
     private float RandomNear(float center, float radius)
@@ -747,7 +782,22 @@ internal sealed partial class MineWorld
         return c;
     }
 
-    /// <summary>下落途中改变尺寸时由当前位置继续飞向新落点。仅下降穿过帽顶时判定命中，回抛追踪车斗。</summary>
+    /// <summary>按抵达时间保留最近七块。同一子步倒序处理，完全同时抵达时后加入空中列表的排在前面。</summary>
+    private void RecordDelivery(int tier, double arrival)
+    {
+        int slot = cartTiers.Length - 1;
+        if (arrival <= cartArrivals[slot]) return;
+        while (slot > 0 && arrival > cartArrivals[slot - 1])
+        {
+            cartArrivals[slot] = cartArrivals[slot - 1];
+            cartTiers[slot] = cartTiers[slot - 1];
+            --slot;
+        }
+        cartArrivals[slot] = arrival;
+        cartTiers[slot] = tier;
+    }
+
+    /// <summary>下落时追踪落点并检查撞击，回抛时追踪车斗。抵达后逐块记下矿级，合并本步收入。</summary>
     private void MoveChunks(float dt)
     {
         long delivery = 0;
@@ -787,6 +837,7 @@ internal sealed partial class MineWorld
             if (thrown)
             {
                 c.Current = Basket;
+                RecordDelivery(c.Tier, groundTime - (c.Time - c.Duration));
                 delivery += game.OreValue(c.Tier);
                 RemoveChunk(c);
             }

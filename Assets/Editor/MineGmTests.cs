@@ -1,13 +1,19 @@
 using System;
+using UnityEngine;
 
 /// <summary>在规则测试加载的成长表上验证开发指令。只使用内存进度，不接触玩家存档。</summary>
 internal static class MineGmTests
 {
     #region 开发包指令回归
-    /// <summary>检查加钱、满编、成就和扩容时保留本局散矿，重开只继承经营进度。</summary>
+    /// <summary>检查加钱、满编、成就、全员穿戴以及重开时保留经营进度和外观。</summary>
     internal static void Verify()
     {
-        var save = new MineSaveBean { gold = 8, sizeMultiplier = 1.25f, cartPosition = 0.25f };
+        var save = new MineSaveBean
+        {
+            gold = 8, sizeMultiplier = 1.25f, cartPosition = 0.25f,
+            minerOutfits = new MineSaveBean.Outfit[] { new() { level = 1, skin = 2 } }
+        };
+        Color32 legacy = new(225, 157, 96, 255), white = new(255, 255, 255, 255);
         var game = new MineGame(save);
         var world = new MineWorld(game, save, 1280, 720, 47);
         world.PlaceGroundForTest(1, 0.8f * world.Width);
@@ -39,6 +45,9 @@ internal static class MineGmTests
             "单独满编重复生效或改变其他进度");
         Check(world.Workers.Count == game.Miners + game.Porters && world.Workers[0] == first,
             "满编重新创建原有员工或员工数量不符");
+        Check(!game.ShopOpen && !game.SkinUnlocked && game.SkinColor(false, 0).Equals(legacy) &&
+            game.SkinColor(false, 1).Equals(white) &&
+            game.EquipmentLevel(true, game.Porters - 1) == 1, "满编改写了原有肤色或给新员工赠送了高级装备");
         game.GmApply(GmPreset.Achievements);
         game.GmApply(GmPreset.Achievements);
         Check(awards == game.AchievementCount && commits == 4 && game.Level(Talent.Veins) == 1 &&
@@ -53,6 +62,14 @@ internal static class MineGmTests
         var reopened = new MineWorld(restored, save, 1280, 720, 48);
         Check(restored.GmCompleted(GmPreset.MaxAll) && reopened.StockCount == 0 && restored.Gold == long.MaxValue,
             "重开后开发指令进度丢失或残留局内矿块");
+        Check(restored.ShopOpen && restored.SkinUnlocked && restored.SkinColor(false, 0).Equals(legacy) &&
+            restored.SetSkin(false, 0, white) && restored.GmCompleted(GmPreset.MaxAll) && reopened.Workers.TrueForAll(w =>
+            restored.EquipmentLevel(w.Porter, w.Index) == restored.MaxLevel(w.Porter ? Talent.Glove : Talent.Pick)),
+            "一键最强后商店未开放、肤色改变或装备未穿戴");
+        Check(restored.Equip(true, 0, 1) && !restored.GmCompleted(GmPreset.MaxAll), "换回基础装备后仍判为最强");
+        restored.GmApply(GmPreset.MaxAll);
+        Check(restored.GmCompleted(GmPreset.MaxAll) && restored.Owned(true, restored.MaxLevel(Talent.Glove)) == restored.Porters,
+            "重新应用最强未补回手套或重复增加库存");
 
         var fresh = new MineSaveBean();
         var instant = new MineGame(fresh);

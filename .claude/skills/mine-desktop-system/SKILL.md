@@ -1,6 +1,6 @@
 ---
 name: mine-desktop-system
-description: 修改 Windows 多屏切换、屏幕偏好、热插拔、透明窗口、置顶、鼠标穿透、工作区、矿场输入命中及固定目标帧率时使用。
+description: 修改 Windows 多屏切换、屏幕偏好、热插拔、MSAA 抗锯齿、色键透明与前景发白、置顶、鼠标穿透、工作区、矿场输入命中及固定目标帧率时使用。
 watched_files:
   - Assets/Scripts/Mining/DesktopOverlay.cs
   - Assets/Scripts/Mining/DesktopDisplays.cs
@@ -24,20 +24,35 @@ watched_files:
 
 ## 修改步骤
 
-1. `DesktopOverlay.Open` 只在 Windows 独立版调整本进程窗口。等待窗口建立，核对进程和显示器工作区，保存样式与边界，按纯黑色键透明并置顶，失败时复原。
+1. `DesktopOverlay.Open` 只在 Windows 独立版调整本进程窗口。等待窗口建立，核对进程和显示器工作区，保存样式与边界，启用纯黑色键后置顶。放置或色键失败时复原。
 2. `ScreenMine.Resize` 将画布缩放、正交相机和矿场宽高一起更新，逻辑坐标以左下角为原点。`Pointer` 将桌面指针换算为客户区坐标。
-3. 启动阶段由当前可见的选档页或确认页拦截点击，切换后不保留上一页的命中范围。`Interactive` 根据按下、研究图拖动、`MineHud.HitTest` 和 `MineWorld.Pointer(point, false)` 控制穿透。`BindInput` 使用框架 Click、Point、ScrollWheel、ESC，实际按下在 `OnPick` 中派发一次。
-4. 保持 `Dispose` 恢复窗口。调整呈现设置时核对 Windows 窗口模式、后台运行和 D3D11，避免界面出现会被色键滤掉的纯黑色块。
+3. 启动阶段由当前可见的选档页或确认页拦截点击，切换后不保留上一页的命中范围。`Interactive` 根据按下、研究图拖动、`MineHud.HitTest` 和 `MineWorld.HitTest` 控制穿透。矿场命中包含可拖动的工人和可点的矿物。
+4. 保持 `Dispose` 恢复窗口。调整呈现设置时核对 Windows 窗口模式、后台运行和 D3D11，避免界面出现会被色键滤掉的纯黑色块。个人调色可存纯黑。`WorkerRig.DisplaySkin` 仅对模型和色样提亮近黑色，通道数字和存档不改写。
+
+## 工人长按
+
+- `BindInput` 复用框架 Click、RightClick、Point、ScrollWheel、ESC。`Click.performed` 进入 `OnPick`，先排除 HUD，再把按下位置传入 `MineWorld.Press`。仅 `HasPress` 成立时，在 `Update` 中按当前指针位置调用 `Hold`。按下、跟随、松开均以屏幕坐标除以 `canvas.scaleFactor`。
+- `Click.canceled` 进入 `OnRelease`，用松手事件的位置和时间完成 `Release`。即便低帧率下两次事件同帧派发，按住时长也按事件时间差计算。失焦、设备重置、挂起、停用时调用 `CancelPress`，丢弃待定短按并放下已拖起的工人。
+
+- `RightClick.performed` 调用 `OnInspect`。排除 HUD、研究拖动和已按下的员工后，`Inspect` 仅查看已离开等待队列的人，保留工作和停工状态。`WorkerInspected` 打开装备页，`WorkerDragged` 跟随最后一次位置。`MineHud.HitTest` 仍以当前可见页的实际范围拦截。检查按住时和 `ESC` 关闭后是否正确穿透。
 
 ## 本机目标帧率
 
 - `ScreenMine.Awake` 调用 `InitializeFrameRate`。运行时保存原始垂直同步和目标帧率，关闭垂直同步，并从 `PlayerPrefs` 的 `ScreenMiner.FrameRate` 读取目标。缺失或无效时使用 60 帧。编辑器只有进入 Play 后才应用。
 - 设置页按只读列表 `DesktopOverlay.FrameRates` 展示 15、20、30、45、60、120 六档。`ScreenMine.ChangeFrameRate` 调用 `SetFrameRate`，变更时立即更新 `Application.targetFrameRate` 并保存偏好。重建 HUD 时按 `FrameRate` 回填。切换进度、失焦和挂机均保留玩家的选择。
-- 帧率设置不依赖窗口句柄。透明模式失败只调用 `RestoreWindow`。离开场景时由 `Dispose` 恢复进入前的帧率与垂直同步，保留下次启动用的本机偏好。
+- 帧率设置不依赖窗口句柄或透明模式。离开场景时由 `Dispose` 恢复进入前的帧率与垂直同步，保留下次启动用的本机偏好。
+
+## 抗锯齿与桌面合成
+
+- `InitializeAntiAliasing` 读取本机 `ScreenMiner.MSAA`。合法值为 1、2、4、8，1 表示关闭，也是默认值。`ProbeAntiAliasing` 核对当前 URP 渲染器、LDR 颜色和深度模板与硬件解析能力。`ResolveAntiAliasing` 限制最高档位。仅在玩家主动切换成功后写偏好。
+- `ApplyAntiAliasing` 配对设置相机 `allowMSAA` 和临时 URP 副本的 `msaaSampleCount`。开启后换倍率复用同一副本，关闭或退出时由 `ReleasePipeline` 还原质量覆盖并释放副本。保持相机 HDR、后处理关闭，编辑器保留普通背景。
+- Windows 独立版使用窗口模式、D3D11、禁用 Flip Model。所有采样档位都用 `ColorKeyBackground` 不透明黑底配合 `SetLayeredWindowAttributes` 的纯黑色键。切换档位不改清屏色或窗口样式。此前切到 DWM 扩展玻璃区域后，实测不透明 UI 和角色的 RGB 叠加了桌面底色。不要靠调暗素材补偿。色键只支持透明或不透明，浅色桌面上外轮廓可能稍深。
+- `ApplyWindowStyle` 保持分层，只在空白处增加穿透标志，读回核对。穿透切换失败则恢复普通窗口和预览背景，保留抗锯齿。带 `-screenminer-reset-msaa` 启动一次可清除本机抗锯齿偏好，其他设置不变。
 
 ## 研究地图输入
 
 - `BindInput` 将 `InputActionUIEnum.ScrollWheel` 绑定至 `InputSystemUIInputModule.scrollWheel`，`OnDestroy` 释放引用。滚轮仅在研究视口内交给 `MineResearchMap.OnScroll`。
+- 切屏后将[自定义研究树](../mine-talent-system/SKILL.md)的远端节点移入视口，核对按钮命中与显示位置一致，裁剪区外的连线不参与 `HitTest`。
 - `ResearchDragging` 期间维持交互，释放或失焦后重新按位置测试穿透。验证节点和空白都能拖动，拖动结束不能购买或移动矿车。
 
 ## 动态大小与成就
@@ -48,9 +63,10 @@ watched_files:
 
 ## 验证
 
-- 编辑器检查缩放后矿点和按钮对齐。空白处、透明边缘与只读计数器应允许桌面交互。箭头无论展开或收起都单独命中，车身以 `AdvanceCart` 更新后的矩形为准。出洞、矿块回抛途中切屏应保持相位，车斗继续接收货物。密集散矿跨屏重排后，复查矿车两侧的悬停与点击命中都和前景矿块一致。
+- 编辑器检查缩放后矿点和按钮对齐。空白处、透明边缘与只读计数器应允许桌面交互。箭头无论展开或收起都单独命中，车身在 `AdvanceCart` 更新后的矩形内按精灵透明度判断。检查空车上方可穿透，收货后可从新增矿石上拖车。出洞、矿块回抛途中切屏应保持相位，车斗继续接收货物。密集散矿跨屏重排后，复查矿车两侧的悬停与点击命中都和前景矿块一致。
 - 执行 `MineRulesTests.Run()` 验证选屏顺序、断开回退与切屏后的矿块拾取。Windows 编辑器可只读枚举，真实窗口迁移由用户在独立版手动检查。
-- [MineRenderTests.Run()](../../../Assets/Editor/MineRenderTests.cs) 只校验六档顺序、默认值和非法偏好回退。开发版切换档位后对照性能行的 FPS，检查切屏、切档及重启后设置页选中值，实际帧率受设备负载和系统调度影响。
+- [MineRenderTests.Run()](../../../Assets/Editor/MineRenderTests.cs) 校验帧率和抗锯齿档位、非法输入回退、离屏斜边的半覆盖像素和黑底上装备及 UI 的颜色。用 [MineResearchTests.Run()](../../../Assets/Editor/MineResearchTests.cs) 检查设置页回填与点击。开发版切换档位后对照性能行的 FPS，检查切屏、切档及重启后选中值。
+- 用户在 Windows 独立版对照白色、深色和多色桌面，切换关、2×、4×、8×、关，确认设置面板和角色实色区域不随桌面变亮，检查帽檐和身体轮廓、空白穿透、矿车交互和跨屏移动。编辑态离屏测试不覆盖桌面合成。
 - 请用户在独立版手动核对任务栏可见、拖动不丢失、失焦后重新点中与退出恢复。
 
 配套流程见 [mine-cart-system](../mine-cart-system/SKILL.md)、[mine-session-system](../mine-session-system/SKILL.md)、[mine-ore-system](../mine-ore-system/SKILL.md)。按 [项目规范](../../../CLAUDE.md) 核对关注文件和用户手动 Play 项目。

@@ -3,10 +3,11 @@ using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
 
-/// <summary>角色动作。出洞、翻滚、起身分段，侧墙区分上爬与下爬，开采相位到达 1 时镐喙击中矿脉。</summary>
+/// <summary>角色动作。拖拽和自由下落按秒计时，其他动作按相位采样，开采相位到达 1 时镐喙击中矿脉。</summary>
 public enum WorkerPose
 {
-    Idle, Walk, WallClimb, CeilingClimb, WallMine, CeilingMine, Carry, Throw, Eject, Roll, Rise, WallDescend, WallReturn
+    Idle, Walk, WallClimb, CeilingClimb, WallMine, CeilingMine, Carry, Throw, Eject, Roll, Rise, WallDescend, WallReturn,
+    Drag, Fall
 }
 
 /// <summary>以原 Worker 的 Idle / Move 为底层，按实际移动或工作进度覆盖骨骼。</summary>
@@ -21,7 +22,7 @@ public sealed partial class WorkerRig : MonoBehaviour
     // 侧墙和顶边到脚底的距离与身高同倍率变化，局部握点只取不随设置改变的比例。
     private const float ClimbOffset = Height * (MineWorld.Wall / MineWorld.Body - MineWorld.WallReach);
     // 侧挖时靠矿沿借力，保持寻路根节点和矿点坐标不动。
-    internal const float MineOffset = Height * 0.24f;
+    internal const float MineOffset = Height * MineWorld.MineReach;
     private const float TetherHeight = Height * MineWorld.Ceiling / MineWorld.Body - 0.035f;
     private static readonly int Moving = Animator.StringToHash("IsMoving");
     private static readonly int Expression = Shader.PropertyToID("_Expression");
@@ -125,6 +126,30 @@ public sealed partial class WorkerRig : MonoBehaviour
     }
     #endregion
 
+    #region 个人肤色
+    private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
+    private Color32 skinColor = new(255, 255, 255, 255);
+
+    /// <summary>仅显示时略微提亮近黑色，避免阴影落入桌面的纯黑透明色键。保留 RGB 通道间的差值。</summary>
+    internal static Color32 DisplaySkin(Color32 rgb)
+    {
+        int lift = Mathf.Max(0, 16 - Mathf.Max(rgb.r, Mathf.Max(rgb.g, rgb.b)));
+        return new Color32((byte)(rgb.r + lift), (byte)(rgb.g + lift), (byte)(rgb.b + lift), 255);
+    }
+
+    /// <summary>个人 RGB 变化时同时更新本人的普通与停工表情属性块，不受骨骼采样节拍影响。</summary>
+    internal void SetSkin(Color32 rgb)
+    {
+        if (skinColor.r == rgb.r && skinColor.g == rgb.g && skinColor.b == rgb.b) return;
+        if (face == null) Bind();
+        skinColor = rgb;
+        Color color = DisplaySkin(rgb);
+        face.SetColor(BaseColor, color);
+        pauseFace?.SetColor(BaseColor, color);
+        body.SetPropertyBlock(paused ? pauseFace : face);
+    }
+    #endregion
+
     #region 分组动画
     /// <summary>同一矿场、同一奇偶序号的工人共用一次求值。采样时钟和关键帧仍由各人决定。</summary>
     internal sealed class AnimationGroup
@@ -191,11 +216,12 @@ public sealed partial class WorkerRig : MonoBehaviour
     #endregion
 
     #region 动作采样
-    /// <summary>根位移与侧墙攀爬逐帧跟随世界，按全员工序号由前向后分层。其余动作按 30 Hz 采样，关键帧立即显示。</summary>
+    /// <summary>根位移与侧墙攀爬逐帧跟随世界，拖起时临时置前。其余动作按 30 Hz 采样，点醒等关键帧立即显示。</summary>
     internal void Present(MineWorld.Worker worker, int index, int equipmentLevel, float dt, bool resized)
     {
         bool first = !positioned;
-        Vector3 position = new(worker.Position.x * 0.01f, worker.Position.y * 0.01f, index * DepthStep);
+        int layer = worker.Pose == WorkerPose.Drag ? -1 : index;
+        Vector3 position = new(worker.Position.x * 0.01f, worker.Position.y * 0.01f, layer * DepthStep);
         bool climbing = SideClimb(worker.Pose) && !worker.Resting;
         // 高速时一帧可能跨过整轮换手，收镐按实际路程推进，缩放重排不计入行程。
         float climbCycles = climbing && (pose == WorkerPose.WallMine || transfer < 1f) && !resized
@@ -213,36 +239,38 @@ public sealed partial class WorkerRig : MonoBehaviour
         sampleDelta += dt;
         bool due = sampleClock >= PoseInterval;
         if (due) sampleClock %= PoseInterval;
-        if (!first && !due && !resized && !climbing && graph.IsValid() && !NeedsPose(worker, equipmentLevel)) return;
+        bool woke = wakeRevision != worker.WakeRevision;
+        if (!first && !due && !resized && !climbing && !woke && graph.IsValid() && !NeedsPose(worker, equipmentLevel)) return;
 
+        wakeRevision = worker.WakeRevision;
         ApplyPose(worker.Pose, worker.Facing, worker.Phase, equipmentLevel, worker.Cargo,
-            worker.Resting, worker.Stunned, worker.PauseTime, sampleDelta, climbCycles);
+            worker.Resting, worker.Stunned, worker.PauseTime, worker.FallStunned, sampleDelta, climbCycles, woke);
         sampleDelta = 0f;
     }
 
-    /// <summary>动作或朝向切换、换装、货物离手、停工变化、再次受击和落镐帧都不能等到下一次采样。</summary>
+    /// <summary>动作或朝向切换、换装、货物离手、停工变化、眩晕来源改变、再次受击和落镐帧都不能等到下一次采样。</summary>
     private bool NeedsPose(MineWorld.Worker worker, int equipmentLevel) =>
         pose != worker.Pose || facing != worker.Facing || cargo != worker.Cargo || level != equipmentLevel ||
-        paused != (worker.Resting || worker.Stunned) || dizzy != worker.Stunned || worker.PauseTime < elapsed ||
+        paused != (worker.Resting || worker.Stunned) || dizzy != worker.Stunned || fallStunned != worker.FallStunned ||
+        worker.PauseTime < elapsed ||
         phase < 1f && (worker.Phase >= 1f ||
             (pose is WorkerPose.WallMine or WorkerPose.CeilingMine) && worker.Phase < phase);
 
-    /// <summary>立即显示给定姿势，编辑态预览每次调用都完整更新。正等级为镐，负等级为手套。</summary>
+    /// <summary>立即预览给定姿势，可单独指定摔落眩晕。正等级为镐，负等级为手套。</summary>
     public void Pose(WorkerPose pose, int facing, float phase, int equipmentLevel, int cargoTier,
-        bool resting = false, bool stunned = false, float pauseTime = 0)
+        bool resting = false, bool stunned = false, float pauseTime = 0, bool fallStunned = false)
     {
-        ApplyPose(pose, facing, phase, equipmentLevel, cargoTier, resting, stunned, pauseTime,
+        ApplyPose(pose, facing, phase, equipmentLevel, cargoTier, resting, stunned, pauseTime, fallStunned,
             Application.isPlaying ? Time.deltaTime : 0f);
         if (pending) group.Flush();
     }
 
-    /// <summary>按采样间隔推进控制器，侧攀由实际行程驱动全身关节，装备与标记同步更新。</summary>
+    /// <summary>按采样间隔推进控制器和点醒提示，拖拽和下落保留完整秒数，进出顶边时同步开关双绳。</summary>
     private void ApplyPose(WorkerPose pose, int facing, float phase, int equipmentLevel, int cargoTier,
-        bool resting, bool stunned, float pauseTime, float dt, float climbCycles = -1f)
+        bool resting, bool stunned, float pauseTime, bool fromFall, float dt, float climbCycles = -1f, bool woke = false)
     {
         if (face == null) Bind();
-        bool arriving = Arriving(pose);
-        if (arriving) cargoTier = 0;
+        bool wasUnarmed = Unarmed;
         bool changed = SetPause(resting, stunned, pauseTime);
         bool moving = !paused && (pose == WorkerPose.Walk || pose == WorkerPose.Carry);
         bool transition = this.pose != pose || changed;
@@ -262,26 +290,37 @@ public sealed partial class WorkerRig : MonoBehaviour
         }
         if (transition)
         {
+            // 独立预览没有控制器，放下或复工时用起身末帧复位手脚。
+            if (!graph.IsValid() && !paused && (changed || Airborne))
+            {
+                Body(0.478f, 0, 0, 0, 0, 0);
+                left.Fold(0, 0);
+                right.Fold(0, 0);
+            }
             face.SetFloat(Expression, pose switch
             {
                 WorkerPose.Idle or WorkerPose.Walk => 0,
                 WorkerPose.Throw or WorkerPose.Rise => 1,
-                WorkerPose.Eject or WorkerPose.Roll => 3,
+                WorkerPose.Eject or WorkerPose.Roll or WorkerPose.Fall => 3,
                 _ => 2
             });
             if (!paused) body.SetPropertyBlock(face);
         }
-        if (level != equipmentLevel || arriving != Arriving(this.pose))
-            ChangeTools(equipmentLevel, arriving);
-        if (this.pose != pose)
+        bool ceiling = OnCeiling(pose);
+        if (OnCeiling(this.pose) != ceiling)
         {
-            SetRope(ref nearRope, pose == WorkerPose.CeilingClimb);
-            SetRope(ref farRope, pose is WorkerPose.CeilingClimb or WorkerPose.CeilingMine);
+            SetRope(ref nearRope, ceiling);
+            SetRope(ref farRope, ceiling);
         }
         UpdateTransfer(pose, facing, phase, climbCycles);
         this.pose = pose;
+        if (woke || wakeLeft > 0f) SetWakeMark(woke, dt);
         this.facing = facing < 0 ? -1 : 1;
-        this.phase = Mathf.Clamp01(phase);
+        this.phase = Airborne ? phase : Mathf.Clamp01(phase);
+        fallStunned = stunned && fromFall;
+        if (level != equipmentLevel || wasUnarmed != Unarmed)
+            ChangeTools(equipmentLevel, Unarmed);
+        if (Unarmed) cargoTier = 0;
         if (cargo != cargoTier)
         {
             cargo = cargoTier;
@@ -295,20 +334,23 @@ public sealed partial class WorkerRig : MonoBehaviour
         if (!pending) ApplyJoints(dt);
     }
 
-    /// <summary>在头骨上固定职业帽，入场完成时再按最新等级穿戴工具。</summary>
-    private void ChangeTools(int value, bool arriving)
+    /// <summary>出洞、被拖起、自由下落与摔晕时只保留职业帽，复工时按个人选择穿戴工具。</summary>
+    private bool Unarmed => Arriving(pose) || Airborne || fallStunned;
+
+    /// <summary>在头骨上固定职业帽，按当前动作和个人装备等级显隐矿镐与手套。</summary>
+    private void ChangeTools(int value, bool unarmed)
     {
         if (level == 0 || (level > 0) != (value > 0))
             hat = WorkerGear.Equip(head, hat, value > 0 ? WorkerGear.Kind.Helmet : WorkerGear.Kind.Cap);
         level = value;
-        bool hasPick = !arriving && level > 0;
+        bool hasPick = !unarmed && level > 0;
         if (hasPick) pick = WorkerGear.Equip(transform, pick, WorkerGear.Kind.Pick, level);
         if (pick) pick.gameObject.SetActive(hasPick);
-        left.Glove(arriving ? 0 : -level);
-        right.Glove(arriving ? 0 : -level);
+        left.Glove(unarmed ? 0 : -level);
+        right.Glove(unarmed ? 0 : -level);
     }
 
-    /// <summary>侧墙的位移与关节共用动作相位，回墙后才叠加休息。地面待机和步行保留原动画。</summary>
+    /// <summary>侧墙位移与关节共用相位，头顶标记与顶边双绳跟随采样后的骨骼。拖起时立即脱离攀附位置。</summary>
     private void ApplyJoints(float dt)
     {
         if (level == 0) return;
@@ -318,14 +360,14 @@ public sealed partial class WorkerRig : MonoBehaviour
             return;
         }
         bool onWall = SideClimb(pose) || pose is WorkerPose.WallMine or WorkerPose.WallReturn;
-        bool ceiling = pose == WorkerPose.CeilingClimb || pose == WorkerPose.CeilingMine;
+        bool ceiling = OnCeiling(pose);
         if (onWall)
         {
             wallFrame = pose == WorkerPose.WallMine ? WallMine() : WallClimb();
             if (transfer < 1f) wallFrame = ShiftWall(wallFrame);
             if (paused) wallFrame = RestWall(wallFrame);
         }
-        float yaw = -facing * (onWall ? wallFrame.Look.x : ceiling ? 57 : paused ? 25 : pose == WorkerPose.Idle ? 32 : 62);
+        float yaw = -facing * (onWall ? wallFrame.Look.x : ceiling ? 57 : paused || Airborne ? 25 : pose == WorkerPose.Idle ? 32 : 62);
         if (lastYaw != yaw)
         {
             lastYaw = yaw;
@@ -334,17 +376,25 @@ public sealed partial class WorkerRig : MonoBehaviour
         }
         // 转角、地面眩晕恢复时沿屏幕横轴收回，侧攀与侧挖之间的蹬踏由 ShiftWall 直接控制。
         float target = onWall ? facing * wallFrame.Offset : paused && level < 0 ? pauseInset : 0;
-        poseOffset = Application.isPlaying && transfer >= 1f && !(paused && onWall)
+        poseOffset = Application.isPlaying && !Airborne && transfer >= 1f && !(paused && onWall)
             ? Mathf.MoveTowards(poseOffset, target, ClimbOffset * dt / 0.14f)
             : target;
         Vector3 offset = poseOffset == 0f ? Vector3.zero : Quaternion.Inverse(rootRotation) * (Vector3.right * poseOffset);
         if (!rig.localPosition.Equals(offset)) rig.localPosition = offset;
         Limb near = facing > 0 ? right : left;
         Limb far = facing > 0 ? left : right;
-        if (paused && !onWall && !ceiling)
+        if (fallStunned)
+            StaggerAfterFall();
+        else if (paused && !onWall && !ceiling)
             PauseGround();
         else switch (pose)
         {
+            case WorkerPose.Drag:
+                Struggle(near, far);
+                break;
+            case WorkerPose.Fall:
+                FreeFall(near, far);
+                break;
             case WorkerPose.WallClimb:
             case WorkerPose.WallDescend:
             case WorkerPose.WallReturn:
@@ -358,6 +408,7 @@ public sealed partial class WorkerRig : MonoBehaviour
             case WorkerPose.CeilingMine:
                 if (paused) RestCeiling(near, far);
                 else CeilingMine(near, far);
+                far.Arm(76, 126, 2, -20); // 远手放低扶绳，收镐时保持姿势。
                 break;
             case WorkerPose.Carry:
             case WorkerPose.Throw:
@@ -368,15 +419,39 @@ public sealed partial class WorkerRig : MonoBehaviour
                 break;
         }
         if (paused) UpdatePauseMarks();
-        if (!ceiling) return;
-        float scale = transform.lossyScale.y;
-        if (scale <= Mathf.Epsilon) return;
-        bool climbing = pose == WorkerPose.CeilingClimb;
-        Vector3 anchor = transform.position + Vector3.up * (TetherHeight * scale);
-        float reach = climbing ? 0.48f + Mathf.Sin(phase * Mathf.PI * 2) * 0.29f : 1.24f;
-        Vector3 gripOffset = Vector3.right * (facing * reach * scale);
-        if (climbing) Tether(nearRope, near.grip.position, anchor - gripOffset, scale);
-        Tether(farRope, far.grip.position, anchor + gripOffset, scale);
+        else if (wakeLeft > 0f) UpdateWakeMark();
+        if (ceiling) ApplyRopes(near, far);
+    }
+    #endregion
+
+    #region 鼠标拖拽与自由下落
+    /// <summary>拖起和松手后的空中动作使用世界层的秒数与脚底位置。</summary>
+    private bool Airborne => pose is WorkerPose.Drag or WorkerPose.Fall;
+
+    /// <summary>头部靠近悬吊点，髋部反向摆动，双手轮流向上抓挠，双脚以更快节奏交替踢蹬。</summary>
+    private void Struggle(Limb near, Limb far)
+    {
+        float swing = Mathf.Sin(phase * 9f);
+        float reach = Mathf.Sin(phase * 15f + 0.6f);
+        float kick = Mathf.Sin(phase * 19f);
+        Body(0.51f + 0.025f * Mathf.Abs(kick), 0, -8 + 5 * reach, 21 + 6 * reach, 16 * swing, 25 + 16 * swing);
+        hips.localPosition += Vector3.right * (facing * 0.13f * swing);
+        near.Arm(53 + 67 * reach, 103 + 67 * reach, 44 + 15 * reach, 23);
+        far.Arm(53 - 67 * reach, 103 - 67 * reach, 44 - 15 * reach, 23);
+        near.Leg(43 - 40 * kick, -19 - 50 * kick, -10 - 24 * kick);
+        far.Leg(43 + 40 * kick, -19 + 50 * kick, -10 + 24 * kick);
+    }
+
+    /// <summary>松手后仰身闭眼，颈部略回收，让长帽檐露出眼睛。双臂随下坠扬起，两腿分开摆动。</summary>
+    private void FreeFall(Limb near, Limb far)
+    {
+        float lift = Ease(0, 0.13f);
+        float flutter = Mathf.Sin(phase * 16f);
+        Body(0.51f, 0, 8 + 9 * lift, -7 - 8 * lift, 5 * flutter, 22);
+        near.Arm(88 + 69 * lift + 9 * flutter, 119 + 68 * lift, 58, 28 + 10 * flutter);
+        far.Arm(88 + 69 * lift - 9 * flutter, 119 + 68 * lift, 58, 28 - 10 * flutter);
+        near.Leg(47 + 17 * flutter, -25 + 19 * flutter, -21, 24);
+        far.Leg(47 - 17 * flutter, -25 - 19 * flutter, -21, 24);
     }
     #endregion
 
@@ -444,18 +519,43 @@ public sealed partial class WorkerRig : MonoBehaviour
     #endregion
 
     #region 动作
-    /// <summary>仅在动作切换时调整挂绳数量，离开顶边后保留模型供下一次复用。</summary>
+    /// <summary>顶边横移、仰挖及仰挖后的打盹都使用双绳。</summary>
+    private static bool OnCeiling(WorkerPose pose) => pose is WorkerPose.CeilingClimb or WorkerPose.CeilingMine;
+
+    /// <summary>仅在进出顶边时切换挂绳显隐，离开后保留模型供下一次复用。</summary>
     private void SetRope(ref Transform rope, bool visible)
     {
         if (visible && !rope) rope = WorkerGear.Equip(transform, null, WorkerGear.Kind.Rope, 1);
         else if (rope && rope.gameObject.activeSelf != visible) rope.gameObject.SetActive(visible);
     }
 
-    /// <summary>用本次骨骼采样后的实际握点与顶部锚点对齐挂绳，跳过采样时两端随模型根平移。</summary>
-    private static void Tether(Transform rope, Vector3 grip, Vector3 anchor, float scale)
+    /// <summary>横移时双手交替抓索，仰挖和打盹时从固定的左右顶锚斜挂到腰部两侧。</summary>
+    private void ApplyRopes(Limb near, Limb far)
     {
-        Vector3 delta = anchor - grip;
-        rope.SetPositionAndRotation(grip, Quaternion.FromToRotation(Vector3.up, delta));
+        float scale = transform.lossyScale.y;
+        if (scale <= Mathf.Epsilon) return;
+        Vector3 anchor = transform.position + Vector3.up * (TetherHeight * scale);
+        Vector3 side = Vector3.right * (facing * scale);
+        if (pose == WorkerPose.CeilingClimb)
+        {
+            Vector3 reach = side * (0.48f + Mathf.Sin(phase * Mathf.PI * 2) * 0.29f);
+            Tether(nearRope, near.grip.position, anchor - reach, scale);
+            Tether(farRope, far.grip.position, anchor + reach, scale);
+            return;
+        }
+
+        Vector3 waist = hips.TransformPoint(0, 0.10f, 0);
+        Vector3 beltOffset = side * 0.23f;
+        Vector3 anchorOffset = side * 1.50f;
+        Tether(nearRope, waist - beltOffset, anchor - anchorOffset, scale);
+        Tether(farRope, waist + beltOffset, anchor + anchorOffset, scale);
+    }
+
+    /// <summary>将绳索两端对齐身体挂点和顶部锚点，跳过采样时两端随模型根平移。</summary>
+    private static void Tether(Transform rope, Vector3 attachment, Vector3 anchor, float scale)
+    {
+        Vector3 delta = anchor - attachment;
+        rope.SetPositionAndRotation(attachment, Quaternion.FromToRotation(Vector3.up, delta));
         rope.localScale = new Vector3(1, delta.magnitude / scale, 1);
     }
 
@@ -650,13 +750,12 @@ public sealed partial class WorkerRig : MonoBehaviour
         HoldPick(spine.TransformPoint(0, 0.055f, 0.32f), 51 + stride * 6);
     }
 
-    /// <summary>顶边保留单绳，支撑手固定，另一侧先缓慢蓄力再加速挥向上方。</summary>
+    /// <summary>腰间双绳承重，近侧手先缓慢蓄力再加速挥向上方。</summary>
     private void CeilingMine(Limb near, Limb far)
     {
         float strike = 1 - Ease(0.035f, 0.66f) + Ease(0.73f, 0.975f);
         float recoil = Mathf.Sin(Mathf.PI * Mathf.Clamp01(phase / 0.19f));
         Body(0.68f + 0.085f * strike, 0.034f, 33 - 15 * strike, 25 + 12 * strike, 5 - 7 * strike);
-        far.Arm(154, 187, 31, 9);
         near.Arm(8 + 108 * strike, 72 + 91 * strike, 24, 15);
         near.Leg(29 + 31 * strike, -47 + 24 * strike, -9);
         far.Leg(89 - 20 * strike, -7 - 30 * strike, -14);
@@ -801,10 +900,10 @@ public sealed partial class WorkerRig : MonoBehaviour
             forearm.rotation = frame * Quaternion.Euler(180 + lower, 0, -side * wrist);
         }
 
-        /// <summary>分别控制抬膝、小腿前伸以及足尖相对地面的蹬踏角。</summary>
-        internal void Leg(float upper, float lower, float toe)
+        /// <summary>分别控制抬膝、小腿前伸、足尖蹬踏和双腿外展角。</summary>
+        internal void Leg(float upper, float lower, float toe, float spread = 0)
         {
-            thigh.localRotation = Quaternion.Euler(180 + upper, 0, 0);
+            thigh.localRotation = Quaternion.Euler(180 + upper, 0, -side * spread);
             shin.localRotation = Quaternion.Euler(lower - upper, 0, 0);
             foot.localRotation = Quaternion.Euler(76 + toe - lower, 0, 0);
         }
