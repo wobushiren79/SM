@@ -14,11 +14,11 @@ watched_files:
 
 先读 [mine-loot-system](../skills/mine-loot-system/SKILL.md)，从 [MineWorld.cs](../../Assets/Scripts/Mining/MineWorld.cs) 开始定位。
 
-矿脉破碎与拖起搬运工时掉矿共用 `DropChunk`。手持矿从原手部位置下落，重新落稳时才登记完整的 60 秒寿命。预订解除不重置寿命，核对 `DragPorter`。右键查看、调整个人 RGB 和更换手套都不会让手中矿掉落。购买的装备库存随档保存，与本局散矿分开。
+矿脉破碎与拖起搬运工时掉矿共用 `DropChunk`。手持矿从原手部位置下落，重新落稳时才登记完整的 60 秒寿命。预订解除不重置寿命，核对 `DragPorter`。右键查看、调整个人 RGB 和更换手套都不会让手中矿掉落。购买的装备库存随档保存，与本局散矿分开。基地抛出的工具和帽子由 [mine-workers](mine-workers.md) 的 `Worker.Delivery` 记录，不能手捡出售，也不计入 `StockCount`。
 
 从可见矿面掉下的每块矿都有独立的连续落点，同批、跨批均可重叠。默认边长 19.2 也作为可见性与寻矿分区的宽度。`FrontAt` 按需刷新单列前景并回收本列被遮住的无主对象。`GroundHit` 只查鼠标所在列与相邻列，保持整场倒序和图元优先。`Surface` 将变动列写回绘制列表，搬运和点击提前刷新过的列也要合并。用 `CheckGroundSearch` 对照全扫。保存不影响局内库存，重开时忽略旧档矿块，未入车部分不补钱。
 
-跟踪单块矿从 `Launch` 到 `Land`、`Collect` 或 `RemoveChunk`。触地后按 `Chunk.BounceHeight` 衰减弹跳两次，落稳后才开放搬运。地面按原层级逐块保留 `GroundItem`。前景和预订矿保留 `Active`，其余背层保留落点、矿级和到期时间。落稳 60 秒后用 1 秒淡出，首帧起不可拾取或预订，完全消失时清除库存，不给金币。已预订矿保留至取走或解除预订，超时解除时从头淡出。用 `StockCount` 核对局内总量，`Chunks.Count` 只统计活跃对象。
+跟踪单块矿从 `Launch` 到 `Land`、`Collect` 或 `RemoveChunk`。触地后按 `Chunk.BounceHeight` 衰减弹跳两次，落稳后才开放搬运。地面按原层级逐块保留 `GroundItem`。前景和预订矿保留 `Active`，其余背层保留落点、矿级和到期时间。落稳 60 秒后用 1 秒淡出，首帧起不可拾取或预订，完全消失时清除库存，不给金币，也不显示入账飘字。已预订矿保留至取走或解除预订，超时解除时从头淡出。用 `StockCount` 核对局内总量，`Chunks.Count` 只统计活跃对象。
 
 点击下落、弹跳或落稳的矿块时，沿用原对象从当前位置抛向实时车斗。立即归还落点或释放搬运预订，抵达后只结算一次，并将该块矿级记入 `CartTiers`。用 `CompactStock` 和 `DenseStock` 核对密集库存的移车、缩放和前景补位，用 `RestartEmpty` 核对重开时余额不变、库存清空。
 

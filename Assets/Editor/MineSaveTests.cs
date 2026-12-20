@@ -249,6 +249,7 @@ public sealed class MineSaveTests : MineStepInfoCfg
                 "读档未正确区分本局库存、已结算金币与当前车位");
             CheckSkinMigration();
             CheckEquipment(slot);
+            CheckHats(slot);
             return bytes;
         }
         finally
@@ -279,6 +280,39 @@ public sealed class MineSaveTests : MineStepInfoCfg
         var reopened = new MineGame(save);
         for (int i = 0; i < palette.Length; ++i)
             Check(reopened.SkinColor(false, i).Equals(palette[i]), $"旧档肤色 {i} 迁移错误");
+    }
+
+    /// <summary>验证两职业共用的外观库存、预留不入档、旧档默认值和已穿戴数据的回读。</summary>
+    private static void CheckHats(MineSaveService slot)
+    {
+        var save = new MineSaveBean { gold = 100000 };
+        var game = new MineGame(save);
+        Check(game.HatStyle(true, 0) == 0 && !game.BuyHat(1) && game.HatCost(1) == 0 &&
+            game.Upgrade(Talent.Speed) && game.Upgrade(Talent.Shop), "开店前出售或送出了帽子");
+        Check(!game.BuyHat(0) && !game.BuyHat(MineGame.HatCount + 1), "售出了默认或无效帽子");
+        long total = game.Gold;
+        for (int i = 1; i <= MineGame.HatCount; ++i)
+        {
+            total -= game.HatCost(i);
+            Check(game.BuyHat(i) && game.Gold == total && game.AvailableHats(i) == 1, $"帽子 {i} 购买错误");
+        }
+        Check(game.ReserveEquipment(false, 0, true, 1) && !game.ReserveEquipment(true, 0, true, 1) &&
+            game.CollectEquipment(false, 0) && game.ReserveEquipment(true, 0, true, 2) &&
+            game.AvailableHats(1) == 0 && game.AvailableHats(2) == 0, "帽子不遵守跨职业预留");
+        var queue = new MineSaveQueue(slot.SaveAtomic);
+        queue.Queue(save, null);
+        Check(queue.Drain(), "保存帽子失败");
+        var loaded = slot.Open();
+        var restored = new MineGame(loaded);
+        Check(restored.HatStyle(false, 0) == 1 && restored.AvailableHats(1) == 0 &&
+            restored.HatStyle(true, 0) == 0 && restored.AvailableHats(2) == 1 && restored.Gold == total &&
+            !restored.HasReservation(true, 0) && game.HasReservation(true, 0), "保存改变了在途任务或读档丢失帽子");
+        loaded.porterOutfits[0].hat = 1;
+        loaded.hats[1] = int.MaxValue;
+        loaded.hats[2] = -1;
+        var repaired = new MineGame(loaded);
+        Check(repaired.HatStyle(true, 0) == 0 && repaired.AvailableHats(1) == 0 && repaired.OwnedHats(3) == 0 &&
+            repaired.OwnedHats(2) == repaired.HatLimit && !repaired.BuyHat(2), "损坏档允许多戴或超买");
     }
 
     /// <summary>使用生产成长表和隔离档，验证上架、逐件购买、返还、肤色及损坏进度校正。</summary>
@@ -372,6 +406,7 @@ public sealed class MineSaveTests : MineStepInfoCfg
                 firstVerified = Thread.CurrentThread != owner && release.Wait(10000) &&
                     snapshot.gold == 10 && snapshot.levels[0] == 1 && snapshot.oreTiers[0] == 2 &&
                     snapshot.picks[0] == 1 && snapshot.minerOutfits[0].level == 2 &&
+                    snapshot.hats[0] == 1 && snapshot.minerOutfits[0].hat == 1 &&
                     snapshot.gloves[0] == 1 && snapshot.porterOutfits[0].skin == 1 &&
                     snapshot.cartPosition == 0.25f && !snapshot.muted;
                 return false;
@@ -379,6 +414,7 @@ public sealed class MineSaveTests : MineStepInfoCfg
             return order == 2 && firstVerified && snapshot.gold == 30 &&
                 snapshot.levels[0] == 3 && snapshot.oreTiers[0] == 4 &&
                 snapshot.picks[0] == 2 && snapshot.minerOutfits[0].level == 1 &&
+                snapshot.hats[0] == 2 && snapshot.minerOutfits[0].hat == 0 &&
                 snapshot.gloves[0] == 3 && snapshot.porterOutfits[0].skin == 2 &&
                 snapshot.cartPosition == 0.5f && snapshot.muted;
         });
@@ -386,7 +422,8 @@ public sealed class MineSaveTests : MineStepInfoCfg
         var save = new MineSaveBean
         {
             gold = 10, oreTiers = new[] { 2 }, cartPosition = 0.25f, picks = new[] { 1 }, gloves = new[] { 1 },
-            minerOutfits = new MineSaveBean.Outfit[] { new() { level = 2 } },
+            hats = new[] { 1 },
+            minerOutfits = new MineSaveBean.Outfit[] { new() { level = 2, hat = 1 } },
             porterOutfits = new MineSaveBean.Outfit[] { new() { skin = 1 } }
         };
         bool success;
@@ -401,11 +438,14 @@ public sealed class MineSaveTests : MineStepInfoCfg
             save.oreTiers[0] = 4;
             save.picks[0] = save.porterOutfits[0].skin = 2;
             save.gloves[0] = 3;
+            save.hats[0] = 2;
+            save.minerOutfits[0].hat = 0;
             save.minerOutfits[0].level = 1;
             save.cartPosition = 0.5f;
             save.muted = true;
             queue.Queue(save, null);
             save.gold = 40;
+            save.hats[0] = save.minerOutfits[0].hat = 3;
             save.levels[0] = save.oreTiers[0] = 5;
             save.picks[0] = save.gloves[0] = save.minerOutfits[0].level = save.porterOutfits[0].skin = 4;
             save.cartPosition = 1f;

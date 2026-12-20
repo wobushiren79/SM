@@ -37,7 +37,7 @@ watched_files:
 
 ## 后台写入与退出
 
-- 主线程在 `Queue` 中复制所有标量和独立的 `levels`、`oreTiers`、`picks`、`gloves`、`minerOutfits`、`porterOutfits` 数组，车位取 `world?.CartPosition ?? data.cartPosition`。新增存档字段要同步这里。提交成本与未售矿块数量无关。
+- 主线程在 `Queue` 中复制所有标量和独立的 `levels`、`oreTiers`、`picks`、`gloves`、`hats`、`minerOutfits`、`porterOutfits` 数组，车位取 `world?.CartPosition ?? data.cartPosition`。新增存档字段要同步这里。提交成本与未售矿块数量无关。
 - 后台 `WritePending` 串行调用已绑定的 `SaveAtomic`。序列化和写盘期间不持有队列锁，不从后台读取世界和界面。只复用已写完的缓冲区，连续购买可覆盖尚未开始写的快照。主线程提交后清除本次脏标记，后台不得覆盖新变更。
 - 手动保存先清空旧提示，再用 `GTask.WaitUntil` 等本局队列空闲并回填结果。切档与退出用 `Drain` 等到最后一笔完成，写入失败时保留本局。挂起、销毁时即使没有新变更也要等待在途写入。
 
@@ -50,7 +50,9 @@ watched_files:
 
 - `levels[11]` 对应商店，一级未开放、二级营业。旧档保留原矿镐、手套研究进度，作为商店开启后的上架资格。缺失装备数组时库存为空，每人穿戴一级工具、使用默认白色。
 - `levels[12]` 对应肤色调节。一级沿用已有颜色，二级可改。`skin` 以 `0xFFRRGGBB` 存为有符号整数，固定高字节保证纯黑和低亮度蓝色与旧色板编号 0～7 可区分。旧编号按 `LegacySkinRgb` 转换，其他无效值回退白色。滑条调色只标记待保存，自动、手动、交易或离场时提交。
-- `picks` 和 `gloves` 按档位减二为下标保存持有总数。闲置量由总数扣除穿戴量。`minerOutfits` 和 `porterOutfits` 用职业内的 `Worker.Index` 定位，每项为只含 `level` 与 `skin` 的值类型，快照按数组独立复制。
+- `picks` 和 `gloves` 按档位减二为下标保存持有总数。闲置量由总数扣除穿戴和在途预留量。`minerOutfits` 和 `porterOutfits` 用职业内的 `Worker.Index` 定位，每项为含 `level`、`hat` 与 `skin` 的值类型，快照按数组独立复制。
+- `hats` 按款式编号减一保存十款的总持有量，两职共用。`RestoreHats` 按矿工再搬运工的顺序校正，超过持有量或款式无效者恢复职业帽（0）。旧档默认零库存。`CheckHats` 验证一次性扣费、在途保存、跨职业预留和重开回读。
+- 派送不改变存档，`CollectEquipment` 完成时才提交新穿戴。途中重开恢复上次穿戴且已购物品重新可用，当前局保存不会取消派送。
 - [RestoreEquipment](../../../Assets/Scripts/Mining/MineEquipment.cs) 在人数校正后调整长度，将各档持有量限制到满编上限，清除未开放档位和非法肤色。多人占用同一件时保留靠前员工的穿戴，其他人恢复一级。正常招募只追加新员工记录。
 - `MineSaveTests.CheckSkinMigration` 核对旧八色的转换和编辑权限。`CheckEquipment` 用隔离档回读两种职业的持有量、穿戴、纯黑、纯白、自定义 RGB 和余额。`CheckSaveQueue` 在首笔写入阻塞时修改库存和外观，检查首末两笔快照互不影响。
 

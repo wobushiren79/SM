@@ -29,6 +29,7 @@ internal sealed partial class MineWorld
         internal WorkerPose Pose;
         internal Vein Target;
         internal Chunk Reserved;
+        internal EquipmentDrop Delivery;
         internal PauseKind Pause;
         internal float PauseTime;
         // 仅短按点醒时递增，显示层据此区分手动唤醒和自然复工。
@@ -131,6 +132,162 @@ internal sealed partial class MineWorld
     }
     #endregion
 
+    #region 基地抛出与个人换装
+    private const float EquipmentFlightTime = 0.5f;
+    private const float PickupTime = 0.32f;
+    // 俯身到最低点时手才接触装备，模型和图标共享同一时刻。
+    internal const float PickupGrasp = 0.36f;
+    private const float PickupSpeed = 135f;
+
+    /// <summary>空中和地面装备图标共用的边长，跟随工人倍率。</summary>
+    internal float EquipmentSize => 32f * SizeMultiplier;
+
+    /// <summary>专属于一名员工的待取装备。锁定发射点，车身压住落点时让到车旁，切屏按新画布重算。</summary>
+    internal sealed class EquipmentDrop
+    {
+        private readonly MineWorld world;
+        private readonly float launch, offset;
+        internal readonly bool Hat;
+        internal readonly int Id;
+        internal float Flight, Pickup;
+
+        /// <summary>记录发射时的相对车位和带方向的距离，飞行和拾取进度均从零开始。</summary>
+        internal EquipmentDrop(MineWorld world, bool hat, int id, float offset)
+        {
+            this.world = world;
+            launch = world.CartPosition;
+            this.offset = offset;
+            Hat = hat;
+            Id = id;
+        }
+
+        /// <summary>飞行方向供显示层控制图标旋转。</summary>
+        internal int Direction => offset > 0 ? 1 : -1;
+
+        /// <summary>触地之后抬手的归一化进度。</summary>
+        internal float Lift => Mathf.InverseLerp(PickupGrasp, 1f, Pickup);
+
+        /// <summary>避开墙角和车身。拖动车斗覆盖原落点时暂移到较近且可达的车道边界。</summary>
+        internal float TargetX
+        {
+            get
+            {
+                float min = world.WallInset + 1f;
+                float max = world.Width - min;
+                float x = Mathf.Clamp(world.CartAt(launch) + offset, min, max);
+                float dx = x - world.CartX;
+                if (Mathf.Abs(dx) >= CartGap) return x;
+                float shift = dx < 0 ? -CartGap : CartGap;
+                float near = world.CartX + shift;
+                return near >= min && near <= max ? near : world.CartX - shift;
+            }
+        }
+
+        /// <summary>图标中心从车斗沿抛物线飞到地面，弧顶给计数器留空，员工到达后再提至手边或头顶。</summary>
+        internal Vector2 Position
+        {
+            get
+            {
+                float radius = world.EquipmentSize * 0.5f;
+                float ground = 2f + radius;
+                if (Flight < 1f)
+                {
+                    float start = world.Basket.y;
+                    float arc = 4f * (74f - radius - (start + ground) * 0.5f);
+                    return new Vector2(Mathf.Lerp(world.CartAt(launch), TargetX, Flight),
+                        Mathf.Lerp(start, ground, Flight) + arc * Flight * (1f - Flight));
+                }
+                float height = Floor + world.WorkerHeight * (Hat ? 1f : 0.56f);
+                return new Vector2(TargetX, Mathf.SmoothStep(ground, height, Lift));
+            }
+        }
+    }
+
+    /// <summary>只在预占成功后中断采集或投掷。保留旧装备、已装货物、出洞动作与停工时钟。</summary>
+    internal bool RequestEquipment(Worker w, bool hat, int id)
+    {
+        if (w == null || !Workers.Contains(w) || w.Delivery != null ||
+            !game.ReserveEquipment(w.Porter, w.Index, hat, id)) return false;
+
+        w.Delivery = new EquipmentDrop(this, hat, id, EquipmentOffset(w));
+        ReleaseVein(w);
+        ReleaseReservation(w);
+        w.Throw = 0;
+        if (w.Pose is WorkerPose.Walk or WorkerPose.Throw)
+            w.Pose = w.Load > 0 ? WorkerPose.Carry : WorkerPose.Idle;
+        else if (w.Pose == WorkerPose.CeilingMine && !w.Resting)
+            w.Pose = WorkerPose.CeilingClimb;
+        return true;
+    }
+
+    /// <summary>优先往员工所在一侧抛，落点避开车身和其他在途装备。两侧都拥挤时仍允许独立领取。</summary>
+    private float EquipmentOffset(Worker w)
+    {
+        int side = w.Position.x < CartX ? -1 : 1;
+        float spacing = EquipmentSize + 6f;
+        for (int i = 0; i < 2; ++i, side = -side)
+        {
+            float room = (side < 0 ? CartX : Width - CartX) - WallInset;
+            for (float reach = 166f; reach <= Mathf.Min(room, 340f); reach += spacing)
+            {
+                float x = CartX + side * reach;
+                if (Mathf.Abs(x - w.Position.x) < spacing) continue;
+                bool occupied = false;
+                foreach (var other in Workers)
+                    if (other.Delivery != null && Mathf.Abs(x - other.Delivery.TargetX) < spacing - 0.01f)
+                    {
+                        occupied = true;
+                        break;
+                    }
+                if (!occupied) return side * reach;
+            }
+        }
+        return CartX < Width * 0.5f ? 166f : -166f;
+    }
+
+    /// <summary>飞行时侧挖矿工收镐回墙。返回落地后的可用时长，预设取消库存占用时同步撤回。</summary>
+    private float AdvanceEquipment(Worker w, float dt)
+    {
+        var drop = w.Delivery;
+        if (!game.HasReservation(w.Porter, w.Index))
+        {
+            w.Delivery = null;
+            return dt;
+        }
+        float left = (1f - drop.Flight) * EquipmentFlightTime;
+        if (dt > 0 && left > 0 && w.Pose is WorkerPose.WallMine or WorkerPose.WallDescend)
+        {
+            // 骨架用 0.6 个换手周期收镐。缓慢降回墙面后再按取货速度赶路。
+            float speed = 0.6f * WallStride * WorkerHeight / EquipmentFlightTime;
+            MoveOnLoop(w, DistanceAt(w.Position), drop.TargetX - WallInset, speed, Mathf.Min(dt, left));
+        }
+        drop.Flight = Mathf.Min(1f, drop.Flight + dt / EquipmentFlightTime);
+        return Mathf.Max(0, dt - left);
+    }
+
+    /// <summary>落地后沿原路径专程取货，到场才抬起装备。先结束模拟再提交，避免同步回调重复领取。</summary>
+    private void FetchEquipment(Worker w, float speed, float dt)
+    {
+        var drop = w.Delivery;
+        speed = Mathf.Max(speed, PickupSpeed);
+        if (w.Position.y != Floor)
+        {
+            MoveOnLoop(w, DistanceAt(w.Position), drop.TargetX - WallInset, speed, dt);
+            return;
+        }
+        if (WalkGround(w, drop.TargetX, speed, dt))
+        {
+            drop.Pickup = 0;
+            return;
+        }
+        w.Pose = w.Load > 0 ? WorkerPose.Carry : WorkerPose.Idle;
+        drop.Pickup += dt / PickupTime;
+        if (drop.Pickup < 1f) return;
+        w.Delivery = null;
+        game.CollectEquipment(w.Porter, w.Index);
+    }
+    #endregion
+
     #region 长按与拖放
     internal const float DragHoldTime = 0.3f;
     internal event System.Action<Worker, Vector2> WorkerInspected;
@@ -168,7 +325,7 @@ internal sealed partial class MineWorld
         grabOffset = (point - BodyOrigin(pressedWorker)) / WorkerHeight;
     }
 
-    /// <summary>长按成立才中断工作并打开一次装备页。后续只更新脚底位置。</summary>
+    /// <summary>长按成立才中断工作并打开一次装备页，待取装备留在原落点。后续只更新脚底位置。</summary>
     internal void Hold(Vector2 point, float elapsed)
     {
         var w = pressedWorker;
@@ -185,6 +342,7 @@ internal sealed partial class MineWorld
             }
             ReleaseVein(w);
             ReleaseReservation(w);
+            if (w.Delivery != null) w.Delivery.Pickup = 0;
             if (w.Load > 0) DropCargo(w);
             Resume(w);
             w.Throw = w.Phase = 0;
@@ -363,10 +521,11 @@ internal sealed partial class MineWorld
         }
     }
 
-    /// <summary>受击或摔落均释放预订并重置同一个停工时钟，扣除本步碰撞前的时间。</summary>
+    /// <summary>受击或摔落释放散矿预订，待取装备留在地面。重置停工时钟并扣除本步碰撞前的时间。</summary>
     private void Stun(Worker w, PauseKind cause, float beforeImpact)
     {
         ReleaseReservation(w);
+        if (w.Delivery != null) w.Delivery.Pickup = 0;
         w.Pause = cause;
         w.PauseTime = -beforeImpact;
         w.Throw = w.Phase = 0;
@@ -441,7 +600,7 @@ internal sealed partial class MineWorld
     #endregion
 
     #region 矿工
-    /// <summary>矿点破碎或矿工被抓起时清除双方关联，未完成的挥镐不带到下一个目标。</summary>
+    /// <summary>矿点破碎、换装或抓起时清除双方关联，未完成的挥镐不带到下一个目标。</summary>
     private static void ReleaseVein(Worker w)
     {
         if (w.Target != null) w.Target.Owner = null;
@@ -454,6 +613,23 @@ internal sealed partial class MineWorld
     {
         float stride = w.Pose == WorkerPose.CeilingClimb ? 1.1f : WalkStride;
         w.Phase = Mathf.Repeat(w.Phase + Mathf.Min(4.2f * dt, Mathf.Abs(distance) / (WorkerHeight * stride)), 1f);
+    }
+
+    /// <summary>寻矿和取装备共用环路。仍在路上时按真实升降距离换手，转向保留抓点。</summary>
+    private bool MoveOnLoop(Worker w, float start, float goal, float speed, float dt)
+    {
+        float delta = Delta(start, goal);
+        if (Mathf.Abs(delta) <= 0.01f) return false;
+        float move = Mathf.Clamp(delta, -speed * dt, speed * dt);
+        float previousY = w.Position.y;
+        Follow(w, start + move, delta);
+        if (w.Pose is WorkerPose.WallClimb or WorkerPose.WallDescend)
+        {
+            float travel = w.Position.y - previousY;
+            w.Phase = Mathf.Repeat(w.Phase + travel / (WorkerHeight * WallStride), 1f);
+        }
+        else AdvanceStride(w, move, dt);
+        return true;
     }
 
     /// <summary>从墙脚回到路径，按最短路寻矿，落镐时读取本人的装备伤害，破矿后判定休息。</summary>
@@ -489,21 +665,7 @@ internal sealed partial class MineWorld
         }
         else goal = Destination(w.Target);
 
-        float delta = Delta(start, goal);
-        if (Mathf.Abs(delta) > 0.01f)
-        {
-            float move = Mathf.Clamp(delta, -speed * dt, speed * dt);
-            float previousY = w.Position.y;
-            Follow(w, start + move, delta);
-            if (w.Pose is WorkerPose.WallClimb or WorkerPose.WallDescend)
-            {
-                // 下爬沿同一条手脚轨迹反向走，换向保留抓点。限频会让高速移动时的支撑手滑走。
-                float travel = w.Position.y - previousY;
-                w.Phase = Mathf.Repeat(w.Phase + travel / (WorkerHeight * WallStride), 1f);
-            }
-            else AdvanceStride(w, move, dt);
-            return;
-        }
+        if (MoveOnLoop(w, start, goal, speed, dt)) return;
         if (w.Target == null)
         {
             w.Pose = WorkerPose.Idle;
@@ -596,19 +758,22 @@ internal sealed partial class MineWorld
         }
         w.Throw = 0f;
         float goal = w.Reserved?.TargetX ?? (w.Load > 0 ? CartX : Camp(w));
-        // 帧尾子步可能极短，不能用限速后的位移判断到达，否则会在赶路中切回待命朝向。
+        if (WalkGround(w, goal, speed, dt)) return;
+        w.Pose = w.Load > 0 ? WorkerPose.Carry : WorkerPose.Idle;
+        w.Facing = w.Position.x < CartX ? -1 : 1;
+    }
+
+    /// <summary>搬运和取装备共用的底边行走。按剩余距离判定到达，避免帧尾极短子步导致突然转身。</summary>
+    private bool WalkGround(Worker w, float goal, float speed, float dt)
+    {
         float remaining = goal - w.Position.x;
-        if (Mathf.Abs(remaining) < 0.01f)
-        {
-            w.Pose = w.Load > 0 ? WorkerPose.Carry : WorkerPose.Idle;
-            w.Facing = w.Position.x < CartX ? -1 : 1;
-            return;
-        }
+        if (Mathf.Abs(remaining) < 0.01f) return false;
         float dx = Mathf.Clamp(remaining, -speed * dt, speed * dt);
         w.Position.x += dx;
         w.Facing = remaining > 0 ? 1 : -1;
         w.Pose = w.Load > 0 ? WorkerPose.Carry : WorkerPose.Walk;
         AdvanceStride(w, dx, dt);
+        return true;
     }
 
     /// <summary>抛投和被拖起时都从当前手持位置离手，靠边打盹时跟随身体补偿。</summary>

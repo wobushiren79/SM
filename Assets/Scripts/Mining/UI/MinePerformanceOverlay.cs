@@ -60,12 +60,14 @@ internal sealed class MinePerformanceOverlay : MonoBehaviour
         if (style == null)
         {
             style = new GUIStyle { fontSize = 14, alignment = TextAnchor.MiddleCenter };
-            style.normal.textColor = Color.white;
+            style.normal.textColor = new Color32(255, 249, 237, 255);
         }
         if (width == 0) width = Mathf.Ceil(style.CalcSize(content).x) + 12f;
         var rect = new Rect(Screen.width - width - 8f, top, width, 22f);
         GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f,
-            new Color(0.055f, 0.071f, 0.125f, 0.90f), 0f, 0f);
+            MineHud.Night, 0f, 3f);
+        GUI.DrawTexture(new Rect(rect.x, rect.y + 3, 3, rect.height - 6), Texture2D.whiteTexture,
+            ScaleMode.StretchToFill, true, 0f, new Color32(255, 113, 27, 255), 0f, 0f);
         GUI.Label(rect, content, style);
     }
     #endregion

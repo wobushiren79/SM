@@ -40,6 +40,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
             MineGmTests.Verify();
             UpgradeAndHire();
             PersonalTools();
+            EquipmentPickup();
             PauseResearch();
             RestAfterWork();
             FallingImpact();
@@ -53,7 +54,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
             DenseStock();
             CompactStock();
             var (produced, expired) = IdleHour();
-            return $"矿场规则 36 组通过。满级模拟 1 小时，产出 {produced} 块矿石，过期 {expired} 块，销售、过期与库存总量相符。";
+            return $"矿场规则 37 组通过。满级模拟 1 小时，产出 {produced} 块矿石，过期 {expired} 块，销售、过期与库存总量相符。";
         }
         finally
         {
@@ -1176,6 +1177,127 @@ public sealed class MineRulesTests : MineStepInfoCfg
         world.Advance(0.025f);
         Check(porter.Load == 1 && porter.Reserved == null && reserved.Owner == null && world.StockCount == 2,
             "降档后预订未释放或在手货物丢失");
+    }
+
+    /// <summary>同时给墙上矿工和带货搬运工发货，检查抛物线、车位锁定、缩放、到达提交和复工。</summary>
+    private static void EquipmentPickup()
+    {
+        var save = new MineSaveBean { gold = 1000 };
+        save.levels[(int)Talent.Pick] = 2;
+        save.levels[(int)Talent.RestChance] = 6;
+        var game = WithGloves(save, 2);
+        Check(game.BuyEquipment(false, 2), "未购买测试矿镐");
+        var world = new MineWorld(game, save, 1024, 600, 71);
+        ArrangeEdges(world);
+        game.Purchased += world.Sync;
+        int commits = 0;
+        game.Purchased += () => ++commits;
+        long balance = game.Gold;
+        var miner = world.Workers.Find(w => !w.Porter);
+        var porter = world.Workers.Find(w => w.Porter);
+        miner.Waiting = porter.Waiting = false;
+        var vein = world.Veins[0];
+        miner.Position = new Vector2(world.WallInset, vein.Position.y - 0.66f * world.WorkerHeight);
+        porter.Position = new Vector2(320f, 4f);
+        world.PlaceGroundForTest(1, 320f);
+        world.PlaceGroundForTest(1, 350f);
+        world.Advance(0.025f);
+        var reserved = porter.Reserved;
+        Check(vein.Owner == miner && miner.Swing > 0 && reserved?.Owner == porter && porter.Load == 1,
+            "取装备前没有正在开采或带货补矿");
+        Check(!world.RequestEquipment(new MineWorld.Worker(), false, 2) &&
+            !world.RequestEquipment(miner, false, 3) && vein.Owner == miner &&
+            world.RequestEquipment(miner, false, 2) && !world.RequestEquipment(miner, false, 2) &&
+            world.RequestEquipment(porter, false, 1), "非法换装打断工作、重复发货或无法派送");
+        var pick = miner.Delivery;
+        var gloves = porter.Delivery;
+        Check(pick.Position == new Vector2(world.CartX, 36f) && pick.Position == gloves.Position &&
+            pick.TargetX != gloves.TargetX && !pick.Hat && pick.Id == 2 && gloves.Id == 1 &&
+            game.Available(false, 2) == 0 && game.Available(true, 2) == 0 && commits == 0,
+            "发货未从当前车斗抛出、库存未预占或提前提交");
+        Check(miner.Target == null && vein.Owner == null && miner.Swing == 0 && reserved.Owner == null &&
+            porter.Reserved == null && porter.Load == 1 && world.StockCount == 2, "换装未释放原目标或丢失手持矿");
+        float startY = miner.Position.y;
+        world.Advance(0.25f);
+        Vector2 mid = pick.Position;
+        Check(miner.Pose == WorkerPose.WallDescend && miner.Position.y < startY &&
+            startY - miner.Position.y < world.WorkerHeight * MineWorld.WallStride && vein.Hp == game.OreHp(1),
+            "发货后侧挖矿工未收镐回墙或继续扣血");
+        world.MoveCart(0f);
+        Check(pick.Position == mid && mid.y > 36f && mid.x > pick.TargetX && !world.Pointer(mid, true),
+            "空中装备跟车移动、没有弧顶或可当散矿回收");
+        world.Resize(760, 560);
+        world.SetSize(MineGame.MaxSize);
+        world.Advance(0.35f);
+        Check(pick.Flight == 1f && pick.Position.y == 2f + world.EquipmentSize * 0.5f &&
+            miner.Pose == WorkerPose.WallDescend && porter.Pose == WorkerPose.Carry &&
+            game.EquipmentLevel(false, 0) == 1 && game.EquipmentLevel(true, 0) == 2 && commits == 0,
+            "落地后未沿原路线取装备、图标离地或提前换装");
+        float landing = pick.TargetX;
+        world.MoveCart((landing - 64f) / (world.Width - 128f));
+        Check(Mathf.Abs(pick.Position.x - world.CartX) >= 84f && pick.Position.x <= world.Width - world.WallInset,
+            "移车压住装备或避让后落点超出寻路范围");
+        world.MoveCart(0f);
+        Check(pick.TargetX == landing, "车身移开后未恢复装备落点");
+        bool lifted = false;
+        for (int frame = 0; frame < 600 && miner.Delivery != null; ++frame)
+        {
+            if (pick.Pickup > 0)
+            {
+                lifted = true;
+                float floor = 2f + world.EquipmentSize * 0.5f;
+                Check(pick.Pickup <= MineWorld.PickupGrasp ? pick.Position.y == floor : pick.Position.y > floor,
+                    "装备抬升与俯身拾取动作不同步");
+                Check(Mathf.Abs(miner.Position.x - pick.TargetX) < 0.01f && miner.Position.y == 4f &&
+                    game.EquipmentLevel(false, 0) == 1, "未抵达装备就拾取或抬起途中已切换");
+            }
+            world.Advance(1f / 60f);
+        }
+        Check(lifted && miner.Delivery == null && porter.Delivery == null && commits == 2 && game.Gold == balance &&
+            game.EquipmentLevel(false, 0) == 2 && game.EquipmentLevel(true, 0) == 1 && game.Available(true, 2) == 1 &&
+            porter.Load == 1 && world.StockCount == 2, "装备未交接一次、未退还旧件或换装错误结算了矿石");
+        world.Advance(0.05f);
+        Check(miner.Target?.Owner == miner && porter.Pose == WorkerPose.Carry && porter.Facing == -1,
+            "换装后未重新寻矿或按新车位返程");
+        CheckHatPickup();
+    }
+
+    /// <summary>打盹时预留唯一帽子。长按、高处摔落和眩晕不丢装备，最强预设仅撤回工具。</summary>
+    private static void CheckHatPickup()
+    {
+        var save = new MineSaveBean { gold = 1000000 };
+        save.levels[(int)Talent.Shop] = save.levels[(int)Talent.Pick] = 2;
+        var game = new MineGame(save);
+        Check(game.BuyHat(1) && game.BuyEquipment(false, 2), "未购买测试帽子和矿镐");
+        var world = new MineWorld(game, save, 760, 560, 52);
+        game.Purchased += world.Sync;
+        var miner = world.Workers.Find(w => !w.Porter);
+        var porter = world.Workers.Find(w => w.Porter);
+        porter.Waiting = false;
+        porter.Position = new Vector2(300f, 4f);
+        porter.Pause = MineWorld.PauseKind.Rest;
+        Check(world.RequestEquipment(porter, true, 1) && !world.RequestEquipment(miner, true, 1) &&
+            game.AvailableHats(1) == 0 && world.RequestEquipment(miner, false, 2), "跨职业重复预订帽子或误锁工具");
+        world.Advance(0.7f);
+        Check(porter.Resting && porter.Delivery is { Hat: true, Flight: 1f } && game.HatStyle(true, 0) == 0 &&
+            miner.Entering && miner.Delivery != null, "换装打断出场或休息");
+        var center = porter.Position + Vector2.up * (world.WorkerHeight * 0.5f);
+        world.Press(center);
+        world.Hold(center, MineWorld.DragHoldTime);
+        world.Release(new Vector2(250f, 300f), 0.4f);
+        world.Advance(0.9f);
+        Check(porter.FallStunned && porter.Delivery != null && game.HatStyle(true, 0) == 0,
+            "摔晕提前装备或丢失地面帽子");
+        game.GmApply(GmPreset.MaxAll);
+        Check(miner.Delivery == null && !game.HasReservation(false, 0) && game.Available(false, 2) == 1 &&
+            porter.Delivery != null && game.HasReservation(true, 0), "预设未撤回工具或误撤帽子");
+        int capacity = game.EquipmentValue(true, 0);
+        world.Advance(2f);
+        Check(porter.Delivery == null && game.HatStyle(true, 0) == 1 && game.HatStyle(false, 0) == 0 &&
+            game.EquipmentValue(true, 0) == capacity && !game.HasReservation(true, 0), "复工未取帽、外观串人或影响运量");
+        Check(world.RequestEquipment(porter, true, 0) && game.AvailableHats(1) == 0, "换回职业帽提前返还旧帽");
+        world.Advance(2f);
+        Check(game.HatStyle(true, 0) == 0 && game.AvailableHats(1) == 1, "换回职业帽后未返还旧帽");
     }
 
     /// <summary>给首名搬运工购买并穿戴手套，保留运输测试的初始余额。</summary>

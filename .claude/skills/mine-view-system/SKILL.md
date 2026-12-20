@@ -20,7 +20,7 @@ watched_files:
 
 1. `Graphic<T>` 一律使用左下锚点。四个全幅容器按耐久、地面、空中、前景特效的顺序创建，复用图元时仍保持原层级。保持 `raycastTarget = false`，矿物命中由 [MineWorld.PickMineral](../../../Assets/Scripts/Mining/MineWorld.cs) 判断，工人命中由 [WorkerAt](../../../Assets/Scripts/Mining/MineWorldWorkers.cs) 判断。
 2. `Draw` 按工人列表下标复用模型，按出洞顺序创建并跳过仍在队尾等待的工人。抛出、翻滚和起身的位移均由世界提供，避免再叠加高度。横纵坐标乘 0.01 转为世界单位，缩放使用 `world.WorkerHeight / (100 × WorkerRig.Height)`。模型与矿点同时偏移时，先查 `ScreenMine.Resize` 的画布比例、正交相机位置和尺寸。
-3. 每个绘制帧调用 [WorkerRig.Present](../../../Assets/Scripts/Mining/Art/WorkerRig.cs)，传入工人、列表下标、个人工具等级、`dt` 和倍率变化标记。用 `game.EquipmentLevel(w.Porter, w.Index)` 取等级，矿镐传正值，手套传负值。接着用 `SetSkin(game.SkinColor(w.Porter, w.Index))` 同步本人 RGB。模型和色样共用 `DisplaySkin` 的近黑保护。创建时先用 `Join` 按全局序号奇偶选组。循环结束后用两次 `AnimationGroup.Flush` 完成本帧已请求的采样，保留每人的控制器和时间。根位置有变化即写入。持续侧攀按行程逐帧更新关节，常规骨骼、挂绳和标记按 30 Hz 节拍同步采样，低于 30 FPS 时每帧采样，换装、转向、落镐、离手、停工及复工立即刷新。动作错位时查 [mine-motion-system](../mine-motion-system/SKILL.md)，握点或外观问题查 [mine-gear-system](../mine-gear-system/SKILL.md)。
+3. 每个绘制帧先用 `SetHat(game.HatStyle(w.Porter, w.Index))` 写入已戴帽款，再调用 [WorkerRig.Present](../../../Assets/Scripts/Mining/Art/WorkerRig.cs)，传入工人、列表下标、个人工具等级、`dt` 和倍率变化标记。用 `game.EquipmentLevel(w.Porter, w.Index)` 取等级，矿镐传正值，手套传负值。接着用 `SetSkin(game.SkinColor(w.Porter, w.Index))` 同步本人 RGB。模型和色样共用 `DisplaySkin` 的近黑保护。创建时先用 `Join` 按全局序号奇偶选组。循环结束后用两次 `AnimationGroup.Flush` 完成本帧已请求的采样，保留每人的控制器和时间。根位置有变化即写入。持续侧攀按行程逐帧更新关节，常规骨骼、挂绳和标记按 30 Hz 节拍同步采样，低于 30 FPS 时每帧采样，换装、转向、落镐、离手、停工及复工立即刷新。动作错位时查 [mine-motion-system](../mine-motion-system/SKILL.md)，握点或外观问题查 [mine-gear-system](../mine-gear-system/SKILL.md)。
 4. 将工人的 `Resting`、`Stunned`、`FallStunned` 和 `PauseTime` 原样传入。搬运工停工时先调用 [WorkerRigPause.FitGroundPause](../../../Assets/Scripts/Mining/Art/WorkerRigPause.cs)，按 `world.PauseInset(w)` 和 `world.WorkerHeight` 给靠边的手套和标记留出空间。侧挖时骨架向矿面移动 `MineWorld.MineReach` 倍身高，根坐标保留寻路位置，`WallReturn` 的横移由骨架执行。贴墙后才出现睡眠标记，唤醒命中与 `ClimbOffset` 共用 `WallReach`。顶边仰挖和打盹时，双绳的上端相对模型根固定，下端随腰部移动。缩放和转身时核对两绳向外分开，保持在工人所在深度。
 5. 每名工人首次显示状态时创建三个可复用精灵，睡眠显示渐大的 Z，眩晕显示环绕星，恢复时隐藏。`Present` 发现 `WakeRevision` 改变时立即用首个精灵显示黄色感叹号，0.6 秒后收起。所有标记与脸部表情都不受 `game.Effects` 控制，最后一位使用者离场后回收共享资源。标记不接收射线，点击唤醒由世界层判断。
 
@@ -40,12 +40,13 @@ watched_files:
 
 | 检查对象 | 修改入口与联动 |
 | --- | --- |
-| 矿点、耐久条 | `MineVeinGraphic.Sample` 按各自的 `Vein.Tier` 选择矿图和最大耐久。将默认 41.6×35.2 的矿点按 `-90° × Side` 旋转，顶部、左墙、右墙的 `Side` 分别为 0、-1、1。44×8 的耐久条按 `world.Scale` 缩放，默认 35.2×6.4，保持水平，满血隐藏，剩余不超过三分之一时显示琥珀色。图案见 [mine-pixels-system](../mine-pixels-system/SKILL.md)。 |
+| 矿点、耐久条 | `MineVeinGraphic.Sample` 按各自的 `Vein.Tier` 选择矿图和最大耐久。将默认 41.6×35.2 的矿点按 `-90° × Side` 旋转，顶部、左墙、右墙的 `Side` 分别为 0、-1、1。44×8 的耐久条按 `world.Scale` 缩放，默认 35.2×6.4，保持水平，满血隐藏。底色取 `MineHud.Night`，填充取 `MineHud.Mint`，剩余不超过三分之一时改用 `MineHud.Gold`。图案见 [mine-pixels-system](../mine-pixels-system/SKILL.md)。 |
 | 落地散矿 | `GroundRevision` 变化时重采样前景，记录正在淡出的索引。其余帧仅在 `HasFadingGround` 时用 `UpdateFade` 从缓存前景取透明度，复用槽位前还原白色。每个分区宽 `world.ChunkWidth`，默认 19.2，保留前景 12 块。横跨车位时两侧分别计数。位置取 `Chunk.Position`，允许任意重叠。移车、切屏或缩放同步推进 `GroundLayoutRevision` 并重算所有地面位置。局部落点、移除或替换仅推进 `GroundRevision`。避免逐帧遍历全部库存或恢复合堆数字。 |
 | 空中矿块 | 每个绘制帧将 `Airborne` 传给 `MineChunkGraphic.Sample`，转空时清除旧几何，连续空帧直接返回。空中旋转依赖 `Chunk.Time`，抛出起点和弧高见 [MineWorldWorkers.Throw](../../../Assets/Scripts/Mining/MineWorldWorkers.cs)。 |
+| 装备派送 | `DrawDelivery` 从 `MinePixels.ToolIcon` 或 `HatIcon` 取图，在前景按同时派送数复用无射线的 `Image`。中心取 `Delivery.Position`，转角由 `Flight` 与 `Direction` 决定，边长跟随 `EquipmentSize`，`Pickup` 拾取时缩小。俯身到最低点后 `Lift` 开始抬升，帽子朝面向一侧划弧绕过脸颊。提交后隐藏多余图元，关闭特效仍显示。 |
 | 触地弹跳 | `Travel.Bouncing` 继续在空中网格显示。取 `Chunk.Position` 作为显示和点击位置，`Rotation` 在 `SettleTime` 内从首次接地的角度缓出转正。第二跳结束才进入地面网格。 |
 | 碎屑 | `ShowHit` 向 [MineSparkGraphic](../../../Assets/Scripts/Mining/UI/MineSparkGraphic.cs) 提交中心和击碎标记。最多保留最近 16 次，普通敲击 4 粒，击碎 16 粒，精简路径击碎 8 粒。首帧最多推进 1/60 秒，最长 0.27 秒。关闭特效清空碎屑与飘字，出洞和回抛继续。 |
-| 金币提示 | 手动点击和搬运投递都在抵达 `(CartX, 36)` 后由 `Collected` 通知 `ShowCoin`。全部文字粒子沿 `CoinX` 跟随，向较宽的一侧偏移 147。车身弹动由 [矿车界面](../mine-cart-system/SKILL.md) 单独处理。 |
+| 金币提示 | 手动点击和搬运投递都在抵达 `(CartX, 36)` 后由 `Collected` 通知 `ShowCoin`。`Caption` 使用 `MineHud.Night` 描边，`ShowCoin` 用 `MineHud.Gold` 显示收入。所有飘字沿 `CoinX` 跟随，向较宽的一侧偏移 147。车身弹动由 [矿车界面](../mine-cart-system/SKILL.md) 单独处理。 |
 
 ## 碎屑计算与资源
 

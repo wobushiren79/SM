@@ -37,4 +37,6 @@ watched_files:
 
 交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。
 
-旧档研究载入后补齐至十三项。缺失的商店、肤色调节研究从一级未开放开始，原有矿镐和手套研究保留上架资格。[RestoreEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 按职业和序号校正穿戴，迁移旧八色编号为不透明 RGB。没有记录时使用一级工具和白色。检查 `MineSaveTests.CheckSkinMigration` 与 `CheckEquipment` 的按件持有、换装与调色回读。休息、拖动、下落与眩晕进度不入档。
+旧档研究载入后补齐至十三项。缺失的商店、肤色调节研究从一级未开放开始，原有矿镐和手套研究保留上架资格。[RestoreEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 按职业和序号校正穿戴，迁移旧八色编号为不透明 RGB。没有记录时使用一级工具、职业帽和白色。检查 `MineSaveTests.CheckSkinMigration` 、`CheckEquipment` 与 `CheckHats` 的按件持有、换装与调色回读。休息、拖动、下落与眩晕进度不入档。
+
+`hats` 保存两职业共用的帽子库存，个人 `Outfit.hat` 只记录已穿戴款式。预留和落点不入档，领取完成后提交换装。检查中途保存重开仍有原装备和待取物品，帽子不会跨职业重复使用。

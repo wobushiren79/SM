@@ -44,7 +44,13 @@ public sealed partial class MineGame
         int best = MaxLevel(EquipmentTalent(porter));
         var outfits = Outfits(porter);
         if (best >= UnlockLevel) Stock(porter)[best - UnlockLevel] = outfits.Length;
-        for (int i = 0; i < outfits.Length; ++i) outfits[i].level = best;
+        for (int i = 0; i < outfits.Length; ++i)
+        {
+            // 预设覆盖工具任务，帽子派送照常进行。
+            if (reservations.TryGetValue((porter, i), out var item) && !item.hat)
+                reservations.Remove((porter, i));
+            outfits[i].level = best;
+        }
     }
 
     /// <summary>批量补齐员工、装备或矿级，仅同步并保存一次。未获得的成就按矿级依次通知。</summary>

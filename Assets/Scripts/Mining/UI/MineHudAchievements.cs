@@ -7,33 +7,42 @@ public sealed partial class MineHud
     #region 成就册
     private RectTransform achievements;
     private Text achievementProgress;
-    private (RectTransform row, Image cover)[] achievementRows;
+    private Image[] achievementGems;
+    private (RectTransform plate, RectTransform row, Image cover)[] achievementRows;
     private int displayedProgress = -1;
 
-    /// <summary>管理页先显示当前档位进度，需要查看时才创建成就册。</summary>
+    /// <summary>管理页显示已达成数量和对应的宝石槽，成就册仍在首次打开时创建。</summary>
     private void BuildAchievementButton()
     {
-        var button = ActionBar(menu, "Achievements", 16, 242, 288, 48, Stone, OpenAchievements);
-        Icon(button, "trophy", 12, 7, 32);
-        Label(button, 54, 6, 158, 34, 17, Light, TextAnchor.MiddleLeft, game.Text(1085));
-        Block(button, 212, 8, 66, 30, Night);
-        achievementProgress = Label(button, 212, 8, 66, 30, 16, Gold, TextAnchor.MiddleCenter);
+        var button = ActionBar(menu, "Achievements", 16, 242, 288, 48, KeyStyle.Row, OpenAchievements);
+        Icon(button, "trophy", 8, 7, 32);
+        Label(button, 44, 6, 88, 34, 17, Ink, TextAnchor.MiddleLeft, game.Text(1085));
+        achievementProgress = Label(button, 132, 8, 36, 30, 16, Ink, TextAnchor.MiddleCenter);
+        Block(button, 171, 12, 2, 22, Rule);
+        achievementGems = new Image[game.AchievementCount];
+        int spacing = Mathf.Min(26, 104 / Mathf.Max(1, achievementGems.Length));
+        int size = Mathf.Clamp(spacing - 4, 1, 18);
+        int left = 228 - ((achievementGems.Length - 1) * spacing + size) / 2;
+        for (int i = 0; i < achievementGems.Length; ++i)
+            achievementGems[i] = Jewel(button, left + spacing * i, 23 - size / 2, size);
     }
 
-    /// <summary>未解锁的成就只显示相同的纯黑奖杯，隐藏矿物轮廓和全部条目文字。</summary>
+    /// <summary>底板与成就内容分层，未解锁的条目只显示相同的纯黑奖杯。</summary>
     private void OpenAchievements()
     {
         if (achievements == null)
         {
             achievements = Panel("AchievementList", 392, 328, 1085);
-            achievementRows = new (RectTransform, Image)[game.AchievementCount];
+            achievementRows = new (RectTransform, RectTransform, Image)[game.AchievementCount];
             for (int i = 0; i < achievementRows.Length; ++i)
             {
-                var row = Place(achievements, "Discovery", 16, 62 + i * 64, 360, 58);
-                Paint(row, Stone);
+                int y = 62 + i * 64;
+                var plate = Place(achievements, "Plate", 16, y, 360, 58);
+                Sheet(plate);
+                var row = Place(achievements, "Discovery", 16, y, 360, 58);
                 var cover = Icon(row, "trophy", 164, 13, 32);
                 cover.color = Color.black;
-                achievementRows[i] = (row, cover);
+                achievementRows[i] = (plate, row, cover);
             }
             displayedProgress = -1;
         }
@@ -41,29 +50,30 @@ public sealed partial class MineHud
         Show(achievements);
     }
 
-    /// <summary>同一档内进度只增不减，首次打开或新增成就时才创建已达成条目的图文。</summary>
+    /// <summary>按存档进度点亮宝石，成就册仅为首次显示的已达成条目补充图文。</summary>
     private void RefreshProgress()
     {
         if (displayedProgress == game.EarnedAchievements) return;
         int first = Mathf.Max(0, displayedProgress);
         displayedProgress = game.EarnedAchievements;
-        achievementProgress.text = $"{displayedProgress} / {game.AchievementCount}";
+        achievementProgress.text = $"{displayedProgress}/{game.AchievementCount}";
+        for (int i = 0; i < achievementGems.Length; ++i)
+            achievementGems[i].sprite = i < displayedProgress ? Skin.Gem : Skin.Socket;
         if (achievementRows == null) return;
         for (int i = first; i < displayedProgress; i++)
         {
-            var (row, cover) = achievementRows[i];
+            var (plate, row, cover) = achievementRows[i];
             cover.gameObject.SetActive(false);
             int tier = i + 2;
-            Block(row, 0, 0, 3, 58, Gold);
-            Block(row, 8, 7, 44, 44, Night);
+            Inset(plate, 8, 7, 44, 44);
             var ore = Paint(Place(row, "Ore", 12, 11, 36, 36), Color.white);
             ore.sprite = pixels.Chunk(tier);
-            Label(row, 64, 3, 196, 26, 17, Light, TextAnchor.MiddleLeft, AchievementName(tier));
+            Label(row, 64, 3, 196, 26, 17, Ink, TextAnchor.MiddleLeft, AchievementName(tier));
             tokens.Clear();
             tokens[TextReplaceEnum.Name] = game.OreName(tier);
             string target = TextHandler.Instance.GetTextReplace(game.Text(1087), tokens);
             Label(row, 64, 28, 286, 24, 14, Muted, TextAnchor.MiddleLeft, target);
-            Label(row, 264, 4, 86, 24, 14, Mint, TextAnchor.MiddleRight, game.Text(1092));
+            Label(row, 264, 4, 86, 24, 14, Pine, TextAnchor.MiddleRight, game.Text(1092));
         }
     }
 
@@ -81,7 +91,7 @@ public sealed partial class MineHud
     private int currentAchievement;
     private float toastAge;
 
-    /// <summary>立即更新成就册，提示按解锁顺序播放。已有提示时由最高矿级记录后续待播数量。</summary>
+    /// <summary>立即更新宝石和成就册，用矿物图标与名称按解锁顺序播放横幅。</summary>
     internal void ShowAchievement(int tier, float elapsed = 0f)
     {
         RefreshProgress();
@@ -95,11 +105,10 @@ public sealed partial class MineHud
             toast = Frame("AchievementToast", 264, 64, 78, false);
             toastGroup = toast.gameObject.AddComponent<CanvasGroup>();
             toastGroup.blocksRaycasts = false;
-            Block(toast, 4, 2, 256, 2, Gold);
-            Block(toast, 4, 59, 256, 2, Gold);
             Icon(toast, "trophy", 12, 15, 32);
-            Label(toast, 48, 5, 168, 24, 14, Gold, TextAnchor.MiddleCenter, game.Text(1086));
-            toastName = Label(toast, 48, 26, 168, 30, 18, Light, TextAnchor.MiddleCenter);
+            Label(toast, 52, 6, 156, 24, 14, Pine, TextAnchor.MiddleCenter, game.Text(1086));
+            toastName = Label(toast, 52, 26, 156, 30, 18, Ink, TextAnchor.MiddleCenter);
+            Inset(toast, 212, 9, 44, 44);
             toastOre = Paint(Place(toast, "Ore", 216, 13, 36, 36), Color.white);
         }
         currentAchievement = tier;

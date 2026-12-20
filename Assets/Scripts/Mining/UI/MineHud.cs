@@ -8,17 +8,6 @@ using UnityEngine.UI;
 public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
 {
     #region 配色和界面引用
-    private static readonly Color Ink = new Color32(0x0d, 0x12, 0x20, 255);
-    private static readonly Color Night = new Color32(0x19, 0x20, 0x30, 255);
-    private static readonly Color Stone = new Color32(0x30, 0x39, 0x4c, 255);
-    private static readonly Color Steel = new Color32(0x56, 0x66, 0x81, 255);
-    private static readonly Color Light = new Color32(0xf5, 0xf5, 0xec, 255);
-    private static readonly Color Muted = new Color32(0xb2, 0xc2, 0xdb, 255);
-    private static readonly Color Gold = new Color32(0xff, 0xcf, 0x64, 255);
-    private static readonly Color Mint = new Color32(0x76, 0xe6, 0xc2, 255);
-    private static readonly Color Pine = new Color32(0x23, 0x53, 0x52, 255);
-    private static readonly Color Coral = new Color32(0xff, 0xa6, 0x91, 255);
-
     private MineGame game;
     private MinePixels pixels;
     private Font font;
@@ -32,7 +21,8 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     private (int miners, int porters, int capacity) displayedCrew;
     private HireRow minerRow, porterRow;
     private Slider volume, sizeSlider;
-    private Text volumeValue, sizeValue, muteState, effectsState;
+    private Text volumeValue, sizeValue;
+    private Image muteState, effectsState;
     private (float volume, float size, bool muted, bool effects) displayedSettings;
 
     /// <summary>两种招募按钮共用的价格区。</summary>
@@ -52,13 +42,14 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         this.game = game;
         this.pixels = pixels;
         this.font = font;
+        Skin = new HudSkin();
 
         cart = Paint(Dock("Cart", 112, 72, 0), Color.white);
         cart.rectTransform.pivot = new Vector2(0.5f, 0);
         cart.sprite = pixels.Cart;
         cart.alphaHitTestMinimumThreshold = 0.5f;
         Bind(cart.gameObject.AddComponent<Button>(), cart, ToggleMenu);
-        badge = Paint(Dock("Menu", 18, 18, 54), Ink);
+        badge = Surface(Dock("Menu", 18, 18, 54), Skin.Inset);
         Bind(badge.gameObject.AddComponent<Button>(), badge, ToggleMenu);
         for (int i = 0; i < bars.Length; i++)
         {
@@ -162,9 +153,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
             if (refreshPanel)
             {
                 RefreshProgress();
-                shopEntry.interactable = game.ShopOpen;
-                shopTitle.color = game.ShopOpen ? Gold : Muted;
-                shopTitle.text = game.Text(game.ShopOpen ? 1108 : 1127);
+                RefreshNavigation();
             }
             if (!refreshPanel && !balance) return;
             RefreshHire(minerRow, false, game.Miners, refreshPanel);
@@ -252,16 +241,16 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         body.anchoredPosition = new Vector2(86, 18);
         counters = body.gameObject.AddComponent<CanvasGroup>();
         counters.blocksRaycasts = false;
+        Inset(body, 7, 5, 158, 26);
         coinIcon = Icon(body, "coin", 21, 17, 16).rectTransform;
         coinIcon.pivot = Vector2.one * 0.5f;
-        coins = Label(body, 36, 4, 124, 26, 18, Gold, TextAnchor.MiddleRight);
-        Block(body, 10, 31, 152, 2, Stone);
+        coins = Label(body, 36, 5, 120, 26, 18, Gold, TextAnchor.MiddleRight);
         Icon(body, "miner", 8, 38, 16);
-        miners = Label(body, 24, 34, 45, 24, 15, Light, TextAnchor.MiddleCenter);
+        miners = Label(body, 24, 34, 45, 24, 15, Ink, TextAnchor.MiddleCenter);
         Icon(body, "porter", 104, 38, 16);
-        porters = Label(body, 120, 34, 45, 24, 15, Light, TextAnchor.MiddleCenter);
+        porters = Label(body, 120, 34, 45, 24, 15, Ink, TextAnchor.MiddleCenter);
 
-        var face = ActionBar(stats, "ToggleCounters", 70, 33, 32, 26, Stone, ToggleCounters, out var toggle);
+        var face = ActionBar(stats, "ToggleCounters", 70, 33, 32, 26, KeyStyle.Inset, ToggleCounters, out var toggle);
         counterToggle = (RectTransform)toggle.transform;
         arrow = Place(face, "Chevron", 16, 12, 0, 0);
         Block(arrow, -2, 1, 4, 4, Gold);
@@ -306,7 +295,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         float beat = coinTime < CoinDuration ? Mathf.Sin(Mathf.PI * coinTime / CoinDuration) : 0f;
         coinIcon.anchoredPosition = new Vector2(21f, -17f + (coinIncome ? 4f : -3f) * beat);
         coinIcon.localScale = new Vector3(1f - 0.82f * beat, 1f + 0.18f * beat, 1f);
-        coins.color = Color.Lerp(Gold, coinIncome ? Light : Coral, beat);
+        coins.color = Color.Lerp(Gold, coinIncome ? Light : Peach, beat);
     }
 
     /// <summary>出洞时拉伸车身并短暂淡化计数器，矿块入车时下压。连发从当前形变继续。</summary>
@@ -344,6 +333,17 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     #endregion
 
     #region 招募和导航
+    private RectTransform researchEntry, shopEntry, optionsEntry;
+
+    /// <summary>商店研究前仅显示居中的两项导航，营业后将商店插入中间。</summary>
+    private void RefreshNavigation()
+    {
+        bool open = game.ShopOpen;
+        shopEntry.gameObject.SetActive(open);
+        researchEntry.anchoredPosition = new Vector2(open ? 16 : 65, -184);
+        optionsEntry.anchoredPosition = new Vector2(open ? 212 : 163, -184);
+    }
+
     /// <summary>创建基地主页，在导航入口下方横排三个存档操作，底部共用一行提示。</summary>
     private void BuildMenu()
     {
@@ -356,47 +356,53 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         SlotIndicator(menu);
         minerRow = HireButton(false, 62);
         porterRow = HireButton(true, 122);
-        var upgrades = ActionBar(menu, "Research", 16, 184, 92, 52, Pine, () => Show(tree));
-        Icon(upgrades, "tree", 38, 6, 16);
-        Label(upgrades, 4, 23, 84, 24, 16, Mint, TextAnchor.MiddleCenter, game.Text(1004));
-        var store = ActionBar(menu, "Shop", 114, 184, 92, 52, Stone, OpenShop, out var entry);
-        shopEntry = entry;
-        Icon(store, "coin", 38, 6, 16);
-        shopTitle = Label(store, 4, 23, 84, 24, 16, Gold, TextAnchor.MiddleCenter);
-        var options = ActionBar(menu, "Options", 212, 184, 92, 52, Stone, () => Show(settings));
-        Icon(options, "settings", 38, 6, 16);
-        Label(options, 4, 23, 84, 24, 16, Light, TextAnchor.MiddleCenter, game.Text(1005));
+        researchEntry = NavigationButton("Research", "tree", 16, 1004, () => Show(tree));
+        shopEntry = NavigationButton("Shop", "coin", 114, 1108, OpenShop);
+        optionsEntry = NavigationButton("Options", "settings", 212, 1005, () => Show(settings));
+        RefreshNavigation();
         BuildAchievementButton();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         BuildGmButton();
 #endif
         const int y = height - 58;
-        SaveButton("Save", 16, y, 82, 1053, Pine, Mint, () => SaveRequested?.Invoke());
-        SaveButton("Home", 104, y, 106, 1054, Stone, Light, () => HomeRequested?.Invoke());
-        SaveButton("Quit", 216, y, 88, 1012, Stone, Coral, game.Quit);
+        SaveButton("Save", 16, y, 82, 1053, KeyStyle.Orange, () => SaveRequested?.Invoke());
+        SaveButton("Home", 104, y, 106, 1054, KeyStyle.Ivory, () => HomeRequested?.Invoke());
+        SaveButton("Quit", 216, y, 88, 1012, KeyStyle.Ivory, game.Quit);
         saveMessage = Label(menu, 16, y + 28, 288, 20, 14, Muted, TextAnchor.MiddleCenter, game.Text(1034));
     }
 
-    /// <summary>存档操作使用居中短标签，较长的返回选档按钮单独加宽。</summary>
-    private void SaveButton(string key, int x, int y, int width, int title, Color background, Color color, UnityAction action)
+    /// <summary>管理页导航采用左图右文，英文长标签单独使用上下布局。</summary>
+    private RectTransform NavigationButton(string key, string icon, int x, int id, UnityAction open)
     {
-        var face = ActionBar(menu, key, x, y, width, 28, background, action);
-        Label(face, 3, 3, width - 6, 20, 14, color, TextAnchor.MiddleCenter, game.Text(title));
+        var face = ActionBar(menu, key, x, 184, 92, 52, KeyStyle.Ivory, open);
+        bool stack = TextHandler.Instance.MineEnglish;
+        Icon(face, icon, stack ? 36 : 9, stack ? 5 : 13, stack ? 20 : 24);
+        Label(face, stack ? 4 : 35, stack ? 24 : 7, stack ? 84 : 51, stack ? 22 : 34,
+            stack ? 15 : 18, Ink, TextAnchor.MiddleCenter, game.Text(id));
+        return (RectTransform)face.parent;
+    }
+
+    /// <summary>手动保存使用橙色主键，较长的返回选档按钮单独加宽。</summary>
+    private void SaveButton(string key, int x, int y, int width, int title, KeyStyle style, UnityAction action)
+    {
+        var face = ActionBar(menu, key, x, y, width, 28, style, action);
+        Label(face, 5, 1, width - 10, 24, 15, style == KeyStyle.Orange ? Light : Ink,
+            TextAnchor.MiddleCenter, game.Text(title));
     }
 
     /// <summary>价格随招募按钮面层弹动，交易校验和成交音效统一交由游戏处理。</summary>
     private HireRow HireButton(bool porter, int y)
     {
         string key = porter ? "porter" : "miner";
-        var row = ActionBar(menu, key, 16, y, 288, 52, Stone, () => game.Hire(porter), out var hire, false);
+        var row = ActionBar(menu, key, 16, y, 288, 52, KeyStyle.Row, () => game.Hire(porter), out var hire, false);
         Icon(row, key, 12, 10, 32);
-        Label(row, 54, 10, 100, 30, 17, Light, TextAnchor.MiddleLeft, game.Text(porter ? 1003 : 1002));
-        Block(row, 158, 9, 120, 32, Night);
+        Label(row, 53, 9, 107, 32, 18, Ink, TextAnchor.MiddleLeft, game.Text(porter ? 1003 : 1002));
+        var tag = Inset(row, 174, 9, 104, 33).rectTransform;
         return new HireRow
         {
             button = hire,
-            coin = Icon(row, "coin", 166, 17, 16),
-            price = Label(row, 184, 10, 86, 30, 16, Gold, TextAnchor.MiddleRight)
+            coin = Icon(tag, "coin", 0, 6, 20),
+            price = Label(tag, 0, 1, 104, 30, 18, Gold, TextAnchor.MiddleCenter)
         };
     }
 
@@ -409,11 +415,17 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
             row.cost = full ? 0 : game.HireCost(porter);
             row.coin.enabled = !full;
             row.price.text = full ? game.Text(1006) : Amount(row.cost);
+            // 金币与价格作为一组居中，给六位数的招募价保留缩字空间。
+            int width = full ? 92 : Mathf.Min(68, Mathf.CeilToInt(row.price.preferredWidth) + 2);
+            int left = (104 - width - (full ? 0 : 24)) / 2;
+            row.coin.rectTransform.anchoredPosition = new Vector2(left, -6);
+            row.price.rectTransform.anchoredPosition = new Vector2(full ? left : left + 24, -1);
+            row.price.rectTransform.sizeDelta = new Vector2(width, 30);
         }
         bool canHire = row.cost > 0 && displayedGold >= row.cost;
         if (!refreshPrice && canHire == row.button.interactable) return;
         row.button.interactable = canHire;
-        row.price.color = !row.coin.enabled ? Mint : canHire ? Gold : Coral;
+        row.price.color = !row.coin.enabled ? Mint : canHire ? Gold : Peach;
     }
     #endregion
 
@@ -457,19 +469,23 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     {
         settings = Panel("Settings", 360, 334, 1005);
         SlotIndicator(settings);
-        Icon(settings, "sound", 20, 57, 16);
-        Label(settings, 44, 54, 154, 22, 16, Light, TextAnchor.MiddleLeft, game.Text(1007));
-        volumeValue = Label(settings, 248, 54, 90, 22, 16, Gold, TextAnchor.MiddleRight);
+        Label(settings, 20, 54, 216, 22, 16, Ink, TextAnchor.MiddleLeft, game.Text(1007));
+        volumeValue = Label(settings, 248, 54, 90, 22, 16, Ink, TextAnchor.MiddleRight);
         volume = SettingSlider("Volume", 76, 0, 1, false, value => game.Volume = value);
 
-        Icon(settings, "miner", 20, 104, 16);
-        Label(settings, 44, 101, 176, 22, 16, Light, TextAnchor.MiddleLeft, game.Text(1083));
-        sizeValue = Label(settings, 220, 101, 56, 22, 16, Gold, TextAnchor.MiddleRight);
-        var reset = ActionBar(settings, "ResetSize", 284, 100, 60, 24, Stone, () => game.SizeMultiplier = 1f);
-        Label(reset, 2, 0, 56, 22, 14, Light, TextAnchor.MiddleCenter, game.Text(1084));
+        Block(settings, 16, 99, 328, 1, Rule);
+        Label(settings, 20, 101, 192, 23, 16, Ink, TextAnchor.MiddleLeft, game.Text(1083));
+        sizeValue = Label(settings, 220, 101, 56, 23, 16, Ink, TextAnchor.MiddleRight);
+        var reset = ActionBar(settings, "ResetSize", 284, 101, 60, 24, KeyStyle.Ivory, () => game.SizeMultiplier = 1f);
+        Label(reset, 2, 0, 56, 22, 15, Ink, TextAnchor.MiddleCenter, game.Text(1084));
         sizeSlider = SettingSlider("Size", 125, MineGame.MinSize * 100, MineGame.MaxSize * 100, true,
             value => game.SizeMultiplier = value / 100f);
 
+        Block(settings, 16, 149, 328, 1, Rule);
+        Block(settings, 179, 155, 1, 22, Rule);
+        Block(settings, 16, 182, 328, 1, Rule);
+        Block(settings, 16, 214, 328, 1, Rule);
+        Block(settings, 16, 246, 328, 1, Rule);
         muteState = Switch("Mute", 16, 1008, () => game.Muted = !game.Muted);
         effectsState = Switch("Effects", 184, 1009, () => game.Effects = !game.Effects);
         frameRateButtons = BuildSettingRow("Fps", 184, 1104, DesktopOverlay.FrameRates,
@@ -477,44 +493,43 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         antiAliasingButtons = BuildSettingRow("Msaa", 216, 1107, DesktopOverlay.AntiAliasingLevels,
             samples => samples == 1 ? game.Text(1011) : $"{samples}×", samples => AntiAliasingRequested?.Invoke(samples));
         BuildDisplay();
-        Label(settings, 20, 296, 112, 28, 16, Light, TextAnchor.MiddleLeft, game.Text(1069));
+        Label(settings, 20, 296, 112, 28, 16, Ink, TextAnchor.MiddleLeft, game.Text(1069));
         LanguageButton(144, false);
         LanguageButton(248, true);
     }
 
-    /// <summary>帧率与抗锯齿按固定热区排列，入口回填实际档位和面层底边。</summary>
+    /// <summary>帧率与抗锯齿每项整块可点，圆形标记随设备档位回填。</summary>
     private (int, Button, Text, Image)[] BuildSettingRow(string key, int y, int title, IReadOnlyList<int> values,
         System.Func<int, string> caption, System.Action<int> request)
     {
         const int width = 43, gap = 4;
         int left = 344 + gap - values.Count * (width + gap);
-        Label(settings, 20, y, left - 24, 28, 16, Light, TextAnchor.MiddleLeft, game.Text(title));
+        Label(settings, 20, y, left - 24, 28, 16, Ink, TextAnchor.MiddleLeft, game.Text(title));
         var options = new (int, Button, Text, Image)[values.Count];
         for (int i = 0; i < values.Count; ++i)
         {
             int value = values[i];
             var rect = ActionBar(settings, $"{key}{value}", left + i * (width + gap), y, width, 28,
-                Stone, () => request(value), out var option);
-            var label = Label(rect, 0, 0, width, 26, 16, Light, TextAnchor.MiddleCenter, caption(value));
-            options[i] = (value, option, label, Block(rect, 0, 25, width, 3, Mint));
+                KeyStyle.Flat, () => request(value), out var option);
+            var radio = Detail(rect, Skin.Radio, 0, 7, 15, 15);
+            var label = Label(rect, 16, 0, width - 16, 28, 15, Ink, TextAnchor.MiddleCenter, caption(value));
+            options[i] = (value, option, label, radio);
         }
         return options;
     }
 
-    /// <summary>用亮色底边标记当前值，超出设备能力的项单独置灰，两者都禁止重复操作。</summary>
-    private static void SelectSetting((int value, Button button, Text label, Image marker)[] options,
+    /// <summary>用绿色圆点标记当前值，超出设备能力的项单独置灰，两者都禁止重复操作。</summary>
+    private void SelectSetting((int value, Button button, Text label, Image marker)[] options,
         int current, int maximum = int.MaxValue)
     {
         foreach (var (value, button, label, marker) in options)
         {
             bool selected = value == current;
             bool available = value <= maximum;
-            var colors = button.colors;
-            colors.disabledColor = selected ? Pine : Ink;
-            button.colors = colors;
             button.interactable = available && !selected;
-            label.color = selected ? Mint : available ? Light : Steel;
-            marker.enabled = selected;
+            label.color = available ? Ink : new Color32(146, 133, 125, 255);
+            marker.sprite = selected ? Skin.Selected : Skin.Radio;
+            marker.color = available ? Color.white : new Color(1f, 1f, 1f, 0.46f);
         }
     }
 
@@ -526,21 +541,27 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
 
     /// <summary>设置页大小以整数百分比调整，中线标出原始的 100%。</summary>
     private Slider SettingSlider(string key, int y, float min, float max, bool percent, UnityAction<float> apply) =>
-        BuildSlider(Place(settings, key, 16, y, 328, 22), min, max, percent, percent ? Gold : Mint, apply, percent);
+        BuildSlider(Place(settings, key, 16, y, 328, 22), min, max, percent, Mint, apply, percent);
 
     /// <summary>设置和调色共用整条可点的滑杆，左右各留十像素供滑块移动至端点。</summary>
-    private static Slider BuildSlider(RectTransform rect, float min, float max, bool whole, Color tint,
+    private Slider BuildSlider(RectTransform rect, float min, float max, bool whole, Color tint,
         UnityAction<float> apply, bool markCenter = false)
     {
-        var control = Paint(rect, Night);
-        control.raycastTarget = true;
+        Paint(rect, Color.clear).raycastTarget = true;
         int width = (int)rect.sizeDelta.x - 20;
-        var track = Block(rect, 10, 7, width, 8, Steel);
-        var fill = Block(track.rectTransform, 0, 0, 0, 0, tint);
-        if (markCenter) Block(track.rectTransform, width / 2 - 1, -3, 2, 14, Light);
-        var handle = Block(track.rectTransform, 0, 0, 14, 10, Light);
+        Inset(rect, 1, 3, width + 18, 16);
+        var track = Place(rect, "Track", 10, 8, width, 6);
+        var fill = Block(track, 0, 0, 0, 0, tint);
+        for (int i = 0; i <= 10; i++)
+        {
+            bool center = markCenter && i == 5;
+            Block(track, Mathf.RoundToInt(width * i / 10f) - 1, center ? -2 : 3,
+                2, center ? 10 : 4, center ? Light : Gold);
+        }
+        // Slider 会把手柄纵向锚点拉满轨道，尺寸增量只包含轨道以外的部分。
+        var handle = Detail(track, Skin.Grip, 0, 0, 18, 16);
         handle.rectTransform.pivot = Vector2.one * 0.5f;
-        var slider = control.gameObject.AddComponent<Slider>();
+        var slider = rect.gameObject.AddComponent<Slider>();
         slider.navigation = new Navigation { mode = Navigation.Mode.None };
         slider.minValue = min;
         slider.maxValue = max;
@@ -557,32 +578,32 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     {
         bool active = TextHandler.Instance.MineEnglish == english;
         var button = ActionBar(settings, english ? "English" : "Chinese", x, 296, 96, 28,
-            active ? Pine : Stone, () => LanguageRequested?.Invoke(english));
-        if (active) Block(button, 0, 25, 96, 3, Mint);
-        Label(button, 4, 0, 88, 26, 16, active ? Mint : Light, TextAnchor.MiddleCenter, game.Text(english ? 1071 : 1070));
+            KeyStyle.Ivory, () => LanguageRequested?.Invoke(english));
+        if (active) Strip(button, 4, 22, 88, 3);
+        Label(button, 4, 0, 88, 24, 16, Ink, TextAnchor.MiddleCenter, game.Text(english ? 1071 : 1070));
     }
 
-    /// <summary>并排显示两个独立开关，整块可点，右侧显示状态。</summary>
-    private Text Switch(string key, int x, int id, UnityAction toggle)
+    /// <summary>开关的文字和拨钮共享热区，开关状态同时由颜色和拨钮位置表达。</summary>
+    private Image Switch(string key, int x, int id, UnityAction toggle)
     {
-        var row = ActionBar(settings, key, x, 152, 160, 28, Stone, toggle);
-        Label(row, 10, 0, 98, 26, 16, Light, TextAnchor.MiddleLeft, game.Text(id));
-        Block(row, 112, 3, 40, 20, Night);
-        return Label(row, 112, 3, 40, 20, 16, Mint, TextAnchor.MiddleCenter);
+        var row = ActionBar(settings, key, x, 152, 160, 28, KeyStyle.Flat, toggle);
+        Label(row, 4, 0, 102, 28, 16, Ink, TextAnchor.MiddleLeft, game.Text(id));
+        return Detail(row, Skin.Off, 110, 3, 46, 22);
     }
 
     /// <summary>左侧显示当前设备，右侧操作与切换结果共用按钮面层。</summary>
     private void BuildDisplay()
     {
-        var info = Block(settings, 16, 248, 178, 44, Ink).rectTransform;
-        displayName = Label(info, 10, 0, 92, 22, 16, Light);
-        displayPrimary = Label(info, 104, 0, 64, 22, 14, Gold, TextAnchor.MiddleRight, game.Text(1065));
+        var info = Place(settings, "Display", 16, 248, 178, 44);
+        Sheet(info);
+        displayName = Label(info, 10, 0, 92, 22, 16, Ink);
+        displayPrimary = Label(info, 104, 0, 64, 22, 14, Pine, TextAnchor.MiddleRight, game.Text(1065));
         displaySize = Label(info, 10, 21, 158, 22, 14, Muted);
         displayUnavailable = Label(info, 5, 0, 168, 44, 14, Muted, TextAnchor.MiddleCenter, game.Text(1067));
-        var button = ActionBar(settings, "SwitchDisplay", 200, 248, 144, 44, Pine,
+        var button = ActionBar(settings, "SwitchDisplay", 200, 248, 144, 44, KeyStyle.Ivory,
             () => SwitchDisplayRequested?.Invoke(), out var control);
         switchDisplay = control;
-        displayAction = Label(button, 4, 10, 136, 22, 16, Mint, TextAnchor.MiddleCenter, game.Text(1063));
+        displayAction = Label(button, 4, 10, 136, 22, 16, Ink, TextAnchor.MiddleCenter, game.Text(1063));
         displayHint = Label(button, 4, 22, 136, 19, 13, Muted, TextAnchor.MiddleCenter);
         SetDisplay(0, 0, 0, false, 0, false);
     }
@@ -603,7 +624,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         else displayName.text = displaySize.text = "";
 
         switchDisplay.interactable = count > 1;
-        displayAction.color = switchDisplay.interactable ? Mint : Muted;
+        displayAction.color = switchDisplay.interactable ? Ink : Muted;
         displayAction.rectTransform.anchoredPosition = new Vector2(4, failed || count == 1 ? -1 : -10);
         displayHint.color = failed ? Coral : Muted;
         displayHint.text = failed ? game.Text(1068) : count == 1 ? game.Text(1066) : "";
@@ -624,15 +645,9 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
             sizeValue.text = $"{percent}%";
         }
         if (opening || displayedSettings.muted != game.Muted)
-        {
-            muteState.text = game.Text(game.Muted ? 1010 : 1011);
-            muteState.color = game.Muted ? Mint : Muted;
-        }
+            muteState.sprite = game.Muted ? Skin.On : Skin.Off;
         if (opening || displayedSettings.effects != game.Effects)
-        {
-            effectsState.text = game.Text(game.Effects ? 1010 : 1011);
-            effectsState.color = game.Effects ? Mint : Muted;
-        }
+            effectsState.sprite = game.Effects ? Skin.On : Skin.Off;
         displayedSettings = (game.Volume, game.SizeMultiplier, game.Muted, game.Effects);
     }
     #endregion
@@ -746,7 +761,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     private static Image Block(Transform parent, int x, int y, int width, int height, Color color) =>
         Paint(Place(parent, "Pixel", x, y, width, height), color);
 
-    /// <summary>图标使用原图或二倍整数缩放。</summary>
+    /// <summary>图标继续复用原有的矿场像素图集。</summary>
     private Image Icon(Transform parent, string key, int x, int y, int size)
     {
         var icon = Paint(Place(parent, key, x, y, size, size), Color.white);
@@ -763,24 +778,31 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         text.font = font;
         text.color = color;
         text.fontSize = size;
+        text.fontStyle = size >= 15 ? FontStyle.Bold : FontStyle.Normal;
         text.resizeTextForBestFit = true;
         text.resizeTextMinSize = 11;
         text.resizeTextMaxSize = size;
         text.alignment = align;
+        text.alignByGeometry = true;
         text.supportRichText = false;
         text.text = value;
         return text;
     }
 
-    /// <summary>在深色外描边内加两像素亮边，限定射线阻拦范围。</summary>
+    /// <summary>九宫格边框和底部螺钉跟随货架、个人装备页的实际高度。</summary>
     private RectTransform Frame(string key, int width, int height, int bottom, bool interactive)
     {
         var frame = Dock(key, width, height, bottom);
-        Paint(frame, Ink).raycastTarget = interactive;
-        // 内框随面板高度伸缩，商店根据上架行数收起空白。
-        var border = Block(frame, 2, 2, width - 4, -5, Steel).rectTransform;
-        var body = Block(frame, 4, 4, width - 8, -9, Night).rectTransform;
-        border.anchorMin = body.anchorMin = Vector2.zero;
+        Surface(frame, Skin.Frame).raycastTarget = interactive;
+        if (interactive)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var screw = Detail(frame, Skin.Screw, 0, 0, 8, 8).rectTransform;
+                screw.anchorMin = screw.anchorMax = new Vector2(i, 0);
+                screw.anchoredPosition = new Vector2(i == 0 ? 6 : -14, 14);
+            }
+        }
         return frame;
     }
 
@@ -796,44 +818,54 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         panel.pivot = Vector2.one * 0.5f;
         panel.anchoredPosition += Vector2.up * (height * 0.5f);
         panel.gameObject.SetActive(false);
-        headerIcon = main ? Icon(panel, "crew", 16, 11, 32) : null;
+        Header(panel, width);
+        headerIcon = key == "Equipment" ? Icon(panel, "crew", 16, 11, 32) : null;
         if (!main)
         {
-            var back = ActionBar(panel, "Back", 14, 11, 34, 32, Stone, onBack ?? (() => Show(menu)));
-            Icon(back, "back", 9, 7, 16);
+            var back = ActionBar(panel, "Back", 14, 11, 34, 32, KeyStyle.Ivory, onBack ?? (() => Show(menu)));
+            Icon(back, "back", 9, 7, 16).color = Muted;
         }
-        Label(panel, 60, 10, 136, 32, 20, Gold, TextAnchor.MiddleLeft, TextHandler.Instance.MineText(title));
-        var close = ActionBar(panel, "Close", width - 48, 11, 34, 32, Stone, Close);
-        Icon(close, "close", 9, 7, 16);
-        Block(panel, 14, 49, width - 28, 2, Steel);
-        Block(panel, 14, 49, 34, 2, Gold);
+        int left = main && !headerIcon ? 18 : 56;
+        int right = key switch
+        {
+            "Start" or "Management" or "Settings" or "GmPanel" => 115,
+            "Equipment" => 106,
+            "Research" => 128,
+            _ => 182
+        };
+        bool compact = right <= 128 && TextHandler.Instance.MineEnglish;
+        int line = compact ? 24 : 32;
+        Label(panel, left, 27 - line / 2, right - left, line, compact ? 16 : 23, Light,
+            TextAnchor.MiddleLeft, TextHandler.Instance.MineText(title));
+        var close = ActionBar(panel, "Close", width - 48, 11, 34, 32, KeyStyle.Ivory, Close);
+        Icon(close, "close", 9, 7, 16).color = Muted;
         return panel;
     }
 
     /// <summary>返回按钮的可动面层，文字和图标随面层一起抬起和下压。</summary>
     private RectTransform ActionBar(Transform parent, string key, int x, int y, int width, int height,
-        Color color, UnityAction action, bool click = true) =>
-        ActionBar(parent, key, x, y, width, height, color, action, out _, click);
+        KeyStyle style, UnityAction action, bool click = true) =>
+        ActionBar(parent, key, x, y, width, height, style, action, out _, click);
 
     /// <summary>固定底板接收射线，居中的面层只负责显示，禁用和事件始终由根按钮控制。</summary>
     private RectTransform ActionBar(Transform parent, string key, int x, int y, int width, int height,
-        Color color, UnityAction action, out MineHudButton button, bool click = true)
+        KeyStyle style, UnityAction action, out MineHudButton button, bool click = true)
     {
         var hit = Place(parent, key, x, y, width, height);
-        Paint(hit, Ink).raycastTarget = true;
+        Paint(hit, Color.clear).raycastTarget = true;
         var rect = Place(hit, "Face", 0, 0, width, height);
         rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one * 0.5f;
         button = hit.gameObject.AddComponent<MineHudButton>();
-        Bind(button, Paint(rect, Color.white), action, click);
+        Bind(button, Surface(rect, Skin.Face(style)), action, click);
         var colors = button.colors;
         colors.fadeDuration = 0.065f;
-        colors.normalColor = colors.selectedColor = color;
-        colors.highlightedColor = Color.Lerp(color, Light, 0.16f);
-        colors.pressedColor = Color.Lerp(color, Ink, 0.25f);
-        colors.disabledColor = Color.Lerp(Night, Stone, 0.42f);
+        colors.normalColor = colors.selectedColor = Color.white;
+        colors.highlightedColor = new Color(1.08f, 1.07f, 1.04f);
+        colors.pressedColor = new Color32(219, 210, 204, 255);
+        colors.disabledColor = style == KeyStyle.Orange
+            ? new Color32(173, 154, 150, 255)
+            : new Color32(235, 236, 240, 255);
         button.colors = colors;
-        Block(rect, 0, 0, width, 2, new Color(1, 1, 1, 0.16f));
-        Block(rect, 0, height - 3, width, 3, Ink);
         return rect;
     }
 

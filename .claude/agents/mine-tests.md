@@ -1,6 +1,6 @@
 ---
 name: mine-tests
-description: 新增或运行矿场编辑态回归测试，排查帧率与抗锯齿档位、离屏透明度、研究、侧墙上下攀爬、散矿随机重叠、落地弹跳、员工出场、拾取回抛、重复投递、收益、丢档和挂机模拟异常。
+description: 新增或运行矿场编辑态回归测试，排查帧率与抗锯齿档位、离屏透明度、悬停研究、商店、工具与帽子拾取换装、肤色、侧墙上下攀爬、散矿随机重叠、落地弹跳、员工出场、拾取回抛、重复投递、收益、丢档和挂机模拟异常。
 tools: Read, Write, Edit, Glob, Grep, Bash
 skill: mine-tests-system
 watched_files:
@@ -24,13 +24,17 @@ watched_files:
 
 [MineResearchLayoutTests.Run](../../Assets/Editor/MineResearchLayoutTests.cs) 在内存中更换入口、坐标和前置，检查购买、环路、旧档和界面折线，不覆盖项目研究树资源。
 
-`PersonalTools` 检查两名矿工伤害和手套降档，`ReleaseWorker` 复核右键与拖起只打开一次。`MineResearchTests.CheckShop` 验证从研究到购买再返回个人页、四角限位、末帧位置和员工隔离。`MineSaveTests.CheckEquipment` 验证库存与个人穿戴快照。`CheckSkin` 验证肤色研究、RGB 回填及重置，`MineSaveTests.CheckSkinMigration` 校验旧八色。`MineWorkerTests.CheckToolIcons` 检查十种模型缩略图的轮廓、复用和释放，`CheckAppearance` 对照普通和停工时的个人 RGB。
+`PersonalTools` 检查两名矿工伤害和手套降档，`ReleaseWorker` 复核右键与拖起只打开一次。`EquipmentPickup` 同时给墙上矿工和带货搬运工发货，核对车斗抛出、库存预留、落地后前往拾取、换装提交与复工。`CheckHatPickup` 验证跨职业预留、拖放和摔晕后继续取帽、GM 只撤回在途工具、帽子不影响运量及换回职业帽后返还库存。
+
+`MineResearchTests.CheckShop` 从隐藏商店入口开始，验证开店后十款外观、空工具架、研究上架与单件购买。检查个人页只显示实穿和可领取的装备，`FinishDelivery` 推进真实派送直到完成，再核对换回自带装备、员工隔离、松手位置和四角限位。`CheckSkin` 验证肤色区默认隐藏、研究解锁、RGB 回填及重置。
+
+`MineSaveTests.CheckEquipment` 验证工具库存与个人穿戴快照，`MineSaveTests.CheckHats` 验证十款帽子购买、跨职业占用、在途保存与异常库存修复，`CheckSkinMigration` 校验旧八色。`MineWorkerTests.CheckToolIcons` 检查十件工具、两顶职业帽和十款商店帽的投影、复用与释放。`MineWorkerTests.CheckHats` 检查同款网格与材质、翻滚防穿地和恢复职业帽，`CheckAppearance` 对照普通和停工时的个人 RGB。 `CheckPickupPose` 对比矿工、空手和抱矿搬运工朝左右两侧俯身拾取时的脚底、握点、货物与起身复位。
 
 `MineResearchTests.CheckMotion` 在 760×560 画布中定时采样面板、按钮、折叠计数器和金币，核对快速重开、禁用复位与热区不漂移。
 
 [MineRenderTests](../../Assets/Editor/MineRenderTests.cs) 检查帧率和抗锯齿档位、默认值、非法值回退与采样上限。逐档对照透明底斜边覆盖率，并在实际色键底色上检查装备和默认 UI 材质的实色区域与 1× 一致、边缘有中间色。记录实际采样数、半覆盖像素数量或跳过原因。测试不访问本机偏好，不改动真实帧率、质量资产或桌面窗口。
 
-[MineResearchTests](../../Assets/Editor/MineResearchTests.cs) 在独立预览场景创建研究面板。用内存金币检查首击预览、再次点击、长按与取消、逐点连买、底栏和视口跟随。入账时核对跨价位、按住不误购、解锁动画、折叠计数器、招募、设置和 GM。`CheckSaveRow` 核对基地主页的三项存档操作同排、设置页无重复入口、各按钮只发出一次对应请求。`CheckPanels` 检查返回主页的保存提示和关窗重开后的采矿说明，并用模拟设备上限核对抗锯齿按钮的禁用、恢复、回填及请求次数。真实滚轮、拖动、失焦与长按手感仍需用户手动 Play。
+[MineResearchTests](../../Assets/Editor/MineResearchTests.cs) 在独立预览场景创建研究面板。`CheckPopup` 检查视口四角的悬停详情、缩放和射线穿透。`Verify` 用内存金币检查单击购买、松手前取消、逐点连买和视口跟随。入账时核对跨价位、按住不误购、解锁动画、折叠计数器、招募、设置和 GM。`CheckSaveRow` 核对基地主页的三项存档操作同排、设置页无重复入口、各按钮只发出一次对应请求。`CheckPanels` 检查返回主页的保存提示和关窗重开后的采矿说明，并用模拟设备上限核对抗锯齿按钮的禁用、恢复、回填及请求次数。真实滚轮、拖动、失焦与悬停手感仍需用户手动 Play。
 
 `MineWorkerTests.CheckDepth` 让满编工人站在同一点，检查三种尺寸下各自的身体、装备与标记前后分离。`MineChunkGraphicTests` 同时核对空车、单块、七块混合矿的像素和清空后的图集，以及只有人数变化时的矿面位置。
 
@@ -50,7 +54,7 @@ watched_files:
 
 不接触玩家真实进度，不通过 Play 或启动独立程序代跑。涉及桌面和动作反馈时列出用户的操作步骤。
 
-36 组规则覆盖工人和矿物的显示比例、翻滚距离、矿面与散矿命中、三边冒出、双墙攀爬、落地弹跳和逐点研究。`RandomVeins`、`OverlapVeins` 检查独立随机生成和同位命中，[MineGmTests.Verify](../../Assets/Editor/MineGmTests.cs) 检查四种开发指令。`SizeAndHits`、`ScaleDuringWork` 验证动态尺寸与在途库存，[MineAchievementTests.Verify](../../Assets/Editor/MineAchievementTests.cs) 核对成就和倍率事件。`PauseResearch`、`RestAfterWork`、`FallingImpact` 覆盖研究互斥、点击唤醒和落矿碰撞。[存档用例](../../Assets/Editor/MineSaveTests.cs) 另查员工研究、混合矿级、尺寸、旧档缺字段及各槽独立的车位。
+37 组规则覆盖工人和矿物的显示比例、翻滚距离、矿面与散矿命中、三边冒出、双墙攀爬、落地弹跳、逐点研究和拾取换装。`RandomVeins`、`OverlapVeins` 检查独立随机生成和同位命中，[MineGmTests.Verify](../../Assets/Editor/MineGmTests.cs) 检查四种开发指令。`SizeAndHits`、`ScaleDuringWork` 验证动态尺寸与在途库存，[MineAchievementTests.Verify](../../Assets/Editor/MineAchievementTests.cs) 核对成就和倍率事件。`PauseResearch`、`RestAfterWork`、`FallingImpact` 覆盖研究互斥、点击唤醒和落矿碰撞。[存档用例](../../Assets/Editor/MineSaveTests.cs) 另查员工研究、混合矿级、尺寸、旧档缺字段及各槽独立的车位。
 
 `DragMiner`、`DragPorter` 检查长按中断工作、释放目标和手持矿落稳后重计寿命。`ReleaseWorker` 用三种身高核对两职低处放下、高处下落与摔晕恢复，并验证矿工贴边落地后水平走回。`MineWorkerTests.CheckDragPoses` 对照挣扎、自由下落、摔晕与落矿砸晕的骨骼和装备。
 

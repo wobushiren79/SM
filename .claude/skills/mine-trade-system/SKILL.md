@@ -28,10 +28,11 @@ watched_files:
 
 - [MineEquipment](../../../Assets/Scripts/Mining/MineEquipment.cs) 以 `ShopOpen` 判断商店开放，取成长表第 14 组的 `amount`。进入研究视野后仍需购买 1402。矿镐和手套各从二级起按研究进度上架，第 6、7 组继续提供研究价格与伤害、载量。研究本身不发装备。
 - `EquipmentCost` 按 1500 加矿镐档位或 1600 加手套档位查询单件 `cost`。未开店或未上架时返回 0。`BuyEquipment` 复核单价、余额及 `EquipmentLimit`（每档按该职业最终人数封顶），一次增加一件，不替员工穿戴。
-- [MineHudEquipment](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 的 `RefreshShop` 只排列单价为正的已上架商品，并按「闲置 / 持有」更新数量。个人页点已上架但无闲置件的工具只进入商店，需另点购买按钮。
-- `Owned` 显示已持有总量，`Available` 扣除已穿戴数量。一级工具每人自带。`Equip` 原地替换个人档位，旧工具自动返还。换装通过 `CommitProgress(false)` 刷新与保存，不扣款，不播放购买音效。`EquipmentValue` 按员工穿戴计算实际伤害或运量。
+- [MineHudEquipment](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 的 `RefreshShop` 仅排列正报价商品。工具按研究上架，第 18 组帽子 1801～1810 在开店时一起上架。`BuyHat` 按顶收费，单款持有上限为两个职业满编人数之和。`HatStyle` 只决定外观。
+- `Available` 按职业计算，`AvailableHats` 跨职业计算，都扣除已穿戴与已预留的物件。个人页仅显示当前穿戴与有闲置量的物品，保留换回自带工具和职业帽的选择。
+- `MineWorld.RequestEquipment` 先调用 `ReserveEquipment`，成功才让基地抛出装备。一个人同时只能领取一件。拾取结束后 `CollectEquipment` 写入个人档位或帽款，旧物恢复可用，`CommitProgress(false)` 更新界面并保存，不扣款。`EquipmentValue` 始终按已穿戴工具计算，编辑态 `Equip` 只用于建立测试初始条件。
 - 肤色调节使用第 17 组，完成 1702 后 `SkinUnlocked` 开放编辑。`SkinColor` 始终返回现有 RGB，`SetSkin` 仅在颜色变化时派发 `Changed`，不递增 `ProgressRevision`、不触发 `Purchased`。滑条变动由自动保存或下一次提交写盘。
-- 运行 [MineSaveTests.Run](../../../Assets/Editor/MineSaveTests.cs) 中的 `CheckEquipment`，检查商店和装备研究分别生效、余额刚好、库存用尽、转交、肤色隔离、超买拒绝与旧档恢复。
+- 运行 [MineSaveTests.Run](../../../Assets/Editor/MineSaveTests.cs) 中的 `CheckEquipment` 与 `CheckHats`，检查商店和装备研究分别生效、余额刚好、库存用尽、转交、肤色隔离、超买拒绝与旧档恢复。
 
 ## 研究扣费
 
@@ -53,7 +54,7 @@ watched_files:
 
 ## 验证
 
-- 检查余额刚好足够、少一枚、招募到顶、人数研究扩容，以及多次快速购买。
+- 检查余额刚好足够、少一枚、招募到顶、人数研究扩容，以及多次快速购买。工具和帽子的深色价格槽用金色表示可买，浅红表示余额不足，已购满时改为浅色。后两种状态都要禁用橙色购买键。
 - 在[设置页](../mine-settings-system/SKILL.md)切换显示器时，确认切换操作仅发出 `SwitchDisplayRequested`，无误购或拾取。重新打开矿车后核对两种招募按钮的价格和人数，余额可随运输交付正常增长。
 - 编辑态验证 `UpgradeAndHire` 和 `IdleHour`，确认未交付库存未提前计入。开局每秒 34 逻辑像素，按当前速度预留运输时间，价格和每块售价单独检查。`MineChunkGraphicTests` 另按每档目标帧率检查点击回抛途中和抵达时的余额。
 - 带未售矿块时立即招募，核对[存档快照](../mine-save-system/SKILL.md)只扣招募费，未售矿继续在本局运输。重开前未到车斗的货物不恢复、不补款。

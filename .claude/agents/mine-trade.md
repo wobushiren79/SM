@@ -18,11 +18,13 @@ watched_files:
 
 先读 [mine-trade-system](../skills/mine-trade-system/SKILL.md)，从 [MineGame.cs](../../Assets/Scripts/Mining/MineGame.cs) 开始定位。
 
-维护 `HireCost`、`Hire`、`BuyEquipment`、`Pay` 与 `Deposit` 的交易边界。`CommitProgress` 负责递增 `ProgressRevision`，包括零费用预设和换装。普通收款保留该版本，按缓存报价更新购买资格。修改每个职业的下一人价格时核对招募后的人数、余额、上限及即时保存。
+维护 `HireCost`、`Hire`、`BuyEquipment`、`Pay` 与 `Deposit` 的交易边界。`CommitProgress` 负责递增 `ProgressRevision`，包括零费用预设和换装。普通收款保留该版本，按缓存报价更新购买资格。招募行的深色槽用金色标出可付价格，余额不足时转为浅红，满员后隐藏金币并显示青绿色提示。修改每个职业的下一人价格时核对招募后的人数、余额、上限及即时保存。
 
 肤色调节单独研究 1702，解锁后可免费编辑个人 RGB。`SetSkin` 仅触发 `Changed`，拖动滑条时不会逐帧写盘或刷新成交状态。
 
-[MineEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 按第 14 组判断商店是否开启。矿镐和手套的研究等级决定可售档位，第 15、16 组分别定单价。[装备商店](../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 展示闲置量和持有总量。购买每次增加一件，换下的工具立即供同职业其他人使用。`EquipmentValue` 按个人穿戴等级算伤害或载量。检查默认工具、库存上限、余额不足、换装返还和重开恢复。
+[MineEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 按第 14 组判断商店是否开启。矿镐和手套的研究等级决定可售档位，第 15、16 组分别定单价。[装备商店](../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 展示闲置量和持有总量。第 18 组十种帽子随开店上架，按顶购买，两职业共用，仅改外观。购买每次增加一件。`EquipmentValue` 按个人穿戴等级算伤害或载量。检查默认工具、库存上限、余额不足、换装返还和重开恢复。
+
+`ReserveEquipment` 在抛出前按人预留，个人页只显示本人穿戴及可用件。绿色标记指向已穿戴的工具和帽子，取装途中保持不变。`CollectEquipment` 在工人抵达并拾取后替换工具或帽子、返还旧物并提交快照。途中不改变穿戴或金币，重开按已购库存恢复。
 
 招募只给新员工排队出洞。手动拾取和自动交付均在矿块抵达车斗时结算，并由 [mine-cart](mine-cart.md) 播放收货反馈。计数器收起时也应更新余额。手动调整帧率不改变进车结算条件。
 

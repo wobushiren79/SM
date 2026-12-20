@@ -1,6 +1,6 @@
 ---
 name: mine-workers-system
-description: 修改工人出洞、长按拖放、高处摔落和复工、矿工选矿、独占目标、沿边行走、爬墙转角、待命或挥镐节奏。涉及 MineWorldWorkers.cs 的相关变更时使用。
+description: 修改工人出洞、基地抛出装备与个人拾取、长按拖放、高处摔落和复工、矿工选矿、独占目标、沿边行走、爬墙转角、待命或挥镐节奏。涉及 MineWorldWorkers.cs 的相关变更时使用。
 watched_files:
   - Assets/Scripts/Mining/MineWorldWorkers.cs
   - Assets/Scripts/Mining/MineWorld.cs
@@ -19,6 +19,13 @@ watched_files:
 - `PositionEntrance` 使用脚底坐标，依次抛出 0.54 秒、沿地面减速滚动 0.42 秒、原地起身 0.26 秒。滚动行程为 `105 × Scale`，默认 84 像素。窄屏放大时先缩短腾空距离，滚动相位取已走距离的比例。切屏时按原车位和已用时间重算。调整距离时一并检查 [团身和旋转](../mine-motion-system/SKILL.md)。
 - `Entering` 为真期间不调用 `MoveMiner` 或 `MovePorter`。完成后回到底边再接单，`Camp` 只用于待命。两职都先检查到目标的剩余距离，再把本步位移限制在速度乘以时间以内。帧尾时间短时，仍在赶路的搬运工须保持 `Walk` 或 `Carry` 和正确朝向。
 
+## 抛出与拾取装备
+
+- `RequestEquipment` 只接受本局员工，一人同时领取一件。由[库存](../mine-trade-system/SKILL.md)的 `ReserveEquipment` 校验并占用后，才清空矿点、蓄力、补货预订和投掷前摇。已装矿照常保留，旧工具和帽子仍穿在身上。
+- `EquipmentDrop` 保存发射时车位和带方向的距离，优先选员工一侧的空地。切屏和变更大小后约束在可达底边。车身压到原落点时暂移至可达的车道边界，移开后复位。`Position` 以图标中心计，边长取 `EquipmentSize`。检查[显示层](../mine-view-system/SKILL.md)的飞行旋转、落地位置和抬起时的缩小。
+- `AdvanceEquipment` 在出洞和停工判断前推进 0.5 秒的飞行。此时侧挖矿工先缓慢下移 0.6 个换手周期收镐回墙，原本在打盹前回墙的员工仍按停工流程处理。`FetchEquipment` 只用落地后且工人可行动的时间，速度取当前移速和 135 逻辑像素每秒的较大值。墙上或顶部矿工先沿 `MoveOnLoop` 走短路，地面共用 `WalkGround`。到达后用 0.32 秒俯身再抬起，前 36% 让图标留在地面，达到 `PickupGrasp` 后按 `Lift` 抬升，先清空 `Delivery` 再调用 `CollectEquipment`，让同步回调看到完成状态。下一步恢复原职业调度。
+- 拖起、受击会重置抬起进度，保留本人待取物件。换装不唤醒员工。GM 清除工具预订后，`Sync` 或下一步会撤回相应派送。执行 `MineRulesTests.EquipmentPickup` 与其中的 `CheckHatPickup`，核对两人同时收货、休息、摔晕、移车、缩放和复工。
+
 ## 查看和长按拖放
 
 - `Inspect` 使用 `WorkerAt(point, inspect: true)` 查看已离开队列的员工，不进入 `Press`，保留矿点预订、在手库存及停工时钟。`WorkerInspected` 也在长按首次成立时发出，后续各次 `Hold` 包含松手补采，只发出位置 `WorkerDragged`。关窗后移动不会重开。
@@ -35,7 +42,7 @@ watched_files:
 1. `DistanceAt` 把底边、右墙、顶部和左墙投影到同一闭环，`Delta` 取双向短路，`Follow` 按路程反算姿态与朝向。
 2. `Destination` 以脚底位置定位。选取最近的空闲矿点时只计算一次候选的脚底位置，当步移动直接复用选中值，后续步按当前尺寸重算。双向关联 `Worker.Target` 和 `Vein.Owner`。重叠的矿脉通过对象引用区分，两个同位目标可分别接单。击碎一块时只解除它的预订。无目标的矿工回到当前车位附近。
 3. `Advance` 读取 `Talent.Speed` 和 `Talent.Dig`，每步最长 1/30 秒。`AdvanceStride` 以工人身高为单位，地面和抱矿每周期 0.333，顶边 1.1，上限每秒 4.2 个周期。开采按每分钟镐数推进 `Swing`。开采满周期调用 `Strike` 并使用 `EquipmentValue(false, w.Index)` 读取本人矿镐伤害。同一镐产生的[多块散矿](../mine-loot-system/SKILL.md)可完全重叠，只按击碎的矿点判定一次休息。
-4. `Follow` 的正方向依次经过底、右、顶、左。右墙正向与左墙反向用 `WallClimb`，右墙反向与左墙正向用 `WallDescend`。升降都面向所在墙。`MoveMiner` 用 `Follow` 前后的有符号高度差除以 `WorkerHeight × WallStride` 推进相位，每周期 0.48 倍身高。上爬递增，下爬递减，转角只计侧向路径中的垂直分量，侧攀不使用地面限频。上下爬与 `WallMine` 均无绳，顶部保持独立姿态。
+4. `Follow` 的正方向依次经过底、右、顶、左。右墙正向与左墙反向用 `WallClimb`，右墙反向与左墙正向用 `WallDescend`。升降都面向所在墙。`MoveOnLoop` 用 `Follow` 前后的有符号高度差除以 `WorkerHeight × WallStride` 推进相位，每周期 0.48 倍身高。上爬递增，下爬递减，转角只计侧向路径中的垂直分量，侧攀不使用地面限频。上下爬与 `WallMine` 均无绳，顶部保持独立姿态。
 5. 侧攀到达目标后，首镐前 0.66 个周期供 `WorkerRig.UpdateTransfer` 表现横移取镐，`MoveMiner` 仍按原节奏计入 `Swing`。侧挖骨架向矿面靠近 0.24 倍身高，离开时按实际攀爬路程收镐。修改步幅或挥镐速度后，复核玩家提前挖完时的换点、收镐和再次命中时机。
 
 `MoveMiner` 只在最后一镐破矿后判定休息。此时 `Owner`、`Target` 已清空，侧墙触发后用 `WallReturn` 从落镐帧收镐回墙。`WorkTime` 用 0.36 秒推进相位，切为 `WallClimb` 后才开始打盹。顶边保持 `CeilingMine` 休息，沿用仰挖时的腰间双绳。`WorkTime` 返回零时跳过派单和行走。参见[休息与眩晕](../mine-pause-system/SKILL.md)。

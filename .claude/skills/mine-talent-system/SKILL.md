@@ -37,10 +37,10 @@ watched_files:
 
 ## 商店与装备上架
 
-- `Talent.Shop`，存档下标 11。成长表 1401 为初始关闭，1402 花费 20 金币，`amount` 从 0 变为 1。初始图挂在 102 正下方 (0, -84)，矿级与手套分居左右。商店标题及说明为 1108、1109，图标复用 `coin`。
+- `Talent.Shop`，存档下标 11。成长表 1401 为初始关闭，1402 花费 20 金币，`amount` 从 0 变为 1。初始图挂在 102 正下方 (0, -84)，矿级与手套分居左右。商店标题及说明为 1108、1109，图标复用 `coin`。研究后才显示商店入口。第 18 组 1801～1810 为开店即售的外观帽单价，无独立研究和属性加成。
 - 6、7 组的二至五级节点各自解锁对应商品。商店研究和装备研究可以先后完成，缺一时禁止成交。1030、1031 仅填该档伤害或运量。第 15、16 组是单件价格行，没有研究节点。`ResearchIcon` 按档位显示在售模型的缩略图。
-- `Talent.Skin` 追加在商店之后，存档下标 12。`StepId` 跳过两组商品价格，取 1701、1702。初始关闭，完成商店后在 (0, -168) 显示肤色调节。花费 30 金币使 `amount` 从 0 变成 1，所有工人分别可调 RGB。标题与说明为 1130、1131，个人页未开放提示为 1132。旧色仍能显示。
-- `Level(Pick/Glove)` 表示已解锁的最高上架档位。工人伤害、容量与模型通过 [MineEquipment](../../../Assets/Scripts/Mining/MineEquipment.cs) 按个人穿戴读取。只研究、只购买时个人数值不变。见[商店与交易](../mine-trade-system/SKILL.md)。
+- `Talent.Skin` 追加在商店之后，存档下标 12。`StepId` 跳过两组商品价格，取 1701、1702。初始关闭，完成商店后在 (0, -168) 显示肤色调节。花费 30 金币使 `amount` 从 0 变成 1，个人页才显示 RGB 调节。标题与说明为 1130、1131。已有肤色仍能显示。
+- `Level(Pick/Glove)` 表示已解锁的最高上架档位。工人伤害、容量与模型通过 [MineEquipment](../../../Assets/Scripts/Mining/MineEquipment.cs) 按个人穿戴读取。高级工具购买后进背包，工人拾取后才更新属性。见[商店与交易](../mine-trade-system/SKILL.md)。
 
 ## 研究树编辑器
 
@@ -65,17 +65,17 @@ watched_files:
 
 ## 面板与连线
 
-`CreateNode` 将 `MineResearchPress` 绑定到 `ActionBar` 的输出按钮，在返回的面层绘制进度。悬停和按下只缩放、旋转研究图标。测试拖出、缩放、连买时确认进度条、边框和图层仍各自响应。
+`CreateNode` 将 [MineResearchPress](../../../Assets/Scripts/Mining/UI/MineResearchPress.cs) 绑定到 `ActionBar` 的根按钮。悬停和按下只缩放、旋转研究图标。浅色卡片的深色槽显示报价、矿点进度或状态。悬停时外框为金色，移出后已完成节点恢复绿框，其余恢复灰框。
 
-[MineHudResearch](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs) 按本局图坐标和 `ResearchStart` 定位节点，`Connect` 通过 [MineResearchPath](../../../Assets/Scripts/Mining/MineResearchPath.cs) 为同项和跨项分别绘制直角连接。首击用 1025～1032 在底栏预览上一级到目标等级的变化。矿点编号用 1072，未补齐时用 1016 提示先研究的等级。
+[MineHudResearch](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs) 按本局图坐标和 `ResearchStart` 定位节点，`Connect` 通过 [MineResearchPath](../../../Assets/Scripts/Mining/MineResearchPath.cs) 为同项和跨项分别绘制直角连接。696×326 的视口内，`ResearchPopup` 与 `Graph` 同级，保持 336×104 且不接收射线。`PlacePopup` 自动选择卡片上方或下方并在四边限位。顶部提示用 1105，弹窗显示效果、价格、完成状态或 1106 单击提示。余额不足时，价格槽用浅红数字，浅色底板用暗红提示。矿点编号用 1072，未补齐时用 1016 提示先研究的等级。
 
-再点同一张卡片、长按 0.4 秒后松开或点击底栏按钮均走 `Research` 和 `Upgrade(t, level)`。[卡片](../../../Assets/Scripts/Mining/UI/MineResearchPress.cs) 在按下与点击时均需可买，长按期间只展示进度、目标与单价。每次最多扣费一次。同级矿点可原地连买，自动选中下一等级时清除 `Armed`，不替玩家确认。关窗和失焦也清除确认。
+悬停只预览，左键单击经 `TakeClick`、`Research` 和 `Upgrade(t, level)` 购买指针下的等级。按下与同卡松开时均需可买，每次最多扣费一次。同级矿点可原地连买，成交后更新当前节点的进度与下一矿点。移出、拖动、缩放或居中会取消按压，关窗和失焦时 `ResetInput` 同时清除悬停。
 
-`Reveal` 仅在新增节点越界时移动[研究视口](../../../Assets/Scripts/Mining/UI/MineResearchMap.cs)，尽可能保留原倍率和位置。无新增节点的逐点改造、满级、交付收入和选中预览均不移动镜头。裁剪和手势见 [HUD](../mine-hud-system/SKILL.md)。
+`Reveal` 仅在新增节点越界时移动[研究视口](../../../Assets/Scripts/Mining/UI/MineResearchMap.cs)，尽可能保留原倍率和位置。无新增节点的逐点改造、满级、交付收入和悬停预览均不移动镜头。裁剪和手势见 [HUD](../mine-hud-system/SKILL.md)。
 
-`Research` 先结束上一轮并记录各卡片的 `wasVisible`。`Upgrade` 经 `Changed` 同步刷新计数器，树等选好下一目标后再统一刷新一次。成功后对比可见性，收集本次新增或重新开放的节点。`DrawUnlock` 让购买卡片放大 8% 再回弹，`DrawPath` 依父节点到子节点的顺序展开直线或三段折线，随后新节点错峰淡入。矿点部分升级和满级时保留购买反馈。单纯刷新、读档和购买失败均不启动动画。
+`Research` 先结束上一轮并记录各卡片的 `wasVisible`。`Upgrade` 经 `Changed` 同步刷新计数器，返回后统一刷新一次树与悬停详情。成功后对比可见性，收集本次新增或重新开放的节点。`DrawUnlock` 让购买卡片放大 8% 再回弹，`DrawPath` 依父节点到子节点的顺序展开直线或三段折线，随后新节点错峰淡入。矿点部分升级和满级时保留购买反馈。单纯刷新、读档和购买失败均不启动动画。
 
-`RefreshTree` 在 `pricedNodes` 留下各分支有正价的下一张卡。单纯入账时 `RefreshResearchPrices` 比较余额，仅在跨价位时更新购买资格、颜色及预览按钮。`RefreshSelection` 单独处理首击、长按和取消，核对按下时余额不足而松开前入账的卡片仍只预览。
+`RefreshTree` 在 `pricedNodes` 留下各分支有正价的下一张卡。单纯入账时 `RefreshResearchPrices` 比较余额，仅在跨价位时更新购买资格、颜色及悬停提示。核对按下时余额不足而松开前入账的卡片仍只预览。
 
 ## 新矿成就
 
@@ -88,8 +88,8 @@ watched_files:
 ## 验证
 
 - 检查开局单节点、六个后续选择依次显现、商店完成后单独揭示肤色调节、连续购买与关窗收尾、满级、余额不足、旧档和越界校正。初始三处煤矿第一次改造后核对 1/3 和下一矿点 2/3，补齐后开放三级。扩容后检查缺口提示、连线与掉落分支。
-- 收起计数器后升级人数研究，确认现有工人不重复出洞。展开后两职上限和金币与 `MineGame` 一致，箭头操作不改变选中节点。
-- 在[设置页](../mine-settings-system/SKILL.md)切换到较小屏幕后重开研究树，核对原选中项、节点价格与按钮命中。`SetDisplay` 仅回填屏幕信息，研究状态由 `RefreshTree` 从当前进度读取。
+- 收起计数器后升级人数研究，确认现有工人不重复出洞。展开后两职上限和金币与 `MineGame` 一致，箭头操作不改变研究进度。
+- 在[设置页](../mine-settings-system/SKILL.md)切换到较小屏幕后重开研究树，核对四角弹窗、节点价格与按钮命中。`SetDisplay` 仅回填屏幕信息，研究状态由 `RefreshTree` 从当前进度读取。
 - `MineRulesTests.Run()` 应覆盖开局速度、前置、逐级购买、矿级变化与实际产出。
 
 配套流程见 [mine-trade-system](../mine-trade-system/SKILL.md)、[mine-text-system](../mine-text-system/SKILL.md)、[mine-workers-system](../mine-workers-system/SKILL.md)、[mine-hud-system](../mine-hud-system/SKILL.md)。按 [项目规范](../../../CLAUDE.md) 核对关注文件和用户手动 Play 项目。

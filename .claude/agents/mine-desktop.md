@@ -23,7 +23,7 @@ watched_files:
 
 `InputActionUIEnum.RightClick` 经 `OnInspect` 只查看工人。装备页和商店同样参与 HUD 命中，按下时优先拦截背后目标。验证四个角落、右键查看停工员工、拖起松手与调整窗口大小后的显示范围。调节 RGB 至纯黑时，核对工人与色样仍可见。
 
-研究树通过框架滚轮事件缩放。核对指针在图内、图外以及拖出视口时的穿透状态，避免影响桌面应用。
+研究树通过框架滚轮事件缩放。悬停详情不拦截节点单击，拖出视口后松手不购买。基地抛出的装备图标只用于显示，不扩大桌面拦截区域。
 
 [研究树](mine-talent.md)使用图内坐标，切换显示器时沿用本局布局。检查视口外的节点和连线不会扩大桌面拦截区域。
 
@@ -33,6 +33,6 @@ watched_files:
 
 抗锯齿按本机 `ScreenMiner.MSAA` 选择关、2×、4×、8×，默认关。核对 `InitializeAntiAliasing` 的支持上限、主相机开关和临时 URP 副本，关闭或退出恢复原管线。Windows 独立版所有档位保持不透明黑底和纯黑色键。切换倍率不改窗口样式，避免桌面颜色叠加到 UI 和角色。用 `-screenminer-reset-msaa` 启动一次可重置抗锯齿偏好。检查切屏、点击区域和空白穿透。
 
-开发包的[性能浮层](../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs)显示实际平均 FPS，性能行不参与命中。用 [MineRenderTests.Run()](../../Assets/Editor/MineRenderTests.cs) 核对帧率、抗锯齿降档、离屏斜边和色键底上的前景颜色。桌面合成最终效果由用户在独立版核对。
+开发包的[性能浮层](../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs)显示实际平均 FPS，深紫底板和橙色竖条都不参与命中。用 [MineRenderTests.Run()](../../Assets/Editor/MineRenderTests.cs) 核对帧率、抗锯齿降档、离屏斜边和色键底上的前景颜色。桌面合成最终效果由用户在独立版核对。
 
 交付时报告改动范围和已验证的行为。遵循 [项目规范](../../CLAUDE.md)，需要 Play 的项目由用户手动验证。

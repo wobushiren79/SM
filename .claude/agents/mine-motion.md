@@ -26,8 +26,9 @@ watched_files:
 - [WorkerRigPause.cs](../../Assets/Scripts/Mining/Art/WorkerRigPause.cs) 按 `PauseTime` 叠加闭眼呼吸、转圈眼与身体摇晃。侧挖打盹前通过 `WallReturn` 反向播放 `ShiftWall`，回墙后背镐撑墙。顶边双绳承重，远手放低扶绳，地面屈膝抱矿。落矿砸晕时始终托住已有货物，摔晕时空手。恢复相同动作时也要还原表情和脚步。点醒时 `UpdateWakeMark` 在关节采样后定位感叹号，顶边保持在双绳中间。
 - 侧攀切换为开采时，`UpdateTransfer` 保存当前关节姿势，`ShiftWall` 用首镐蓄力阶段完成屈膝、蹬离、取镐与落脚。`PickFrame` 使侧挖骨架朝矿体移动身高的 0.24 倍，收镐沿用该位置起步。离开矿点按攀爬步幅收镐，检查中途被玩家挖完时能否接续。
 - 地面 `Walk` 和 `Carry` 共用 0.8 秒的 Move 曲线。每个完整周期的投影路程约为身高的三分之一，核对时要考虑 62° 转向。
+- 到达换装地点后，`Present` 从 `Delivery.Pickup` 读取进度，`PickUpGear` 在原地屈膝俯身、探手和抬头。矿工握住旧镐，空手搬运工伸近侧手，带矿时双手继续托矿。用 `MineWorkerTests.CheckPickupPose` 核对左右取物、脚底和复位。
 - 出洞的 `Eject → Roll → Rise` 由 `Arrival` 处理团身和旋转，`PlaceOnGround` 只修正骨架高度。三段共用脚底基准，各自从相位 0 推进到 1。翻滚行程和模型大小一起按所在矿场的 `Scale` 缩放，身高变化时关节角和动作相位保持不变。
 - 位移和伤害时机归 [MineWorldWorkers.cs](../../Assets/Scripts/Mining/MineWorldWorkers.cs)。只在骨架上调整视觉偏移，保持矿点命中位置和投掷起点一致。
-- 装备网格、个人换装与 RGB 肤色见 [mine-gear](mine-gear.md)。改骨骼名时同时检查手套、镐柄和帽子的挂点。切换表情时保留个人颜色，拖拽过程中换装后按个人选择恢复工具。用 `CheckAppearance` 核对休息与眩晕期间调色后复工的表现。
+- 装备网格、个人换装与 RGB 肤色见 [mine-gear](mine-gear.md)。`SetHat` 在 `Present` 前取拾取后生效的帽款。职业帽和十款外观始终随头骨，工具收起不换帽。`HatEdge` 根据实际帽面调整翻滚接地与高帽上方的标记。改骨骼名后用 `CheckHats` 核对两职的挂点、翻滚和分层，用 `CheckAppearance` 核对休息与眩晕时调色后复工的表现。
 
 验证双向出洞、翻滚前后相位连续、起身穿戴、左右镜像、上下换向、拐角过渡、侧墙取镐与收镐、挥镐接触和离手帧。由用户手动 Play，按 [项目规范](../../CLAUDE.md) 反馈截图或异常。

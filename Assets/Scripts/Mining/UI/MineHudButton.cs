@@ -11,7 +11,7 @@ public sealed class MineHudButton : Button
     private GTaskCancel motion;
     private float pose, start, goal, elapsed;
 
-    /// <summary>研究卡的边框和底边由解锁与长按控制，交互只作用于居中的图标。</summary>
+    /// <summary>研究卡的外框负责悬停与解锁反馈，交互弹动只作用于居中的图标。</summary>
     internal void UseIcon(RectTransform glyph)
     {
         icon = glyph;

@@ -26,7 +26,7 @@ watched_files:
 
 1. `DesktopOverlay.Open` 只在 Windows 独立版调整本进程窗口。等待窗口建立，核对进程和显示器工作区，保存样式与边界，启用纯黑色键后置顶。放置或色键失败时复原。
 2. `ScreenMine.Resize` 将画布缩放、正交相机和矿场宽高一起更新，逻辑坐标以左下角为原点。`Pointer` 将桌面指针换算为客户区坐标。
-3. 启动阶段由当前可见的选档页或确认页拦截点击，切换后不保留上一页的命中范围。`Interactive` 根据按下、研究图拖动、`MineHud.HitTest` 和 `MineWorld.HitTest` 控制穿透。矿场命中包含可拖动的工人和可点的矿物。
+3. 启动阶段由当前可见的选档页或确认页拦截点击，切换后不保留上一页的命中范围。`Interactive` 根据按下、研究图拖动、`MineHud.HitTest` 和 `MineWorld.HitTest` 控制穿透。矿场命中包含可查看的工人和可点的矿物。`MineView.DrawDelivery` 的装备图标关闭射线，`MineWorld.HitTest` 不将其当作可拾取矿块。
 4. 保持 `Dispose` 恢复窗口。调整呈现设置时核对 Windows 窗口模式、后台运行和 D3D11，避免界面出现会被色键滤掉的纯黑色块。个人调色可存纯黑。`WorkerRig.DisplaySkin` 仅对模型和色样提亮近黑色，通道数字和存档不改写。
 
 ## 工人长按
@@ -51,14 +51,14 @@ watched_files:
 
 ## 研究地图输入
 
-- `BindInput` 将 `InputActionUIEnum.ScrollWheel` 绑定至 `InputSystemUIInputModule.scrollWheel`，`OnDestroy` 释放引用。滚轮仅在研究视口内交给 `MineResearchMap.OnScroll`。
+- `BindInput` 将 `InputActionUIEnum.ScrollWheel` 绑定至 `InputSystemUIInputModule.scrollWheel`，`OnDestroy` 释放引用。研究视口内由 `MineResearchMap.OnScroll` 处理缩放。`ResearchPopup` 限位在视口内，所有子图元均不阻挡单击、滚轮和拖动。
 - 切屏后将[自定义研究树](../mine-talent-system/SKILL.md)的远端节点移入视口，核对按钮命中与显示位置一致，裁剪区外的连线不参与 `HitTest`。
 - `ResearchDragging` 期间维持交互，释放或失焦后重新按位置测试穿透。验证节点和空白都能拖动，拖动结束不能购买或移动矿车。
 
 ## 动态大小与成就
 
 - 大小设置不改变桌面坐标转换，矿物和休息命中使用当前世界尺寸。在 50%、150% 和跨屏后检查侧边、顶边、落矿和叫醒。
-- [开发包性能浮层](../../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs) 的 `OnGUI` 只绘制数据。不要把性能行的矩形加入 `MineHud.HitTest` 或作为 `DesktopOverlay.Interactive` 的触发条件。切换不同分辨率后，检查浮层避开顶部矿点，空白处可点到桌面，休息中的工人或矿物仍按原规则命中。
+- [开发包性能浮层](../../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs) 的 `OnGUI` 使用非纯黑的深紫底色和暖白文字，检查橙色竖条在浅色桌面上也完整可见。不要把性能行的矩形加入 `MineHud.HitTest` 或作为 `DesktopOverlay.Interactive` 的触发条件。切换不同分辨率后，检查浮层避开顶部矿点，空白处可点到桌面，休息中的工人或矿物仍按原规则命中。
 - 烟花和横幅没有射线目标，`HitTest` 只处理层级中活跃的计数箭头。庆祝期间仍可移动基地及操作研究。
 
 ## 验证

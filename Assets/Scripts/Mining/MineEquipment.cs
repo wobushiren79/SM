@@ -1,7 +1,8 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>装备按职业分库存，按员工序号穿戴。研究只决定上架范围，购买和穿戴分别生效。</summary>
+/// <summary>工具按职业区分，帽子共用。商店购买后入库，按员工序号预留，拾取时才更新穿戴。</summary>
 public sealed partial class MineGame
 {
     #region 装备与员工
@@ -24,16 +25,49 @@ public sealed partial class MineGame
     /// <summary>从成长表读取实际穿戴矿镐的伤害或手套的载量。</summary>
     public int EquipmentValue(bool porter, int index) => Value(EquipmentTalent(porter), EquipmentLevel(porter, index));
 
-    /// <summary>占用一件闲置装备，换下的工具自动回到可用数量中。</summary>
-    public bool Equip(bool porter, int index, int level)
+    /// <summary>个人帽款只用于模型与图标，零为该职业的自带帽。</summary>
+    internal int HatStyle(bool porter, int index)
     {
         var outfits = Outfits(porter);
-        if ((uint)index >= outfits.Length || outfits[index].level == level || Available(porter, level) <= 0)
-            return false;
-        outfits[index].level = level;
+        return (uint)index < outfits.Length ? outfits[index].hat : 0;
+    }
+    #endregion
+
+    #region 在途换装
+    // 和地面物件一样只在本局有效。途中保存仍保留旧穿戴及所有已购库存。
+    private readonly Dictionary<(bool porter, int index), (bool hat, int id)> reservations = new();
+
+    /// <summary>每人同一时间只接收一件，避免重复派送。</summary>
+    internal bool HasReservation(bool porter, int index) => reservations.ContainsKey((porter, index));
+
+    /// <summary>发货前校验本人、库存和当前穿戴。自带职业帽始终可以换回。</summary>
+    internal bool ReserveEquipment(bool porter, int index, bool hat, int id)
+    {
+        var outfits = Outfits(porter);
+        if ((uint)index >= outfits.Length || HasReservation(porter, index)) return false;
+        var outfit = outfits[index];
+        if (hat ? outfit.hat == id || (id != 0 && AvailableHats(id) <= 0) :
+            outfit.level == id || Available(porter, id) <= 0) return false;
+        reservations.Add((porter, index), (hat, id));
+        return true;
+    }
+
+    /// <summary>仅领取本人预留的物件。替换时一并释放旧件，触发界面刷新和即时保存。</summary>
+    internal bool CollectEquipment(bool porter, int index)
+    {
+        if (!reservations.Remove((porter, index), out var item)) return false;
+        ref var outfit = ref Outfits(porter)[index];
+        if (item.hat) outfit.hat = item.id;
+        else outfit.level = item.id;
         CommitProgress(false);
         return true;
     }
+
+#if UNITY_EDITOR
+    /// <summary>供编辑态规则测试直接建立已穿戴的初始条件，游戏内由矿场在到达后提交。</summary>
+    internal bool Equip(bool porter, int index, int level) =>
+        ReserveEquipment(porter, index, false, level) && CollectEquipment(porter, index);
+#endif
     #endregion
 
     #region 个人肤色
@@ -81,12 +115,14 @@ public sealed partial class MineGame
         return level >= UnlockLevel && level - UnlockLevel < stock.Length ? stock[level - UnlockLevel] : 0;
     }
 
-    /// <summary>从持有总数扣掉本职业已经穿戴的数量，不额外存储闲置件数。</summary>
+    /// <summary>已穿戴和在途的工具均不可再派给别人。</summary>
     public int Available(bool porter, int level)
     {
         int count = Owned(porter, level);
         foreach (var outfit in Outfits(porter))
             if (outfit.level == level) --count;
+        foreach (var pair in reservations)
+            if (pair.Key.porter == porter && !pair.Value.hat && pair.Value.id == level) --count;
         return count;
     }
 
@@ -106,9 +142,67 @@ public sealed partial class MineGame
         Pay(cost);
         return true;
     }
+
+    internal const int HatCount = 10;
+
+    /// <summary>每种外观最多供两个职业全部满编时各戴一顶。</summary>
+    internal int HatLimit => EquipmentLimit * 2;
+
+    /// <summary>第 18 组为外观单价。营业后十款一起上架，默认帽不出售。</summary>
+    internal long HatCost(int style) => ShopOpen && style is >= 1 and <= HatCount
+        ? MineStepInfoCfg.GetItemData(1800 + style)?.cost ?? 0 : 0;
+
+    /// <summary>指定款式的持有总量，不含自带帽。</summary>
+    internal int OwnedHats(int style) => style is >= 1 and <= HatCount ? data.hats[style - 1] : 0;
+
+    /// <summary>两种职业从同一批帽子中领取，已戴和已发出的都要扣除。</summary>
+    internal int AvailableHats(int style)
+    {
+        int count = OwnedHats(style);
+        if (count == 0) return 0;
+        foreach (var outfit in data.minerOutfits)
+            if (outfit.hat == style) --count;
+        foreach (var outfit in data.porterOutfits)
+            if (outfit.hat == style) --count;
+        foreach (var item in reservations.Values)
+            if (item.hat && item.id == style) --count;
+        return count;
+    }
+
+    /// <summary>逐顶购买，沿用工具的扣款与存档路径，不改变任何员工能力。</summary>
+    internal bool BuyHat(int style)
+    {
+        long cost = HatCost(style);
+        if (cost <= 0 || Gold < cost || OwnedHats(style) >= HatLimit) return false;
+        ++data.hats[style - 1];
+        Pay(cost);
+        return true;
+    }
     #endregion
 
     #region 读档与招募
+    /// <summary>旧档不补发帽子。跨职业共用一份余量，清除损坏记录中的无效款式和重复占用。</summary>
+    private void RestoreHats()
+    {
+        Array.Resize(ref data.hats, HatCount);
+        for (int i = 0; i < HatCount; ++i)
+            data.hats[i] = ShopOpen ? Math.Clamp(data.hats[i], 0, HatLimit) : 0;
+        var remaining = (int[])data.hats.Clone();
+        RestoreHatStyles(data.minerOutfits, remaining);
+        RestoreHatStyles(data.porterOutfits, remaining);
+    }
+
+    /// <summary>按员工序号依次分配已有帽子，其余员工恢复职业帽。</summary>
+    private static void RestoreHatStyles(MineSaveBean.Outfit[] outfits, int[] remaining)
+    {
+        for (int i = 0; i < outfits.Length; ++i)
+        {
+            int style = outfits[i].hat;
+            if (style is >= 1 and <= HatCount && remaining[style - 1] > 0) --remaining[style - 1];
+            else outfits[i].hat = 0;
+        }
+    }
+
     /// <summary>保留在岗员工的记录，新增员工自带一级工具和模型默认肤色。</summary>
     private static void ResizeOutfits(ref MineSaveBean.Outfit[] outfits, int count)
     {

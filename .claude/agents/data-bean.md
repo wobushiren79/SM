@@ -44,7 +44,7 @@ Bean/
 
 矿场三槽共用 `Assets/Scripts/Bean/Game/MineSaveBean.cs`，槽号由 `MineSaveService` 文件名决定。字段包括金币、两职人数、按 `Talent` 枚举顺序排列的必填研究等级数组、按固定矿点序号排列的可选矿级数组 `oreTiers`、音量、特效、角色和矿物倍率 `sizeMultiplier`（默认 1，范围 0.5～1.5）、基地相对位置 `cartPosition`。研究等级数组在原八项后依次追加防砸训练、专注训练、快速恢复、商店和肤色调节，缺项由 `MineGame` 补为一级。休息和眩晕的运行中倒计时不入档。新矿成就从本档最高矿级恢复。旧档没有逐点数组时继承原统一矿级，新增矿点从一级开始。界面语言保存在本机 PlayerPrefs。旧档缺少位置时默认 1，靠右停放。详见 [mine-save](mine-save.md)。矿场成长模型 `Assets/Scripts/Bean/MVC/Game/MineStepInfoBean.cs` 由 `excel_mine_step` 生成，扩展放同名 Partial。
 
-`picks` 和 `gloves` 从二级起按等级保存持有总量，包含穿戴中的件数。`minerOutfits` 和 `porterOutfits` 按职业内员工序号保存值类型 `Outfit`（`level` 为穿戴档位，`skin` 为 `0xFFRRGGBB` 格式的有符号整数，旧档 0～7 为色板编号）。四个数组均可缺省，读档时由 [MineEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 校正，快照由 `MineSaveQueue` 逐数组复制。
+`hats` 以款式编号减一为下标记录十款帽子的跨职业总持有量。`picks` 和 `gloves` 从二级起按等级保存持有总量，包含穿戴中的件数。`minerOutfits` 和 `porterOutfits` 按职业内员工序号保存值类型 `Outfit`（`level` 为穿戴档位，`hat` 为帽款 1～10，0 沿用职业帽，`skin` 为 `0xFFRRGGBB` 格式的有符号整数，旧档 0～7 为色板编号）。五个数组均可缺省，读档时由 [MineEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 校正，快照由 `MineSaveQueue` 逐数组复制。在途装备只预留库存，工人完成拾取才改写穿戴。
 
 `gold` 仅表示已结算的余额。未进车的矿块只属于当前 `MineWorld`，旧档的 `stock` 和 `freeDropPositions` 读取时忽略，不折算为金币。
 

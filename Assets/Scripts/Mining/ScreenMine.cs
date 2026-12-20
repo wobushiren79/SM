@@ -96,6 +96,7 @@ public sealed class ScreenMine : MonoBehaviour
             return;
         }
         hud.SaveRequested += SaveNow;
+        hud.RequestEquipment = world.RequestEquipment;
         hud.HomeRequested += ReturnHome;
         hud.LanguageRequested += ChangeLanguage;
         hud.FrameRateRequested += ChangeFrameRate;

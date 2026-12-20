@@ -2,21 +2,28 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 
-/// <summary>研究卡片只监听按压，不接管父视口的拖动和滚轮。最终操作仍由同卡按钮的点击提交。</summary>
-public sealed class MineResearchPress : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
+/// <summary>研究卡片监听悬停和按压，拖动与滚轮交给父视口，单击由同卡按钮提交。</summary>
+public sealed class MineResearchPress : MonoBehaviour, IPointerEnterHandler, IPointerMoveHandler, IPointerExitHandler,
+    IPointerDownHandler, IPointerUpHandler
 {
     #region 卡片输入
     internal MineResearchMap map;
-    internal RectTransform progress;
+    internal (Talent, int) key;
     internal bool canBuy;
     private int pointer;
+
+    /// <summary>已完成和余额不足的卡片同样可以悬停查看详情。</summary>
+    public void OnPointerEnter(PointerEventData data) => map.Hover(this);
+
+    /// <summary>失焦后指针仍在同一卡片内时，首次移动即可恢复弹窗。</summary>
+    public void OnPointerMove(PointerEventData data) => map.Hover(this);
 
     /// <summary>仅记录左键按下时的购买资格，避免按住期间刚好入账导致意外购买。</summary>
     public void OnPointerDown(PointerEventData data)
     {
         if (data.button != PointerEventData.InputButton.Left || map.Dragging || map.Pressed != null) return;
         pointer = data.pointerId;
-        map.BeginPress(this, Time.unscaledTimeAsDouble);
+        map.BeginPress(this);
     }
 
     /// <summary>拖动也会派发松开。额外拦截松开同帧才发生的位移和滚轮，此时视口还没收到事件。</summary>
@@ -34,13 +41,16 @@ public sealed class MineResearchPress : MonoBehaviour, IPointerDownHandler, IPoi
     /// <summary>移出后即使回到同一卡片松开，也不恢复此次点击。</summary>
     public void OnPointerExit(PointerEventData data)
     {
+        if (map.Hovered == this) map.Hover(null);
         if (map.Pressed == this && pointer == data.pointerId) map.CancelPress();
     }
 
     /// <summary>节点暂时隐藏时清除本次手势。</summary>
     private void OnDisable()
     {
-        if (map != null && map.Pressed == this) map.CancelPress();
+        if (map == null) return;
+        if (map.Hovered == this) map.Hover(null);
+        if (map.Pressed == this) map.CancelPress();
     }
     #endregion
 }

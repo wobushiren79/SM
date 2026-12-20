@@ -19,11 +19,11 @@ watched_files:
 
 先读 [mine-cart-system](../skills/mine-cart-system/SKILL.md)。从 [MineHud](../../Assets/Scripts/Mining/UI/MineHud.cs) 检查手势与布局，从 [ScreenMine](../../Assets/Scripts/Mining/ScreenMine.cs) 跟踪 `CartMoved` 到 [MineWorld.MoveCart](../../Assets/Scripts/Mining/MineWorld.cs)。
 
-- [基地矿车](mine-pixels.md)从空车开始，收货时按抵达顺序显示本局最近七块矿石，切换语言保留矿堆。车身和角标都能拖动，轮间空隙和车身外侧允许穿透。拖动期间保持捕获，释放后不能误开菜单。启动菜单、计数器和经营面板独立限制在屏幕内，菜单内容另查 [mine-hud](mine-hud.md)。
+- [基地矿车](mine-pixels.md)从空车开始，收货时按抵达顺序显示本局最近七块矿石，切换语言保留矿堆。车身和深底金色角标都能拖动，轮间空隙和车身外侧允许穿透。拖动期间保持捕获，释放后不能误开菜单。启动菜单、计数器和经营面板独立限制在屏幕内，菜单内容另查 [mine-hud](mine-hud.md)。
 - 按下先判断矿车与菜单，未命中才能长按工人。从矿场拖人到车身上松手时，仍由矿场处理放下。拖起搬运工掉出的矿避开车道，不触发收货。
-- [商店与个人装备](../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 共用面板命中逻辑。商店跟随矿车，个人装备从工人位置打开，移车时保留在画布内的原位置。RGB 展开后仍以工人坐标重新限位。
+- [商店与个人装备](../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 共用面板命中逻辑。商店跟随矿车，个人装备从工人位置打开，移车时保留在画布内的原位置。RGB 展开后仍以工人坐标重新限位。 商店和调色区未解锁时隐藏。点击换装成功会关窗并调用 `PulseCart(true)`，从当前车斗抛出装备，标记与落点均不属于矿石。
 - `PulseCart` 根据出洞和收货事件切换车身形变。`AdvanceCart` 同步推进面板、菜单角标和计数器，命中按当前面板与车身轮廓判断。角标和箭头只动内部图形，保留独立热区，拖动箭头不移车。
-- [成就提示](../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 播放期间隐藏计数器和箭头，提示全部播完后恢复原折叠状态。隐藏期间箭头不参与桌面命中。连续解锁时成就册立即更新，矿车上方的横幅仍逐条播放。
+- [成就提示](../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 播放期间隐藏计数器和箭头，提示全部播完后恢复原折叠状态。隐藏期间箭头不参与桌面命中。连续解锁时管理页的宝石和成就册立即更新，矿车上方的横幅仍逐条播放。
 - 点击「开始游戏」进入三槽，空槽沿用菜单车位，确认删除不移动基地。游戏内位置随档位保存，读档时按原车位出发，未入车的矿块不继承也不计价。工人与矿物使用各槽位保存的倍率，100% 对应原始尺寸的 4/5，车斗、角标与菜单保持原尺寸。搬运工、矿块落点、抛掷和入车金币提示都以当前车位为准。
 - `CartX` 由 `MoveCart` 和 `Layout` 更新。拖车只让新旧分界列的前景失效，所有列的实际横坐标仍按当前车位计算。移车时检查 `GroundRevision` 和 `GroundLayoutRevision` 是否一同递增并触发 [MineView](../../Assets/Scripts/Mining/UI/MineView.cs) 更新地面网格。拖车跨过密集散矿再移回，核对落点、遮挡顺序、搬运预订和淡出进度。消失的矿块不触发收货弹动或飘字。空中矿块逐帧更新，金币飘字在上浮期间也应跟随车位。
 - [切换屏幕](mine-settings.md) 时保留归一化车位。工作区尺寸改变后核对 `Resize`、`SetCart` 和设置页命中区域。

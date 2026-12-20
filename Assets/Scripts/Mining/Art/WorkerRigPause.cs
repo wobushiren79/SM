@@ -55,10 +55,12 @@ public sealed partial class WorkerRig
         marks[0].enabled = wakeLeft > 0f;
     }
 
-    /// <summary>取采样后的头部中心，沿镜头方向移到本工人模型前方。</summary>
+    /// <summary>取采样后的头部中心，为突出帽顶的装饰让出高度，再沿镜头方向移到本工人模型前方。</summary>
     private Vector3 MarkAnchor(float scale)
     {
         Vector3 anchor = head.TransformPoint(0, 0.41f, -0.02f);
+        if (hatStyle > 0)
+            anchor.y = Mathf.Max(anchor.y, WorkerGear.HatEdge(hatIndex, head, true) - 0.44f * scale);
         anchor.z = transform.position.z - scale;
         return anchor;
     }

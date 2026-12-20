@@ -41,42 +41,40 @@ public sealed class MineResearchTests : MineStepInfoCfg
             save.gold = 0;
             hud.Refresh();
             var crew = Card(map, "Crew_2");
-            Tap(crew, data);
+            var popup = map.transform.Find("ResearchPopup");
+            crew.OnPointerEnter(data);
             Tap(crew, data);
             Check(game.Level(Talent.Crew) == 1 && game.Gold == 0, "余额不足仍执行了研究");
-            var buy = map.transform.parent.Find("Research").GetComponent<Button>();
             game.Deposit(game.Cost(Talent.Crew) - 1);
-            Check(!crew.canBuy && !buy.interactable && buy.GetComponentInChildren<Text>().text == game.Text(1015),
-                "差一枚金币时节点和底栏应同时提示余额不足");
+            Check(!crew.canBuy && HasText(popup, game.Text(1015)), "差一枚金币时弹窗没有提示余额不足");
             crew.OnPointerDown(data);
             game.Deposit(1);
-            Check(crew.canBuy && buy.interactable && buy.GetComponentInChildren<Text>().text == game.Text(1004) &&
-                map.Pressed == crew && map.Armed == crew, "刚好够钱时未同步底栏和卡片，或重置了按压");
+            Check(crew.canBuy && HasText(popup, game.Text(1106)) && map.Pressed == crew,
+                "刚好够钱时未同步弹窗和卡片，或重置了按压");
             Release(crew, data);
             Check(game.Level(Talent.Crew) == 1, "按住期间入账导致误购");
-            Hold(crew, 0.5);
+            crew.OnPointerDown(data);
             game.Deposit(100000 - game.Gold);
-            Check(map.Holding == crew && !buy.interactable && crew.progress.localScale.x == 1f,
-                "入账打断长按预览或错误启用底栏");
+            Check(map.Pressed == crew && map.Hovered == crew && popup.gameObject.activeSelf, "入账打断了节点按压或预览");
             map.ResetInput();
             Release(crew, data);
-            Tap(crew, data);
-            Check(game.Level(Talent.Crew) == 1 && map.Armed == crew, "失焦时按压或确认未清除");
-            Hold(crew, 0.5);
+            Check(game.Level(Talent.Crew) == 1 && map.Hovered == null && !popup.gameObject.activeSelf, "失焦时按压或弹窗未清除");
+            crew.OnPointerMove(data);
+            Check(map.Hovered == crew && popup.gameObject.activeSelf, "重新聚焦后在原卡片上移动未恢复详情");
+            crew.OnPointerDown(data);
             hud.Close();
             // 编辑态不自动派发普通 MonoBehaviour 的 OnDisable，显式执行相同的输入清理。
             map.ResetInput();
             root.transform.Find("Cart").GetComponent<Button>().onClick.Invoke();
             root.transform.Find("Management/Research").GetComponent<Button>().onClick.Invoke();
             Release(crew, data);
+            Check(game.Level(Talent.Crew) == 1 && !popup.gameObject.activeSelf, "重开面板继承了上次按压或弹窗");
             Tap(crew, data);
-            Check(game.Level(Talent.Crew) == 1 && map.Armed == crew, "重开面板继承了上次的按压或确认");
-            Tap(crew, data);
-            Check(game.Level(Talent.Crew) == 2, "重开后主动确认无法购买");
+            Check(game.Level(Talent.Crew) == 2, "重开后无法单击购买");
             map.FinishReveal();
             CheckPanels(hud, game, save);
             CheckShop(hud, game, save, data);
-            return "界面动效和研究手势通过。已核对面板、按钮、计数器、预览、长按与取消、逐点扣费、视口、入账门槛、招募、基地存档操作、设置、GM、商店、换装、模型图标、RGB 调色研究和窗口限位。";
+            return "界面动效和研究手势通过。已核对面板、按钮、计数器、悬停详情、单击与取消、逐点扣费、视口、入账门槛、招募、基地存档操作、设置、GM、商店、换装、模型图标、RGB 调色研究和窗口限位。";
         }
         finally
         {
@@ -175,7 +173,7 @@ public sealed class MineResearchTests : MineStepInfoCfg
     }
     #endregion
 
-    #region 点选与按压
+    #region 悬停与单击
     /// <summary>仅查找已揭示的卡片。</summary>
     private static MineResearchPress Card(MineResearchMap map, string name) =>
         Array.Find(map.GetComponentsInChildren<MineResearchPress>(), card => card.name == name);
@@ -194,17 +192,39 @@ public sealed class MineResearchTests : MineStepInfoCfg
         Release(card, data);
     }
 
-    /// <summary>以固定时刻推进长按反馈，不等待真实时间或启动游戏循环。</summary>
-    private static void Hold(MineResearchPress card, double duration)
+    /// <summary>核对可见弹窗中指定的本地化文字。</summary>
+    private static bool HasText(Transform popup, string text) => popup.gameObject.activeInHierarchy &&
+        Array.Exists(popup.GetComponentsInChildren<Text>(), label => label.text == text);
+
+    /// <summary>在视口四角以最大倍率检查详情不被裁掉、不遮住当前节点，也不拦截下方卡片。</summary>
+    private static void CheckPopup(MineResearchMap map, MineResearchPress speed, PointerEventData data)
     {
-        double now = Time.unscaledTimeAsDouble;
-        card.map.BeginPress(card, now - duration);
-        bool ready = card.map.SampleHold(now);
-        float fill = card.progress.localScale.x;
-        Check(duration >= 0.4 ? ready && fill == 1f : !ready && fill > 0 && fill < 1, "长按进度或完成时机错误");
+        var viewport = (RectTransform)map.transform;
+        var graph = (RectTransform)viewport.Find("Graph");
+        var popup = (RectTransform)viewport.Find("ResearchPopup");
+        Check(!popup.gameObject.activeSelf && !viewport.parent.Find("Research"), "初始显示了弹窗或仍保留底栏");
+        Check(!Array.Exists(popup.GetComponentsInChildren<Graphic>(true), g => g.raycastTarget), "详情弹窗拦截了鼠标");
+        foreach (int x in new[] { -1, 1 })
+        foreach (int y in new[] { -1, 1 })
+        {
+            map.Center();
+            graph.anchoredPosition = new Vector2(x * 220, y * 100);
+            speed.OnPointerEnter(data);
+            map.Zoom(5, Vector2.zero);
+            var half = popup.sizeDelta * 0.5f;
+            var point = popup.anchoredPosition;
+            Check(popup.gameObject.activeSelf && popup.localScale == Vector3.one &&
+                viewport.rect.Contains(viewport.rect.center + point - half) &&
+                viewport.rect.Contains(viewport.rect.center + point + half) &&
+                Mathf.Abs(point.y - graph.anchoredPosition.y) > half.y + MineResearchPath.Height * 0.75f,
+                "缩放后详情超出视口或遮住了悬停卡片");
+            speed.OnPointerExit(data);
+            Check(!popup.gameObject.activeSelf, "移出卡片后仍显示悬停详情");
+        }
+        map.Center();
     }
 
-    /// <summary>检查自动选择、取消和多次松手不会多扣，逐点改造完成后重新要求玩家点选下一级。</summary>
+    /// <summary>检查悬停只预览，单击只扣一次，拖动或移出取消，逐点矿级和后续等级都能单击购买。</summary>
     private static void Verify(MineGame game, MineResearchMap map, PointerEventData data)
     {
         int purchases = 0;
@@ -216,22 +236,23 @@ public sealed class MineResearchTests : MineStepInfoCfg
         var center = close.TransformPoint(close.rect.center);
         map.GetComponentInParent<MineHud>().AdvanceCart(0.12f);
         Check(close.rect.Contains(close.InverseTransformPoint(center)), "研究页弹出时关闭按钮滑过了初始中心");
-        button.OnPointerEnter(data);
-        button.Advance(0.08f);
-        Check(icon.localScale.y > 1f && button.targetGraphic.transform.localScale == Vector3.one &&
-            speed.transform.parent.localScale == Vector3.one && speed.progress.localScale.x == 0f,
-            "卡片悬停未单独弹动图标或干扰了边框和长按进度");
-        button.OnPointerExit(data);
-        button.Advance(0.2f);
+        CheckPopup(map, speed, data);
+        var popup = map.transform.Find("ResearchPopup");
         var graph = (RectTransform)map.transform.Find("Graph");
         graph.anchoredPosition = new Vector2(12, 6);
         long gold = game.Gold, cost = game.Cost(Talent.Speed);
+        speed.OnPointerEnter(data);
+        button.OnPointerEnter(data);
+        button.Advance(0.08f);
+        Check(icon.localScale.y > 1f && button.targetGraphic.transform.localScale == Vector3.one &&
+            speed.transform.parent.localScale == Vector3.one, "卡片悬停未单独弹动图标或干扰了边框");
+        Check(HasText(popup, game.Text(1017)) && HasText(popup, game.Text(1106)) &&
+            HasText(popup, $"{cost:#,0}") && game.Gold == gold && purchases == 0, "悬停未显示移速详情或提前扣费");
         Tap(speed, data);
-        Check(map.Armed == speed && game.Gold == gold, "开窗默认选择被当作主动确认");
-        Hold(speed, 0.3);
-        Release(speed, data);
-        Check(game.Gold == gold, "进度未满提前松开时误购");
-        Tap(speed, data);
+        Check(HasText(popup, game.Text(1073)) && !HasText(popup, game.Text(1106)), "单击研究后详情未更新为已完成");
+        speed.OnPointerExit(data);
+        button.OnPointerExit(data);
+        button.Advance(0.2f);
         map.SampleReveal(0.15f);
         var border = Card(map, "Glove_2").transform.parent.GetComponent<Image>();
         Color revealing = border.color;
@@ -239,33 +260,39 @@ public sealed class MineResearchTests : MineStepInfoCfg
         ++gold;
         Check(border.color == revealing, "入账刷新覆盖了解锁中的卡片边框");
         map.SampleReveal(1f);
-        Check(game.Gold == gold - cost && purchases == 1, "再次点击未准确扣费一次");
+        Check(game.Gold == gold - cost && purchases == 1, "首次点击未准确扣费一次");
         Check(graph.anchoredPosition == new Vector2(12, 6), "新分支已经可见仍移动了视口");
-        Tap(Card(map, "Speed_3"), data);
-        Check(purchases == 1, "自动跳转到下一级后首次点击误购");
+        speed.OnPointerEnter(data);
+        Tap(speed, data);
+        Check(purchases == 1 && HasText(popup, game.Text(1073)), "已完成节点被重复购买或无法查看");
+        speed.OnPointerExit(data);
 
         var ore = Card(map, "Ore_2");
         gold = game.Gold;
         cost = game.Cost(Talent.Ore);
-        Hold(ore, 0.5);
+        ore.OnPointerEnter(data);
+        ore.OnPointerDown(data);
         ore.OnPointerExit(data);
+        ore.OnPointerEnter(data);
         Release(ore, data);
-        Hold(ore, 0.5);
+        ore.OnPointerDown(data);
         map.Zoom(1, Vector2.zero);
         Release(ore, data);
-        Hold(ore, 0.5);
+        ore.OnPointerDown(data);
         map.OnBeginDrag(data);
+        Check(map.Dragging && !popup.gameObject.activeSelf, "拖动时未隐藏详情");
         map.OnEndDrag(data);
         data.eligibleForClick = true;
         Release(ore, data);
-        Check(purchases == 1 && ore.progress.localScale.x == 0f && map.Pressed == null, "移出、缩放或拖动后手势未取消");
+        Check(purchases == 1 && HasText(popup, game.Text(1019)) && map.Pressed == null, "移出、缩放或拖动后手势未取消或详情未恢复");
         map.Center();
-        Hold(ore, 0.5);
-        Check(game.Gold == gold, "长按未松手就扣款");
+        ore.OnPointerDown(data);
+        Check(game.Gold == gold, "未松手就扣款");
         Release(ore, data);
         Release(ore, data);
         map.SampleReveal(1f);
-        Check(game.Gold == gold - cost && game.OreCountAtLeast(2) == 1 && purchases == 2, "长按没有只改造一个矿点");
+        Check(game.Gold == gold - cost && game.OreCountAtLeast(2) == 1 && purchases == 2 &&
+            Array.Exists(popup.GetComponentsInChildren<Text>(), t => t.text.Contains("2/3")), "单击未只改造一处或下一矿点未更新");
         Check(graph.anchoredPosition.x > 0, "越界的掉落研究未进入视口");
         Vector2 offset = graph.anchoredPosition;
         Tap(ore, data);
@@ -273,43 +300,55 @@ public sealed class MineResearchTests : MineStepInfoCfg
         Check(graph.anchoredPosition == offset && game.OreCountAtLeast(2) == 2, "同级矿点连买时移动了视口或进度不符");
         Tap(ore, data);
         map.SampleReveal(1f);
+        Check(game.Gold == gold - cost * 3 && purchases == 4 && HasText(popup, game.Text(1073)), "同级矿点完成后扣费或详情错误");
+        ore.OnPointerExit(data);
         Tap(Card(map, "Ore_3"), data);
-        Check(game.Gold == gold - cost * 3 && purchases == 4, "矿级完成后第一次点选新等级误购");
-        map.transform.parent.Find("Research").GetComponent<Button>().onClick.Invoke();
-        Check(game.OreCountAtLeast(3) == 1 && purchases == 5, "底栏研究未按当前目标购买");
+        Check(game.OreCountAtLeast(3) == 1 && purchases == 5, "首次单击新矿级未按目标购买");
         map.FinishReveal();
     }
     #endregion
 
     #region 面板刷新
-    /// <summary>从基地解锁空店，从个人页购买再返回换装，核对扣款、可见商品、工人隔离和松手位置。</summary>
+    /// <summary>从悬停研究到商店购买，检查未解锁入口、闲置库存、两类派送和换回自带装备。</summary>
     private static void CheckShop(MineHud hud, MineGame game, MineSaveBean save, PointerEventData pointer)
     {
         var root = hud.transform;
         hud.Close();
-        root.Find("Cart").GetComponent<Button>().onClick.Invoke();
+        var cart = root.Find("Cart").GetComponent<Button>();
+        cart.onClick.Invoke();
         var entry = root.Find("Management/Shop").GetComponent<Button>();
-        Check(!entry.interactable && !root.Find("EquipmentShop"), "商店未研究就能打开");
+        Check(!entry.gameObject.activeSelf && !root.Find("EquipmentShop"), "未研究时仍显示商店");
         root.Find("Management/Research").GetComponent<Button>().onClick.Invoke();
         var map = root.GetComponentInChildren<MineResearchMap>();
         var card = Card(map, "Shop_2");
         Check(!Card(map, "Skin_2") && !game.Upgrade(Talent.Skin), "开店前已能研究调色");
-        Tap(card, pointer);
+        card.OnPointerEnter(pointer);
+        Check(!game.ShopOpen && HasText(map.transform, game.Text(1109)), "悬停未显示商店详情或提前购买");
         Tap(card, pointer);
         map.FinishReveal();
         var gloveCard = Card(map, "Glove_2").transform.Find("Face/glove").GetComponent<Image>();
         Check(Card(map, "Skin_2") && !game.SkinUnlocked && game.Cost(Talent.Skin) == 30, "调色研究前置或价格错误");
         map.transform.parent.Find("Back").GetComponent<Button>().onClick.Invoke();
-        Check(game.ShopOpen && entry.interactable, "研究后基地入口未开放");
+        Check(game.ShopOpen && entry.gameObject.activeInHierarchy, "单击研究后商店入口仍隐藏");
         entry.OnPointerClick(pointer);
         var shop = root.Find("EquipmentShop");
-        Check(shop && shop.gameObject.activeSelf && !shop.Find("Glove_2").gameObject.activeSelf &&
-            Array.Exists(shop.GetComponentsInChildren<Text>(), t => t.text == game.Text(1125)), "空店提示或上架条件错误");
+        var hats = shop.Find("Hats");
+        var tools = shop.Find("Tools");
+        Check(hats.gameObject.activeInHierarchy && hats.childCount == MineGame.HatCount &&
+            HasText(shop, game.Text(1135)), "开店时未展示全套外观及用途");
+        for (int i = 1; i <= MineGame.HatCount; ++i)
+        {
+            var tile = hats.Find($"Hat{i}");
+            Check(tile.Find("Hat").GetComponent<Image>().sprite && HasText(tile, game.Text(1138 + i)) &&
+                game.HatCost(i) > 0 && game.OwnedHats(i) == 0, $"帽子 {i} 缺少图文、单价或提前入库");
+        }
+        shop.Find("ToolsTab").GetComponent<Button>().OnPointerClick(pointer);
+        Check(!tools.Find("Glove_2").gameObject.activeSelf && HasText(shop, game.Text(1125)), "空货架提示或上架条件错误");
         Check(game.Upgrade(Talent.Glove), "手套研究未成功");
         long price = game.EquipmentCost(true, 2);
-        var buy = shop.Find("Glove_2/Buy").GetComponent<Button>();
-        Check(buy.gameObject.activeInHierarchy && !shop.Find("Pick_2").gameObject.activeSelf &&
-            !shop.Find("Glove_3").gameObject.activeSelf && game.Owned(true, 2) == 0, "手套研究送货或其他商品误上架");
+        var buy = tools.Find("Glove_2/Buy").GetComponent<Button>();
+        Check(buy.gameObject.activeInHierarchy && !tools.Find("Pick_2").gameObject.activeSelf &&
+            !tools.Find("Glove_3").gameObject.activeSelf && game.Owned(true, 2) == 0, "手套研究送货或其他商品误上架");
         save.gold = price - 1;
         hud.Refresh();
         Check(!buy.interactable && !buy.GetComponent<Image>().raycastTarget, "金币不足时按下仍捕获购买操作");
@@ -317,8 +356,9 @@ public sealed class MineResearchTests : MineStepInfoCfg
         Check(buy.interactable && buy.GetComponent<Image>().raycastTarget && game.Gold == price,
             "入账后购买状态未恢复或自动扣费");
         shop.Find("Back").GetComponent<Button>().OnPointerClick(pointer);
-        Check(entry.gameObject.activeInHierarchy, "基地进入商店后无法原路返回");
+        Check(entry.gameObject.activeInHierarchy, "商店无法返回管理页");
         var world = new MineWorld(game, save, 760, 560, 602);
+        hud.RequestEquipment = world.RequestEquipment;
         world.WorkerInspected += hud.OpenEquipment;
         world.WorkerDragged += hud.FollowWorker;
         var porter = world.Workers.Find(w => w.Porter && w.Index == 1);
@@ -328,30 +368,58 @@ public sealed class MineResearchTests : MineStepInfoCfg
         world.Inspect(start);
         var panel = (RectTransform)root.Find("Equipment");
         Check(panel && panel.gameObject.activeSelf && panel.anchoredPosition.x > start.x, "未在工人身边打开装备页");
-        var image = panel.Find("Level2/Face/Tool").GetComponent<Image>();
-        var glove = image.sprite;
-        var equippedIcon = panel.Find("crew").GetComponent<Image>();
-        var basic = panel.Find("Level1/Face/Tool").GetComponent<Image>().sprite;
-        Check(glove && glove == shop.Find("Glove_2/Tool").GetComponent<Image>().sprite && glove == gloveCard.sprite &&
-            glove != basic && equippedIcon.sprite == basic, "装备、商店和研究图标不对应档位");
         var gloves = panel.Find("Level2").GetComponent<Button>();
-        gloves.OnPointerClick(pointer);
-        Check(shop.gameObject.activeSelf && game.Gold == price, "未经确认直接扣费或未打开商店");
+        var rack = panel.Find("Hats");
+        Check(!gloves.gameObject.activeSelf && !rack.gameObject.activeSelf && !panel.Find("RGB").gameObject.activeSelf,
+            "研究但未购买的工具、帽架或肤色区域提前显示");
+        hud.Close();
+        cart.onClick.Invoke();
+        entry.OnPointerClick(pointer);
         buy.OnPointerClick(pointer);
         buy.OnPointerClick(pointer);
         Check(!buy.interactable && game.Gold == 0 && game.Owned(true, 2) == 1 &&
-            Array.Exists(buy.transform.parent.GetComponentsInChildren<Text>(), t => t.text == "1 / 1"),
-            "购买后余额、持有数量或空闲数量未刷新");
-        shop.Find("Back").GetComponent<Button>().OnPointerClick(pointer);
-        Check(panel.gameObject.activeSelf && game.EquipmentLevel(true, 1) == 1 && gloves.interactable,
-            "购买后自动装备或返回时丢失原工人");
+            HasText(buy.transform.parent, "1 / 1"), "购买后余额、持有数量或空闲数量未刷新");
+        shop.Find("HatsTab").GetComponent<Button>().OnPointerClick(pointer);
+        game.Deposit(game.HatCost(1));
+        hats.Find("Hat1/Buy").GetComponent<Button>().OnPointerClick(pointer);
+        Check(game.Gold == 0 && game.AvailableHats(1) == 1 && game.HatStyle(true, 1) == 0,
+            "购买帽子未入库或直接替换了职业帽");
+        hud.OpenEquipment(porter, start);
+        var glove = panel.Find("Level2/Face/Tool").GetComponent<Image>().sprite;
+        var equippedIcon = panel.Find("crew").GetComponent<Image>();
+        var basic = panel.Find("Level1/Face/Tool").GetComponent<Image>().sprite;
+        Check(glove && glove == tools.Find("Glove_2/Tool").GetComponent<Image>().sprite && glove == gloveCard.sprite &&
+            glove != basic && equippedIcon.sprite == basic && gloves.interactable, "装备、商店和研究图标不对应档位");
+        Check(rack.Find("Hat1").gameObject.activeInHierarchy && !rack.Find("Hat2").gameObject.activeSelf &&
+            rack.Find("Hat1/Face/Hat").GetComponent<Image>().sprite == hats.Find("Hat1/Hat").GetComponent<Image>().sprite,
+            "个人页未按背包帽子显示或图标不一致");
         gloves.OnPointerClick(pointer);
+        Check(!panel.gameObject.activeSelf && porter.Delivery != null && game.Available(true, 2) == 0 &&
+            game.EquipmentLevel(true, 1) == 1, "换装没有收起界面或在拾取前生效");
+        hud.OpenEquipment(world.Workers.Find(w => w.Porter && w.Index == 0), start);
+        Check(!gloves.gameObject.activeSelf, "已派出的唯一一副手套仍可供其他人领取");
+        FinishDelivery(world, porter);
+        hud.OpenEquipment(porter, start);
         Check(!gloves.interactable && game.EquipmentLevel(true, 1) == 2 && equippedIcon.sprite == glove &&
             game.EquipmentLevel(true, 0) == 1, "换装影响了其他工人");
         panel.Find("Level1").GetComponent<Button>().OnPointerClick(pointer);
+        FinishDelivery(world, porter);
+        hud.OpenEquipment(porter, start);
         Check(game.Available(true, 2) == 1 && equippedIcon.sprite == basic, "换回基础手套后库存或图标未恢复");
+        rack.Find("Hat1").GetComponent<Button>().OnPointerClick(pointer);
+        Check(porter.Delivery?.Hat == true && game.HatStyle(true, 1) == 0, "帽子跳过派送直接穿戴");
+        FinishDelivery(world, porter);
+        hud.OpenEquipment(porter, start);
+        Check(game.HatStyle(true, 1) == 1 && !rack.Find("Hat1").GetComponent<Button>().interactable &&
+            game.EquipmentValue(true, 1) == 1, "帽子的外观或属性错误");
+        rack.Find("Hat0").GetComponent<Button>().OnPointerClick(pointer);
+        FinishDelivery(world, porter);
+        hud.OpenEquipment(porter, start);
+        Check(game.AvailableHats(1) == 1 && game.HatStyle(true, 1) == 0, "换回职业帽未归还外观");
+        save.gold = 0;
         CheckSkin(hud, game, panel, world, porter, pointer);
         hud.Close();
+        porter.Position = new Vector2(70, 4);
         world.Press(start);
         world.Hold(start, MineWorld.DragHoldTime);
         world.Release(new Vector2(740, 540), 0.32f);
@@ -373,13 +441,20 @@ public sealed class MineResearchTests : MineStepInfoCfg
         hud.Close();
     }
 
+    /// <summary>逐帧推进到工人实际完成换装，避免用手动穿戴掩盖界面漏接。</summary>
+    private static void FinishDelivery(MineWorld world, MineWorld.Worker worker)
+    {
+        Check(worker.Delivery != null, "点击没有发出装备");
+        for (int i = 0; i < 1200 && worker.Delivery != null; ++i) world.Advance(1f / 30f);
+        Check(worker.Delivery == null, "换装任务没有在限定时间内完成");
+    }
+
     /// <summary>检查独立研究的解锁、逐通道修改、跨员工回填和默认色恢复。</summary>
     private static void CheckSkin(MineHud hud, MineGame game, RectTransform panel, MineWorld world,
         MineWorld.Worker porter, PointerEventData pointer)
     {
         var rgb = panel.Find("RGB");
-        Check(!rgb.gameObject.activeSelf && Array.Exists(panel.GetComponentsInChildren<Text>(),
-            label => label.text == game.Text(1132)), "未研究就出现滑杆或缺少调色提示");
+        Check(!rgb.gameObject.activeSelf && !HasText(panel, game.Text(1132)), "未研究就出现滑杆或调色提示");
         float height = panel.sizeDelta.y;
         game.Deposit(game.Cost(Talent.Skin));
         hud.Close();
@@ -387,9 +462,8 @@ public sealed class MineResearchTests : MineStepInfoCfg
         hud.transform.Find("Management/Research").GetComponent<Button>().onClick.Invoke();
         var map = hud.GetComponentInChildren<MineResearchMap>();
         var skin = Card(map, "Skin_2");
-        Tap(skin, pointer);
-        Check(!game.SkinUnlocked && Array.Exists(map.transform.parent.GetComponentsInChildren<Text>(),
-            label => label.text == game.Text(1131)), "首次点击未预览调色说明");
+        skin.OnPointerEnter(pointer);
+        Check(!game.SkinUnlocked && HasText(map.transform, game.Text(1131)), "悬停未预览调色说明");
         Tap(skin, pointer);
         map.FinishReveal();
         hud.OpenEquipment(porter, Vector2.zero);
@@ -405,10 +479,11 @@ public sealed class MineResearchTests : MineStepInfoCfg
         var chosen = new Color32(17, 192, 0, 255);
         Check(game.SkinColor(true, 1).Equals(chosen) && game.SkinColor(true, 0).Equals((Color32)Color.white) &&
             Array.Exists(rgb.GetComponentsInChildren<Text>(), label => label.text == "#11C000"), "调色串人或色值显示错误");
-        var tool = panel.Find("Level2/Face/Tool").GetComponent<Image>();
+        var tool = panel.Find("Level1/Face/Tool").GetComponent<Image>();
         var gloves = tool.sprite;
         hud.OpenEquipment(world.Workers.Find(w => !w.Porter), Vector2.zero);
-        Check(tool.sprite && tool.sprite != gloves && red.value == 255 && green.value == 255 && blue.value == 255 &&
+        Check(tool.sprite && tool.sprite != gloves && !panel.Find("Level2").gameObject.activeSelf &&
+            red.value == 255 && green.value == 255 && blue.value == 255 &&
             !reset.interactable, "切换职业没有更新模型图标或肤色");
         hud.OpenEquipment(porter, Vector2.zero);
         Check(tool.sprite == gloves && red.value == 17 && green.value == 192 && blue.value == 0 && reset.interactable,

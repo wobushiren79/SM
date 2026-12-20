@@ -52,10 +52,11 @@ public sealed partial class MineHud
         return TextHandler.Instance.GetTextReplace(TextHandler.Instance.MineText(id), tokens);
     }
 
-    /// <summary>管理和设置页均显示当前档位。</summary>
+    /// <summary>在管理、设置和开发版 GM 的深色页眉内显示短档号，右侧留给矿车插画。</summary>
     private void SlotIndicator(RectTransform panel)
     {
-        Label(panel, 150, 12, 110, 28, 15, Muted, TextAnchor.MiddleRight, SlotText(1062, ActiveSlot));
+        Block(panel, 118, 20, 1, 15, Light);
+        Label(panel, 126, 14, 64, 28, 15, Light, TextAnchor.MiddleLeft, SlotText(1046, ActiveSlot));
     }
 
     /// <summary>基地主页最近一次保存结果，切换语言时用于恢复提示。</summary>
@@ -68,22 +69,22 @@ public sealed partial class MineHud
         saveMessage.text = string.Empty;
     }
 
-    /// <summary>在基地主页的操作提示行显示当前档位的保存结果。</summary>
+    /// <summary>基地主页的提示行用深绿表示保存成功，暗红表示需要重试。</summary>
     public void SaveResult(bool success)
     {
         LastSaveResult = success;
         saveMessage.text = game.Text(success ? 1055 : 1056);
-        saveMessage.color = success ? Mint : Coral;
+        saveMessage.color = success ? Pine : Coral;
     }
     #endregion
 
     #region 启动与档位摘要
-    /// <summary>启动菜单只有一个选档入口。删除时单独显示档号和不可恢复提示。</summary>
+    /// <summary>橙色开始按钮进入选档。删除时单独显示档号和不可恢复提示。</summary>
     private void BuildStart()
     {
         menu = Panel("Start", 240, 194, 1041, true);
-        StartAction("StartGame", "pick", 62, 1042, Pine, Mint, () => OpenSlots());
-        StartAction("Exit", "quit", 112, 1044, Stone, Coral, () => QuitRequested?.Invoke());
+        StartAction("StartGame", "pick", 62, 1042, KeyStyle.Orange, Light, () => OpenSlots());
+        StartAction("Exit", "quit", 112, 1044, KeyStyle.Ivory, Ink, () => QuitRequested?.Invoke());
         Label(menu, 12, 158, 216, 26, 14, Muted, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1058));
 
         slots = Panel("Slots", 458, 360, 1045);
@@ -93,31 +94,32 @@ public sealed partial class MineHud
 
         // 确认按钮低于所有档位行，避免连点删除按钮时误确认。
         confirm = Panel("DeleteSave", 368, 204, 1049, true);
-        question = Label(confirm, 16, 62, 336, 32, 18, Light, TextAnchor.MiddleCenter);
+        question = Label(confirm, 16, 62, 336, 32, 18, Ink, TextAnchor.MiddleCenter);
         Label(confirm, 16, 98, 336, 28, 15, Coral, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1051));
-        var cancel = ActionBar(confirm, "Cancel", 16, 146, 160, 42, Stone, () => OpenSlots());
-        Label(cancel, 8, 5, 144, 30, 16, Light, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1052));
-        var accept = ActionBar(confirm, "Confirm", 192, 146, 160, 42, Coral, ConfirmDelete);
-        Label(accept, 8, 5, 144, 30, 16, Ink, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1049));
+        var cancel = ActionBar(confirm, "Cancel", 16, 146, 160, 42, KeyStyle.Ivory, () => OpenSlots());
+        Label(cancel, 8, 5, 144, 30, 16, Ink, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1052));
+        var accept = ActionBar(confirm, "Confirm", 192, 146, 160, 42, KeyStyle.Row, ConfirmDelete);
+        Label(accept, 8, 5, 144, 30, 16, Coral, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1049));
     }
 
-    /// <summary>带像素图标的启动菜单按钮。</summary>
-    private void StartAction(string key, string icon, int y, int id, Color fill, Color tint, UnityAction action)
+    /// <summary>按指定键面与文字配色绘制带像素图标的启动菜单按钮。</summary>
+    private void StartAction(string key, string icon, int y, int id, KeyStyle style, Color tint, UnityAction action)
     {
-        var row = ActionBar(menu, key, 16, y, 208, 44, fill, action);
+        var row = ActionBar(menu, key, 16, y, 208, 44, style, action);
         Icon(row, icon, 38, 5, 32);
         Label(row, 84, 5, 110, 32, 18, tint, TextAnchor.MiddleLeft, TextHandler.Instance.MineText(id));
     }
 
-    /// <summary>删除按钮直接挂在固定行根下，与摘要面层独立弹动，损坏的存档也能删除。</summary>
+    /// <summary>米色档位行显示余额槽和人数，独立的删除按钮在存档损坏时仍然可用。</summary>
     private SlotRow CreateSlot(int slot, int y)
     {
-        var row = ActionBar(slots, $"Slot{slot}", 16, y, 426, 72, Stone, () => Choose(slot), out var choose);
-        Label(row, 12, 6, 78, 26, 16, Light, TextAnchor.MiddleLeft, SlotText(1046, slot));
-        var delete = ActionBar(choose.transform, "Delete", 344, 15, 70, 40, Night, () => AskDelete(slot), out var remove);
+        var row = ActionBar(slots, $"Slot{slot}", 16, y, 426, 72, KeyStyle.Row, () => Choose(slot), out var choose);
+        Label(row, 12, 6, 76, 26, 16, Ink, TextAnchor.MiddleLeft, SlotText(1046, slot));
+        var delete = ActionBar(choose.transform, "Delete", 344, 15, 70, 40, KeyStyle.Ivory, () => AskDelete(slot), out var remove);
         Label(delete, 2, 0, 66, 38, 15, Coral, TextAnchor.MiddleCenter, TextHandler.Instance.MineText(1060));
         var details = Place(row, "Summary", 12, 36, 240, 26);
-        Icon(details, "coin", 0, 5, 16);
+        Inset(details, -4, -2, 126, 30);
+        Icon(details, "coin", 2, 5, 16);
         Icon(details, "miner", 128, 5, 16);
         Icon(details, "porter", 185, 5, 16);
         return new SlotRow
@@ -126,11 +128,11 @@ public sealed partial class MineHud
             delete = remove,
             date = Label(row, 88, 6, 162, 26, 14, Muted, TextAnchor.MiddleRight),
             status = Label(row, 12, 36, 240, 26, 15, Muted),
-            action = Label(row, 256, 15, 84, 38, 16, Mint, TextAnchor.MiddleCenter),
+            action = Label(row, 256, 15, 84, 38, 16, Pine, TextAnchor.MiddleCenter),
             details = details.gameObject,
-            gold = Label(details, 23, 0, 100, 26, 16, Gold),
-            miners = Label(details, 150, 0, 30, 26, 16, Light),
-            porters = Label(details, 207, 0, 30, 26, 16, Light)
+            gold = Label(details, 22, 0, 94, 26, 16, Gold, TextAnchor.MiddleRight),
+            miners = Label(details, 150, 0, 30, 26, 16, Ink),
+            porters = Label(details, 207, 0, 30, 26, 16, Ink)
         };
     }
 
@@ -195,7 +197,7 @@ public sealed partial class MineHud
             row.status.text = TextHandler.Instance.MineText(info.Exists ? 1048 : 1047);
             row.status.color = info.Exists ? Coral : Muted;
             row.action.text = row.button.interactable ? TextHandler.Instance.MineText(valid ? 1061 : 1059) : "";
-            row.action.color = Mint;
+            row.action.color = Pine;
             row.details.SetActive(valid);
             if (!valid) continue;
             row.gold.text = Amount(info.Gold);

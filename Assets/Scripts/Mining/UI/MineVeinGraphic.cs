@@ -187,11 +187,7 @@ internal sealed class MineVeinGraphic : MaskableGraphic
     #endregion
 
     #region 耐久条
-    private static readonly Color32 Ink = new(14, 18, 32, 255);
-    private static readonly Color32 Mint = new(118, 230, 194, 255);
-    private static readonly Color32 Amber = new(255, 207, 100, 255);
-
-    /// <summary>每条先画深色底再画剩余耐久，沿用水平条、两像素边距与三分之一变色阈值。</summary>
+    /// <summary>耐久条沿用矿车的深紫底和亮绿填充，剩余不超过三分之一时转为亮黄。</summary>
     protected override void OnPopulateMesh(VertexHelper stream)
     {
         stream.Clear();
@@ -202,8 +198,9 @@ internal sealed class MineVeinGraphic : MaskableGraphic
             float x = vein.Position.x;
             float y = vein.Position.y + (vein.Side == 0 ? 15f : 32f) * scale;
             float width = Mathf.Max(1f, 40f * scale * vein.Hp / vein.FullHp);
-            RectQuad(stream, x - 22f * scale, y - 4f * scale, 44f * scale, 8f * scale, Ink);
-            RectQuad(stream, x - 20f * scale, y - 2f * scale, width, 4f * scale, vein.Hp * 3 > vein.FullHp ? Mint : Amber);
+            RectQuad(stream, x - 22f * scale, y - 4f * scale, 44f * scale, 8f * scale, MineHud.Night);
+            RectQuad(stream, x - 20f * scale, y - 2f * scale, width, 4f * scale,
+                vein.Hp * 3 > vein.FullHp ? MineHud.Mint : MineHud.Gold);
         }
     }
 

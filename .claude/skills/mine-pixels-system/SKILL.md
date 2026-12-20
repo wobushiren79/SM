@@ -35,9 +35,9 @@ watched_files:
 
 ## 装备模型图集
 
-个人装备页、商店、矿镐与手套研究卡和底部预览按实际档位调用 `ToolIcon(bool porter, int level)`。研究树仍为其他分支使用 `TalentIcons` 中的原生像素键。工具图标由 [WorkerGear.ToolPixels](../../../Assets/Scripts/Mining/Art/WorkerGear.cs) 取五档真实模型和材质色板生成，投影、遮挡与描边见[装备指南](../mine-gear-system/SKILL.md)。
+个人装备页、商店和矿车抛出的派送件共用 `ToolIcon(bool porter, int level)` 与 `HatIcon(bool porter, int style)`。矿镐与手套研究卡和悬浮详情按实际档位取工具图标，其他研究用 `TalentIcons` 中的原生像素键。模型图标由 [WorkerGear.ToolPixels 和 HatPixels](../../../Assets/Scripts/Mining/Art/WorkerGear.cs) 取实际网格和色板生成，投影、遮挡与描边见[装备指南](../mine-gear-system/SKILL.md)。
 
-装备使用独立的 320×128 RGBA32 图集，按需生成每格 64×64 的精灵，双线性过滤后以 32×32 显示。以左下角为原点，矿镐行在下、手套行在上，列号取等级减一。刷新和换页时复用精灵，`Dispose` 释放所有已生成的切片与纹理。核对 `MineWorkerTests.CheckToolIcons` 在创建任何工人之前就能检查透明留边、明暗、轮廓差异、缓存和回收。
+装备使用独立的 320×320 RGBA32 图集。`GearIcon` 以左下角为原点，每行五格，每格 64×64，双线性过滤。先将整张纹理清为透明，防止派送图标翻转时采到未写入的相邻格。前两行依次为五级矿镐和手套，随后依次放默认矿工帽、默认搬运工帽和 1～10 号商店帽。款式 0 按职业区分，商店帽跨职业共用。工具常显示为 32×32，货架帽子为 60×60。仅在首次取图时生成，换页和派送复用精灵。`Dispose` 释放所有已生成的切片与纹理。`MineWorkerTests.CheckToolIcons` 在创建任何工人之前检查 22 张图的透明留边、明暗、轮廓差异、缓存和回收。
 
 ## 矿脉材质
 

@@ -25,7 +25,7 @@ watched_files:
 
 新建和继续游戏都在 `Enter` 主线程通过 `new MineGame(data, MineResearchLayout.Load())` 应用研究树。通过「游戏 → 屏幕矿工 → 研究树编辑器」保存的配置位于 `Assets/Resources/MineResearchLayout.asset`，仅传存档构造的编辑态测试使用默认树。
 
-`BindInput` 与 `OnDestroy` 成对管理 `RightClick.performed`。在场工人的 `WorkerInspected` 和 `WorkerDragged` 随矿场订阅和解绑，转发给当前 HUD。购买单件和换装经 `Purchase` 同步和提交本档快照。RGB 滑杆只发 `Changed`，由 `RefreshStatus` 标记待保存，下一次自动、手动或离场保存写入。`MineView.Draw` 直接读取当前颜色，现有员工继续当前任务。
+`BindInput` 与 `OnDestroy` 成对管理 `RightClick.performed`。在场工人的 `WorkerInspected` 和 `WorkerDragged` 随矿场订阅和解绑，转发给当前 HUD。`BuildHud` 在非零档位绑定 `hud.RequestEquipment = world.RequestEquipment`。购买入库和拾取换装分别经 `Purchase` 提交本档快照。发货只在本局预留，途中保存保留旧穿戴与已购总量，重开不续送。RGB 滑杆只发 `Changed`，由 `RefreshStatus` 标记待保存，下一次自动、手动或离场保存写入。`MineView.Draw` 直接读取当前颜色，现有员工继续当前任务。
 
 ## 删除存档
 
@@ -33,9 +33,9 @@ watched_files:
 
 ## 语言与测试包
 
-- `ChangeLanguage` 记录当前槽位、计数器展开状态和保存反馈，重建 HUD 后调用 `RestoreSettings`。保留原来的 `MineGame`、`MineWorld` 和队列。手动保存经 `ReportSave` 等到队列空闲，只回填同一局的当前 HUD。结果显示在基地主页的存档按钮下方。
+- `ChangeLanguage` 记录当前槽位、计数器展开状态和保存反馈，重建 HUD 后调用 `RestoreSettings`。保留原来的 `MineGame`、`MineWorld` 和队列，换装继续沿原轨迹推进。手动保存经 `ReportSave` 等到队列空闲，只回填同一局的当前 HUD。结果显示在基地主页的存档按钮下方。
 - `BindInput` 将 `ScrollWheel` 指定给输入模块，销毁时释放 `scrollRef`。研究拖动时保持窗口交互。工人长按来自 `Click.performed` 和 `Click.canceled`，场景销毁时同时解绑。失焦、挂起、入口停用及成功返回选档时调用当前世界的 `CancelPress`，迟到的松手事件不得触发新矿场的点击。
-- 编辑器和 Development Build 由 `AlignPerformance` 在画布上复用 [MinePerformanceOverlay](../../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs)。组件随画布启停 `PerformanceUtil`，场景入口无需创建 `FPSHandler`。性能行顶部至少留 50 个逻辑像素，放大矿石时同比加大。性能行显示单个实测 FPS。每次重建局内 HUD 时绑定 `FrameRateRequested` 并回填 `desktop.FrameRate`。`ChangeFrameRate` 先应用再高亮，窗口失焦、静置和最小化均保持玩家选择。退出时 `desktop.Dispose()` 恢复进入场景前的目标帧率和垂直同步。按[打包偏好](../../memory/feedback_screenminer_development_build.md)检查输出和浮层。
+- 编辑器和 Development Build 由 `AlignPerformance` 在画布上复用 [MinePerformanceOverlay](../../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs)。组件随画布启停 `PerformanceUtil`，场景入口无需创建 `FPSHandler`。性能行顶部至少留 50 个逻辑像素，放大矿石时同比加大。检查重建 HUD 后只有一块深紫色底板，实测 FPS 只显示一次。每次重建局内 HUD 时绑定 `FrameRateRequested` 并回填 `desktop.FrameRate`。`ChangeFrameRate` 先应用再高亮，窗口失焦、静置和最小化均保持玩家选择。退出时 `desktop.Dispose()` 恢复进入场景前的目标帧率和垂直同步。按[打包偏好](../../memory/feedback_screenminer_development_build.md)检查输出和浮层。
 
 ## 大小与庆祝
 

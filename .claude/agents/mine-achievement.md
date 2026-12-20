@@ -18,7 +18,7 @@ watched_files:
 
 先读 [mine-achievement-system](../skills/mine-achievement-system/SKILL.md)。核对 [MineGame.Upgrade](../../Assets/Scripts/Mining/MineGame.cs) 的购买校验与最高矿级，首个矿点升级到某一新矿种时触发一次。扩容补点、重新载入、招募、入账及后台存档重试都不能重播。
 
-调整[研究树](mine-talent.md)前置后，旧档已达到的矿级仍计入成就。换线后核对矿级进度和已解锁的奖杯。解锁商店、装备或肤色调节，购入装备或修改个人 RGB 都不触发新矿成就。
+调整[研究树](mine-talent.md)前置后，旧档已达到的矿级仍计入成就。换线后核对管理页的成就数字、点亮的宝石数和册内解锁条目是否一致。悬停研究只显示详情。解锁商店、装备或肤色调节，购买与拾取工具或帽子，修改个人 RGB 都不触发新矿成就。
 
 从 [ScreenMine](../../Assets/Scripts/Mining/ScreenMine.cs) 跟踪当前档位的事件，再检查 [成就册与提示](../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 和 [烟花](../../Assets/Scripts/Mining/UI/MineFireworks.cs)。中英文切换、移动矿车、关闭特效、计数器折叠都应保持正确的显示和命中。调整目标帧率保留当前横幅和烟花的播放进度。继续游戏不重播已达成的庆祝，确认删除并重建后该槽从零项成就开始。切档不继承庆祝进度，忽略旧档矿块不会改变已解锁矿级。
 

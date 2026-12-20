@@ -292,7 +292,7 @@ internal sealed partial class MineWorld
             columns.Add(spareColumns.Count > 0 ? spareColumns.Pop() : new Column(this));
     }
 
-    /// <summary>按序号同步矿级，初始和扩容矿点使用相同的随机规则。研究缩短停工时间时立即检查是否可复工。</summary>
+    /// <summary>同步矿级与员工，立即应用停工研究并撤回已取消预订的装备。</summary>
     internal void Sync()
     {
         for (int i = 0; i < Veins.Count; ++i)
@@ -313,6 +313,7 @@ internal sealed partial class MineWorld
         int miners = 0, porters = 0;
         foreach (var worker in Workers)
         {
+            if (worker.Delivery != null) AdvanceEquipment(worker, 0);
             WorkTime(worker, 0);
             if (worker.Porter) porters++;
             else miners++;
@@ -433,7 +434,7 @@ internal sealed partial class MineWorld
         }
     }
 
-    /// <summary>按不超过 1/30 秒的子步推进矿场，在派工前处理本步到期的散矿。</summary>
+    /// <summary>按不超过 1/30 秒的子步推进矿场和装备飞行，在派工前处理散矿到期并优先完成换装。</summary>
     internal void Advance(float seconds)
     {
         float speed = game.Current(Talent.Speed);
@@ -450,14 +451,16 @@ internal sealed partial class MineWorld
             launchCooldown = Mathf.Max(0, launchCooldown - step);
             foreach (var w in Workers)
             {
+                float landed = w.Delivery == null ? step : AdvanceEquipment(w, step);
                 if (w.Entering)
                 {
                     EnterMine(w, step);
                     continue;
                 }
-                float work = WorkTime(w, step);
+                float work = Mathf.Min(landed, WorkTime(w, step));
                 if (work <= 0) continue;
-                if (w.Porter) MovePorter(w, speed, work);
+                if (w.Delivery != null) FetchEquipment(w, speed, work);
+                else if (w.Porter) MovePorter(w, speed, work);
                 else MoveMiner(w, speed, cadence, work);
             }
         }

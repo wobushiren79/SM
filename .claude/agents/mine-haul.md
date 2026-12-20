@@ -14,7 +14,7 @@ watched_files:
 
 长按抓起时，先解除补货预订，再用 `DropCargo` 从原手持位置逐块掉矿并取消投掷。用 `DragPorter` 核对手套装有多块时的矿级、库存和重新落稳后的寿命。已投向车斗的货物继续原来的投递，抵达时按实际块数更新车斗。
 
-`MovePorter` 按 `EquipmentValue(true, w.Index)` 读取个人手套容量。换小手套保留已装货物，达到新容量时解除额外预订。右键不会打断搬运，长按仍会卸货。
+`MovePorter` 按 `EquipmentValue(true, w.Index)` 读取个人手套容量。右键查看继续搬运，`RequestEquipment` 成功后即解除补货预订和投掷前摇，保留手中货物。经 `WalkGround` 抱矿取装备，拾取后按新容量补货或返程。长按抓起仍会卸货。检查 `EquipmentPickup` 中的手套降级。
 
 维护 `Reserve`、`MovePorter`、`Throw` 的衔接。弹跳期间保留落点，不开放搬运。装货距离取矿块半宽，随本局倍率变化，100% 时为 9.6 像素。投掷起点跟随 `WorkerHeight`，调整大小时保留手中货物和预订，矿车坐标保持原值。核对从落稳、手中到抛入矿车的库存转移，验证矿车在左右两端以及搬运途中拖动的情况。
 

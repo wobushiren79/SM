@@ -23,7 +23,7 @@ watched_files:
 
 [MinePerformanceOverlay](../../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs) 按实际经过的时间和 `Time.frameCount` 差值计算一秒平均 FPS。CPU、GPU 和内存沿用框架采样，画布停用时释放 `PerformanceUtil`。
 
-开发包和正式包共用[本机目标帧率](../mine-desktop-system/SKILL.md)，正式包排除性能行。用户在开发包调整设置页档位后，用 FPS 核对实际表现，再重启检查本机选择。打包工具本身不修改运行时档位或项目设置。
+开发包和正式包共用[本机目标帧率](../mine-desktop-system/SKILL.md)，正式包排除性能行。用户在开发包调整设置页档位后，查看左侧带橙色竖条的性能行，用 FPS 核对实际表现，再重启检查本机选择。打包工具本身不修改运行时档位或项目设置。
 
 ## 开发包 GM
 

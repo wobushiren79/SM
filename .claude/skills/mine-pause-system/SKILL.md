@@ -19,6 +19,10 @@ watched_files:
 5. 按本局 `WorkerHeight` 和 `ChunkWidth` 计算帽顶和命中半径。侧墙 `BodyOrigin` 把点击中心移到距边框 `WallReach × WorkerHeight` 的身体处。最外侧搬运工停工时，`PauseInset` 统一给身体点击、落矿碰撞及骨架显示提供靠边补偿。调节尺寸后保留 `PauseTime`、手中货物和工作状态。
 6. `CheckImpact` 跳过拖拽和自由下落中的搬运工。两职在高于两倍身高处松手时，`Fall` 在触地子步进入 `PauseKind.FallStun`。`Stun` 扣除本步碰撞前的时间，摔晕和砸晕都由 `WorkTime` 读取 `game.StunSeconds`。防砸研究即时生效，免休息不能提前解除眩晕。摔晕用 `StaggerAfterFall`，再次被砸时切回普通受击并重新计时。
 
+## 停工时的装备
+
+[申请工具或帽子](../mine-workers-system/SKILL.md)保留 `WallReturn` 和 `PauseTime`，装备先由 `AdvanceEquipment` 独立落地。取货只用飞行结束与 `WorkTime` 都允许行动的时间。被拖起或受击会将 `Delivery.Pickup` 归零，原落点与库存预订仍在。重新恢复后再去拾取。用 `MineRulesTests.CheckHatPickup` 检查打盹时收货、拖放、摔晕和复工。
+
 ## 研究和表现
 
 - [经营逻辑](../../../Assets/Scripts/Mining/MineGame.cs)读取第 11～13 组。防砸训练缩短眩晕至 0.5 秒，专注训练降低概率，快速恢复缩短休息。任一休息参数为零后立即免休息，已购买等级保留。参见[研究](../mine-talent-system/SKILL.md)。

@@ -37,6 +37,7 @@ public sealed partial class MineGame
         data.porters = Mathf.Clamp(data.porters, 1, Capacity);
         RestoreEquipment(false, ref data.picks, ref data.minerOutfits);
         RestoreEquipment(true, ref data.gloves, ref data.porterOutfits);
+        RestoreHats();
         data.gold = Math.Max(0, data.gold);
         data.volume = float.IsFinite(data.volume) ? Mathf.Clamp01(data.volume) : 0.4f;
         data.sizeMultiplier = ClampSize(data.sizeMultiplier);
@@ -144,7 +145,7 @@ public sealed partial class MineGame
     private readonly Dictionary<int, MineResearchLayout.Node> research = new();
     internal readonly List<Vector2> researchCenters = new();
 
-    /// <summary>开窗默认选中及居中的入口。</summary>
+    /// <summary>研究树开窗和居中的入口。</summary>
     internal MineResearchLayout.Node ResearchStart { get; private set; }
 
     /// <summary>每局复制一次已验证的研究图，保证界面和购买使用同一套关系，旧配置失效时保留可玩性。</summary>

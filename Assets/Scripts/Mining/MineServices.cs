@@ -245,6 +245,7 @@ internal sealed class MineSaveQueue
             snapshot.oreTiers = (int[])data.oreTiers?.Clone();
             snapshot.picks = (int[])data.picks?.Clone();
             snapshot.gloves = (int[])data.gloves?.Clone();
+            snapshot.hats = (int[])data.hats?.Clone();
             snapshot.minerOutfits = (MineSaveBean.Outfit[])data.minerOutfits?.Clone();
             snapshot.porterOutfits = (MineSaveBean.Outfit[])data.porterOutfits?.Clone();
             snapshot.volume = data.volume;

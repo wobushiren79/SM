@@ -17,7 +17,7 @@ watched_files:
 ## 先定位动作来源
 
 1. [MineWorldWorkers.cs](../../../Assets/Scripts/Mining/MineWorldWorkers.cs) 的 `PositionEntrance`、`Follow`、`MoveMiner`、`MovePorter`、`Throw` 决定状态、方向与相位。工人调度见 [mine-workers-system](../mine-workers-system/SKILL.md)。
-2. [MineView.Draw](../../../Assets/Scripts/Mining/UI/MineView.cs) 设置统一缩放，逐帧调用 `Present(worker, index, equipmentLevel, dt, resized)`。工具等级按职业和职业内序号读取。随后用 `SetSkin(Color32)` 同步两套表情属性块中的个人 RGB，跳过骨骼采样时仍能立即换色。近黑色通过 `DisplaySkin` 提亮，避免阴影透出桌面。脚底位置变化时立即更新模型根。坐标映射见 [mine-view-system](../mine-view-system/SKILL.md)。
+2. [MineView.Draw](../../../Assets/Scripts/Mining/UI/MineView.cs) 设置统一缩放，逐帧调用 `SetHat(style)`、`Present(worker, index, equipmentLevel, dt, resized)`。按职业和职业内序号读取已拾取的工具与帽子。默认款 0 按职业更新，1～10 号帽子跨职业共享网格和材质。随后用 `SetSkin(Color32)` 同步两套表情属性块中的个人 RGB，跳过骨骼采样时仍能立即换色。近黑色通过 `DisplaySkin` 提亮，避免阴影透出桌面。脚底位置变化时立即更新模型根。坐标映射见 [mine-view-system](../mine-view-system/SKILL.md)。
 3. [WorkerRig.cs](../../../Assets/Scripts/Mining/Art/WorkerRig.cs) 延迟绑定 `Rig/Hips/Spine/Head`、左右臂的 `Grip.L/R` 和腿骨。模型正脸朝负 Z，`Rig` 已绕 X 旋转 90°。朝向 -1 为左、+1 为右，侧攀时表示墙所在侧。
 
 ## 轻量网格
@@ -32,14 +32,14 @@ watched_files:
 - `Present` 用 `Workers` 下标乘 `DepthStep` 确定根节点 Z，先加入者在前。只有 `Drag` 使用 `-DepthStep`，松手恢复原深度。矿工与搬运工各自的 `Worker.Index` 会重复，不能用来分层。根节点间距按最大身高预留，改变倍率无需重排。
 - `Present` 累计真实帧间隔，常规动作按 30 Hz 采样，相邻工人的时钟错开半个周期。慢帧直接显示最新状态。`ApplyPose` 将本次步幅换算成播放速率，保留真实采样间隔。全员 `Present` 后，每个有请求的组只在 `Flush` 内推进一次 Idle / Move，再用 `ApplyJoints` 同步骨骼、装备、绳索和头顶标记。两次采样之间它们随模型根平移。侧墙移动时 `ApplyJoints` 每帧按行程写入手脚和背镐，持续攀爬无需反复调度控制器。
 - 同组其他人触发关键帧时，未采样者保留输出连接，控制器速度置零并暂时关闭 Animator 的骨骼写入。单设速度零仍会覆盖手脚。恢复采样时按个人速度推进，使用 `MineWorkerTests.CheckAnimationGroups` 对照独立图的相位、骨骼和卸载。
-- 首帧和倍率调整强制更新。`NeedsPose` 在动作、朝向、工具、手中矿块或停工状态变化时立即刷新，也处理再次受击的计时重置、落镐相位 1 和跨周期跳过 1 的情况。检查慢帧跨过首镐末尾后不会重复取镐。
-- 独立预览用 `Pose(pose, facing, phase, equipmentLevel, cargoTier, resting, stunned, pauseTime, fallStunned)`，后四项可省略。摔晕同时传入 `stunned: true` 与 `fallStunned: true`。每次调用立即应用完整姿势。
+- 首帧和倍率调整强制更新。`NeedsPose` 在动作、朝向、工具、帽款、手中矿块或停工状态变化时立即刷新，也处理再次受击的计时重置、落镐相位 1 和跨周期跳过 1 的情况。检查慢帧跨过首镐末尾后不会重复取镐。
+- 独立预览用 `Pose(pose, facing, phase, equipmentLevel, cargoTier, resting, stunned, pauseTime, fallStunned, pickup)`，后五项可省略。摔晕同时传入 `stunned: true` 与 `fallStunned: true`。每次调用立即应用完整姿势。
 
 ## 按状态修改
 
 | 动作 | 入口与约束 |
 | --- | --- |
-| Eject、Roll、Rise | `Arrival` 围绕团身中心前翻，`Limb.Fold` 屈膝抱腿并在起身时探手平衡。仅保留职业帽。 |
+| Eject、Roll、Rise | `Arrival` 围绕团身中心前翻，`Limb.Fold` 屈膝抱腿并在起身时探手平衡。保留本人佩戴的职业帽或商店外观。 |
 | Drag | `Struggle` 用髋部反向摆动稳定头部，双臂轮流向上抓，双腿以另一节奏踢蹬。清除贴墙偏移与挂绳，按抓取后的脚底坐标逐帧移动。 |
 | Fall | `FreeFall` 令工人仰身低头闭眼，双臂上扬，腿部外展。高度与触地由世界层计算。两种空中动作的 `Phase` 各自从零起按秒累计，保留超过一秒的值。 |
 | Idle、Walk | [Worker.controller](../../../Assets/LoadResources/Characters/Worker/Worker.controller) 以 `IsMoving` 切换 Idle / Move。Move 一周期 0.8 秒。每只脚接地时后移 0.354 模型单位，按 62° 朝向投影后两步约为 0.333 倍身高。`AdvanceStride` 与 `Carry` 共用步幅，按相邻采样的相位差播放，保留 3.3 倍播放上限。 |
@@ -48,6 +48,7 @@ watched_files:
 | CeilingClimb | `CeilingClimb` 控制后仰和摆腿，双手抓索。`TetherHeight` 与侧墙的 `ClimbOffset` 都取距离和身高的固定比例，根节点已应用本局倍率。 |
 | WallMine、CeilingMine | `WallMine` 和 `CeilingMine` 分别编排横挥、仰挥。`PickFrame` 用 `MineOffset` 将侧挖骨架向矿体平移 0.24 倍身高，保持脚底寻路坐标。相位接近 1 时镐喙接触矿点，近侧手挥镐。仰挖时远手放低扶绳，`ApplyRopes` 以髋骨上方为腰心，沿屏幕横轴分开两个挂点，分别连到同侧顶锚。 |
 | Carry、Throw | `Carry` 通过 `HoldOre` 以两手握点中点托矿，走路沿用 Move 的腿部动作。离手位置对齐 `MineWorld.Throw`，货物归零时隐藏手持矿块。 |
+| 到达派送落点后的 Idle 或 Carry | `Present` 按 `worker.Delivery.Pickup` 的 0～1 进度采样，起止帧立即刷新。暂时停步，由 `PickUpGear` 屈膝俯身，36% 时最低，随后抬手与抬头复位。矿工近手继续握原镐，空手搬运工以近手接取，有货时双手始终 `HoldOre`。拖放或停工优先。装备与进度只由世界层提交。 |
 
 所有骨骼覆盖在 Animator 采样后进行。视觉变化不修改工人的目标、路径、伤害和入账。调整模型比例、帽子或工具挂点时核对 [mine-gear-system](../mine-gear-system/SKILL.md)。
 
@@ -70,11 +71,12 @@ watched_files:
 
 - 等待队列由世界层控制，`MineView` 跳过 `Waiting`。飞行、地滚和起身分别传入 0～1 相位，根的 Y 坐标已经包含抛物线高度，无需另加团身半径。
 - `Eject` 从 -18° 转到 472°，`Roll` 从 472° 延续到 710°，`Rise` 展开到 720°。朝向决定镜像。滚动行程为 `105 × world.Scale`，默认 84 像素，对应约 20 像素的团身半径。调整模型比例时保持滚动行程与半径同比变化。
-- `PlaceOnGround` 在飞行末段过渡到接地计算，取帽壳、头灯或帽檐、躯干及四肢中最低的支撑点。只平移 Rig，不改模型根坐标。换帽型或调整蜷缩动作后检查着地高度。
+- `PlaceOnGround` 在飞行末段过渡到接地计算，取帽面、躯干及四肢中最低的支撑点。只平移 Rig，不改模型根坐标。`WorkerGear.HatEdge` 按当前头骨矩阵取帽面极值，包含长耳、帽尖及帽檐。`MarkAnchor` 使用同一数据抬高商店帽上方的休息、眩晕和点醒标记。用 `MineWorkerTests.CheckHats` 核对翻滚、拖拽、复用和恢复默认帽。
 
 ## 验证
 
 - 连续预览 `Drag` 的 0、1、1.2 秒及 `Fall` 的 0、0.15 秒，检查颈肩、双臂和踢腿动作。摔晕对比落地后 0、0.06、0.2、0.4 秒，检查下蹲、回弹和眩晕标记。用左右墙和顶边预览实例复核拖起时无残留偏移、绳索或握镐动作。
+- 用 `MineWorkerTests.CheckPickupPose` 采样 `pickup` 为 0、0.36、0.72 和复位后的 0，分别检查两侧朝向、双脚接地、工具与手掌同步、抱矿握点和抬头复位。
 - 编译后用独立的编辑态临时实例比较 `Pose` 在相位 0、0.25、0.5、0.75 和 1 的姿势，左右各测一次，结束后释放临时实例。按 [项目规范](../../../CLAUDE.md) 使用 Unity MCP。
 - 对照飞行末与翻滚首帧、翻滚末与起身首帧，检查旋转方向、贴地与帽子跟随。复核起身后恢复个人工具、姿势归正。用 `MineWorkerTests.CheckAppearance` 核对休息中换肤与拖拽中换装后的表现。
 - 用 `DescendWalls` 核对双墙升降行程和往返相位，`MineWorkerTests.CheckWallStride` 检查同组其他人走路时支撑手脚纵向漂移小于一像素。预览下爬时核对头灯与屏幕侧边、手肘和膝盖是否穿插，比较上下爬的视线和脚尖落点。

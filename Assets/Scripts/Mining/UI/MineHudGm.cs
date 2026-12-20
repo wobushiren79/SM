@@ -11,16 +11,16 @@ public sealed partial class MineHud
     private readonly (GmPreset preset, Button button, Text state)[] gmRows =
         new (GmPreset, Button, Text)[3];
 
-    /// <summary>将测试入口放在成就和存档操作之间，给上下两行各留六像素间距。</summary>
+    /// <summary>测试入口沿用成就行的米色键面，与上下两行各留六像素间距。</summary>
     private void BuildGmButton()
     {
-        var button = ActionBar(menu, "GM", 16, 296, 288, 38, Night, OpenGm);
+        var button = ActionBar(menu, "GM", 16, 296, 288, 38, KeyStyle.Row, OpenGm);
         Icon(button, "speed", 12, 2, 32);
-        Label(button, 54, 1, 160, 32, 18, Gold, TextAnchor.MiddleLeft, game.Text(1094));
+        Label(button, 54, 1, 160, 32, 18, Ink, TextAnchor.MiddleLeft, game.Text(1094));
         Icon(button, "back", 246, 10, 16).rectTransform.localRotation = Quaternion.Euler(0, 180, 0);
     }
 
-    /// <summary>展示生效档位、金币余额和三种独立的测试预设。</summary>
+    /// <summary>展示生效档位、深色余额槽和三种独立的测试预设。</summary>
     private void OpenGm()
     {
         if (gmPanel == null)
@@ -29,12 +29,13 @@ public sealed partial class MineHud
             SlotIndicator(gmPanel);
             Label(gmPanel, 16, 54, 364, 26, 14, Coral, TextAnchor.MiddleCenter, game.Text(1102));
             Icon(gmPanel, "coin", 20, 88, 16);
-            Label(gmPanel, 44, 82, 144, 28, 16, Light, TextAnchor.MiddleLeft, game.Text(1095));
-            gmGold = Label(gmPanel, 190, 82, 186, 28, 18, Gold, TextAnchor.MiddleRight);
+            Label(gmPanel, 44, 82, 144, 28, 16, Ink, TextAnchor.MiddleLeft, game.Text(1095));
+            Inset(gmPanel, 190, 80, 190, 32);
+            gmGold = Label(gmPanel, 198, 82, 174, 28, 18, Gold, TextAnchor.MiddleRight);
             GmCoinButton(16, 1_000);
             GmCoinButton(140, 100_000);
             GmCoinButton(264, 10_000_000);
-            Block(gmPanel, 16, 166, 364, 2, Steel);
+            Block(gmPanel, 16, 166, 364, 2, Rule);
             GmRow(0, GmPreset.MaxAll, "tree", 1096, 1099);
             GmRow(1, GmPreset.Achievements, "trophy", 1097, 1100);
             GmRow(2, GmPreset.Crew, "crew", 1098, 1101);
@@ -42,23 +43,23 @@ public sealed partial class MineHud
         Show(gmPanel);
     }
 
-    /// <summary>金币按钮支持连续点击，使用与矿车一致的千位分隔符。</summary>
+    /// <summary>可连续点击的浅色金币键用赭色标出金额，数字格式与矿车一致。</summary>
     private void GmCoinButton(int x, long amount)
     {
-        var button = ActionBar(gmPanel, "AddGold", x, 114, 116, 42, Stone, () => game.GmAddGold(amount), false);
-        Label(button, 3, 4, 110, 32, 16, Gold, TextAnchor.MiddleCenter, $"+{Amount(amount)}");
+        var button = ActionBar(gmPanel, "AddGold", x, 114, 116, 42, KeyStyle.Ivory, () => game.GmAddGold(amount), false);
+        Label(button, 3, 4, 110, 32, 16, Copper, TextAnchor.MiddleCenter, $"+{Amount(amount)}");
     }
 
-    /// <summary>预设说明和执行结果共用面层，由固定按钮控制完成后的禁用状态。</summary>
+    /// <summary>预设说明和深绿色完成标记共用键面，由固定按钮控制完成后的禁用状态。</summary>
     private void GmRow(int index, GmPreset preset, string icon, int title, int description)
     {
         bool all = preset == GmPreset.MaxAll;
         var row = ActionBar(gmPanel, preset.ToString(), 16, 178 + index * 68, 364, 62,
-            all ? Pine : Stone, () => game.GmApply(preset), out var button, false);
+            KeyStyle.Row, () => game.GmApply(preset), out var button, false);
         Icon(row, icon, 10, 13, 32);
-        Label(row, 52, 4, 220, 26, 17, all ? Mint : Light, TextAnchor.MiddleLeft, game.Text(title));
+        Label(row, 52, 4, 220, 26, 17, all ? Pine : Ink, TextAnchor.MiddleLeft, game.Text(title));
         Label(row, 52, 29, 304, 25, 14, Muted, TextAnchor.MiddleLeft, game.Text(description));
-        var state = Label(row, 272, 4, 80, 26, 14, Mint, TextAnchor.MiddleRight, game.Text(1103));
+        var state = Label(row, 272, 4, 80, 26, 14, Pine, TextAnchor.MiddleRight, game.Text(1103));
         gmRows[index] = (preset, button, state);
     }
 

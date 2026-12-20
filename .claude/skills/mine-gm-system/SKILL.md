@@ -17,7 +17,7 @@ watched_files:
 
 1. [MineBuildWindow](../../../Assets/Editor/MineBuildWindow.cs) 使用 `BuildOptions.Development`。入口、刷新、[面板](../../../Assets/Scripts/Mining/UI/MineHudGm.cs) 和 [指令](../../../Assets/Scripts/Mining/MineGm.cs) 统一用 `#if UNITY_EDITOR || DEVELOPMENT_BUILD`，不提供运行时解锁方式。正式包可以共享语言表，但游戏程序集不含 GM 操作。
 2. [MineHud.BuildMenu](../../../Assets/Scripts/Mining/UI/MineHud.cs) 在进入存档后创建按钮。开发版管理页高 398，成就下方的 GM 入口高 38，与下方的存档按钮相隔 6 像素。正式版高 354，存档按钮紧随成就。首次打开时构造 396×390 的 GM 面板。沿用 `Show`、`SlotIndicator`、`SetCart` 和 `HitTest`。中英文使用 [1094～1103](../mine-text-system/SKILL.md)，保留当前存档的修改提醒。
-3. 面板可见时沿用矿车计数器的余额文本。开窗或 `ProgressRevision` 变化时 `RefreshGm` 检查三个预设，零费用的 `Pay(0)` 也会触发。达到目标后禁用对应按钮，避免重复招募、播放成就或写盘。加金币按钮可连点。
+3. 面板可见时，深色槽用金色数字显示矿车计数器的余额，三个浅色按钮用赭色标出可增加的金额。开窗或 `ProgressRevision` 变化时 `RefreshGm` 检查三个预设，零费用的 `Pay(0)` 也会触发。达到目标后禁用对应按钮，避免重复招募、播放成就或写盘。加金币按钮可连点。
 
 ## 进度与保存
 
@@ -26,7 +26,7 @@ watched_files:
 | 快速加金币 | `GmAddGold` 复用 `Deposit` 的饱和加法和入账声，单次可加 1,000、100,000 或 10,000,000。忽略非正值和余额已达上限时的请求。 |
 | 解锁全部成就 | `GmPreset.Achievements` 将现有矿点升至最高矿级，保留矿点数。成就按现有的最高矿级规则恢复。 |
 | 全员满编 | `GmPreset.Crew` 升满人数上限，补足矿工和搬运工。新员工自带一级工具，保留原员工穿戴、库存和其他研究。 |
-| 一键最强 | `GmPreset.MaxAll` 复制成长表各分支上限，包括商店、肤色调节和普通研究中互斥的两项免休息研究。扩容并填满逐点矿级，补齐员工。`EquipBest` 为两职补足最高档工具并全员穿戴，保留低档库存、个人 RGB 和金币。 |
+| 一键最强 | `GmPreset.MaxAll` 复制成长表各分支上限，包括商店、肤色调节和普通研究中互斥的两项免休息研究。扩容并填满逐点矿级，补齐员工。`EquipBest` 为两职补足最高档工具并全员穿戴，撤回在途工具，保留低档库存、个人 RGB、帽子和金币。外观不计入完成条件，尚在派送的帽子可以继续领取。 |
 
 `GmApply` 一次应用所有目标，通过 [MineGame.Pay](../../../Assets/Scripts/Mining/MineGame.cs) 的零费用交易派发刷新、声音和 `Purchased`。[ScreenMine.Purchase](../../../Assets/Scripts/Mining/ScreenMine.cs) 收到 `Purchased` 后先执行 `world.Sync`，再立即提交独立快照供后台写入。补发从旧最高矿级后一档开始的所有新成就，横幅按矿级播放。每次有效加金币也提交一次。连点时队列只保留最新的待写快照，核对返回选档后余额包含全部增量。保留已在途的矿与当前画面设置。真实测试请使用可修改的存档。
 

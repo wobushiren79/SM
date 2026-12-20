@@ -11,8 +11,9 @@ public sealed class MinePixels : System.IDisposable
     private readonly Sprite[] veins = new Sprite[5];
     private readonly Sprite[] chunks = new Sprite[5];
     private Texture2D atlas;
-    private readonly Sprite[,] toolIcons = new Sprite[2, WorkerGear.ToolTiers];
-    private Texture2D toolAtlas;
+    private const int ToolCount = 2 * WorkerGear.ToolTiers;
+    private readonly Sprite[] gearIcons = new Sprite[ToolCount + 2 + MineGame.HatCount];
+    private Texture2D gearAtlas;
 
     /// <summary>56×36 的矿车入口，车身与实时矿堆共用透明命中轮廓，右上角留给菜单角标。</summary>
     public Sprite Cart { get; }
@@ -49,24 +50,44 @@ public sealed class MinePixels : System.IDisposable
     /// <summary>按职业和档位缓存 64×64 模型投影，供装备、商店和研究界面以 32×32 显示。</summary>
     public Sprite ToolIcon(bool porter, int level)
     {
-        int row = porter ? 1 : 0;
-        ref var sprite = ref toolIcons[row, level - 1];
-        if (sprite) return sprite;
+        int slot = (porter ? WorkerGear.ToolTiers : 0) + level - 1;
+        if (gearIcons[slot]) return gearIcons[slot];
+        return GearIcon(slot, porter ? $"Glove{level}" : $"Pick{level}", WorkerGear.ToolPixels(porter, level));
+    }
+
+    /// <summary>默认帽按工种取图，商店款按外观编号取图，跨职业、换装和空中投递共用同一切片。</summary>
+    public Sprite HatIcon(bool porter, int style)
+    {
+        int index = WorkerGear.HatIndex(porter, style);
+        int slot = ToolCount + index;
+        if (gearIcons[slot]) return gearIcons[slot];
+        return GearIcon(slot, $"Hat{index}", WorkerGear.HatPixels(index));
+    }
+
+    /// <summary>统一缓存装备图标。前两行保持工具顺序，其后依次为职业帽和商店帽。</summary>
+    private Sprite GearIcon(int slot, string name, Color32[] image)
+    {
         const int size = WorkerGear.IconSize;
-        if (!toolAtlas)
+        const int columns = WorkerGear.ToolTiers;
+        if (!gearAtlas)
         {
-            toolAtlas = new Texture2D(WorkerGear.ToolTiers * size, 2 * size, TextureFormat.RGBA32, false)
+            int rows = (gearIcons.Length + columns - 1) / columns;
+            gearAtlas = new Texture2D(columns * size, rows * size, TextureFormat.RGBA32, false)
             {
-                name = "ScreenMiner Tools", filterMode = FilterMode.Bilinear,
+                name = "ScreenMiner Gear", filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave
             };
+            // 图标按需生成，旋转时双线性过滤可能采到相邻的未写入格。
+            var buffer = gearAtlas.GetRawTextureData<Color32>();
+            for (int i = 0; i < buffer.Length; ++i) buffer[i] = default;
         }
-        int x = (level - 1) * size, y = row * size;
-        toolAtlas.SetPixels32(x, y, size, size, WorkerGear.ToolPixels(porter, level));
-        toolAtlas.Apply(false, false);
-        sprite = Sprite.Create(toolAtlas, new Rect(x, y, size, size), Vector2.one * 0.5f, 100, 0, SpriteMeshType.FullRect);
-        sprite.name = porter ? $"Glove{level}" : $"Pick{level}";
+        int x = slot % columns * size, y = slot / columns * size;
+        gearAtlas.SetPixels32(x, y, size, size, image);
+        gearAtlas.Apply(false, false);
+        var sprite = Sprite.Create(gearAtlas, new Rect(x, y, size, size), Vector2.one * 0.5f, 100, 0, SpriteMeshType.FullRect);
+        sprite.name = name;
         sprite.hideFlags = HideFlags.HideAndDontSave;
+        gearIcons[slot] = sprite;
         return sprite;
     }
 
@@ -78,9 +99,9 @@ public sealed class MinePixels : System.IDisposable
         foreach (Sprite sprite in icons.Values) Release(sprite);
         foreach (Sprite sprite in veins) Release(sprite);
         foreach (Sprite sprite in chunks) Release(sprite);
-        foreach (Sprite sprite in toolIcons)
+        foreach (Sprite sprite in gearIcons)
             if (sprite) Release(sprite);
-        if (toolAtlas) Release(toolAtlas);
+        if (gearAtlas) Release(gearAtlas);
         Release(VeinMaterial);
         Release(atlas);
         atlas = null;

@@ -1,6 +1,6 @@
 ---
 name: mine-workers
-description: 修改两种工人出洞、长按拖放、高处摔落和复工调度，以及矿工选矿、独占目标、沿边行走、爬墙转角、待命或挥镐节奏。
+description: 修改两种工人出洞、基地抛出装备与个人拾取、长按拖放、高处摔落和复工调度，以及矿工选矿、独占目标、沿边行走、爬墙转角、待命或挥镐节奏。
 tools: Read, Write, Edit, Glob, Grep, Bash
 skill: mine-workers-system
 watched_files:
@@ -13,6 +13,8 @@ watched_files:
 先读 [mine-workers-system](../skills/mine-workers-system/SKILL.md)，从 [MineWorldWorkers.cs](../../Assets/Scripts/Mining/MineWorldWorkers.cs) 开始定位。
 
 `Inspect` 右键查看不打断工作。开始拖动和查看都发出 `WorkerInspected`，后续 `WorkerDragged` 附带身体中心，松手补采后窗口原地保留。矿工在落镐时按本人的 `EquipmentValue` 扣耐久。
+
+检查换装时沿 `RequestEquipment → AdvanceEquipment → FetchEquipment` 跟踪本人 `Delivery`。预占成功才释放工作目标。装备从发射时的车斗抛到地上，矿工经 `MoveOnLoop` 沿边回到底部，两职共用 `WalkGround` 走到落点。抬起后才由 `CollectEquipment` 换装，旧件重新可用。用 `MineRulesTests.EquipmentPickup` 检查途中拖车、缩放、停工和预设覆盖。
 
 检查 `Press → Hold → Release`。短按点醒时 `WakeRevision` 仅通知骨架显示感叹号，工人照常接单。抓起时 `ReleaseVein` 解除矿点和矿工的双向绑定并清空蓄力。拖动与下落期间不接单。松手看脚底离地高度，超过两倍当前身高才进入 `Fall`，触地后按[眩晕时钟](mine-pause.md)恢复。贴边落地时先沿地面走回寻路范围。
 

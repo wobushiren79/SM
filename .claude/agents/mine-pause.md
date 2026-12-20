@@ -14,7 +14,7 @@ watched_files:
 
 先读 [mine-pause-system](../skills/mine-pause-system/SKILL.md)。从 [MineWorldWorkers](../../Assets/Scripts/Mining/MineWorldWorkers.cs) 的 `TryRest`、`CheckImpact`、`WorkTime` 与 `WorkerAt` 检查触发、命中和复工。同位散矿按各自轨迹判定砸中。重叠矿脉按各自的开采结果判断休息，侧挖触发时 `WallReturn` 从落镐位置回墙，0.36 秒后才显示打盹并允许按身体位置唤醒。顶边矿工保留仰挖时的腰间双绳，搬运工站在地面，两者均可直接休息。调整大小时保留停工时钟，命中使用当前身高和身体偏移。
 
-右键能查看打盹或眩晕中的工人。切换装备或拖动 RGB 滑杆时核对停工时钟、睡眼和转圈眼继续保留，眩晕时仍禁止拖起。
+右键能查看打盹或眩晕中的工人。申请装备或拖动 RGB 滑杆时核对停工时钟、睡眼和转圈眼继续保留，眩晕时仍禁止拖起。装备独立落地，`WorkTime` 恢复后才前往领取。受击清空抬起进度但保留 `Delivery`，参见 `MineRulesTests.CheckHatPickup`。
 
 短按点醒仍在休息的工人时，`Tap` 递增该工人的 `WakeRevision`，复工同时头顶弹出感叹号。自然醒、研究解除停工和长按抓起均不触发。被矿砸中保留负载，拖起搬运工时手持矿掉落。两者均不触发车斗收货。两职高处坠落触地后进入 `FallStun`，与落矿受击共用 `Stun` 和 `MineGame.StunSeconds`，都不可点醒或拖走。
 

@@ -13,6 +13,8 @@ internal sealed class MineView
     private readonly Transform models;
     private readonly GameObject prefab;
     private readonly MineGame game;
+    private readonly MinePixels pixels;
+    private readonly List<Image> deliveries = new();
     private readonly MineWorld world;
     private readonly Font font;
     private readonly List<WorkerRig> rigs = new();
@@ -20,8 +22,6 @@ internal sealed class MineView
     private int groundRevision = -1;
     private float appliedSize;
     private readonly List<CoinLabel> coins = new();
-    private static readonly Color Ink = new Color32(14, 18, 32, 255);
-    private static readonly Color Amber = new Color32(255, 207, 100, 255);
 
     private sealed class CoinLabel
     {
@@ -36,6 +36,7 @@ internal sealed class MineView
     {
         this.world = world;
         this.game = game;
+        this.pixels = pixels;
         veins = Batch<MineVeinGraphic>(layer, "矿脉耐久");
         veins.Initialize(pixels, models);
         ground = Batch<MineChunkGraphic>(layer, "地面");
@@ -85,7 +86,7 @@ internal sealed class MineView
         return graphic;
     }
 
-    /// <summary>深色描边保证在不同明暗的桌面上均可读。</summary>
+    /// <summary>用矿车界面的深紫色为收入飘字描边，保持浅色桌面上的对比度。</summary>
     private Text Caption(Transform parent)
     {
         var label = Graphic<Text>("收入", parent, 112, 22);
@@ -94,7 +95,7 @@ internal sealed class MineView
         label.fontStyle = FontStyle.Bold;
         label.alignment = TextAnchor.MiddleCenter;
         var edge = label.gameObject.AddComponent<Outline>();
-        edge.effectColor = Ink;
+        edge.effectColor = MineHud.Night;
         edge.effectDistance = new Vector2(1, -1);
         return label;
     }
@@ -112,14 +113,35 @@ internal sealed class MineView
         foreach (var rig in rigs) rig.transform.localScale = workerScale;
     }
 
-    /// <summary>按职业和职业内序号同步个人装备与 RGB 肤色，绘制动作、矿物及反馈。工人状态标记不受粒子特效开关影响。</summary>
+    /// <summary>复用独立于散矿的装备图标。抛出时翻转，落地后保持正向，拾取时随手部或帽顶收拢。</summary>
+    private void DrawDelivery(MineWorld.Worker worker, int slot)
+    {
+        if (slot == deliveries.Count)
+            deliveries.Add(Graphic<Image>("换装", effectLayer, world.EquipmentSize, world.EquipmentSize));
+        var image = deliveries[slot];
+        var drop = worker.Delivery;
+        if (!image.gameObject.activeSelf) image.gameObject.SetActive(true);
+        image.sprite = drop.Hat ? pixels.HatIcon(worker.Porter, drop.Id) : pixels.ToolIcon(worker.Porter, drop.Id);
+        var rect = image.rectTransform;
+        var position = drop.Position;
+        // 帽子从手边绕过脸颊再戴到头顶。
+        if (drop.Hat && drop.Lift > 0)
+            position.x += worker.Facing * world.WorkerHeight * 0.45f * Mathf.Sin(Mathf.PI * drop.Lift);
+        rect.anchoredPosition = position;
+        rect.sizeDelta = Vector2.one * (world.EquipmentSize * (1f - 0.45f * drop.Pickup));
+        rect.localRotation = Quaternion.Euler(0, 0, -drop.Direction * 360f * drop.Flight);
+    }
+
+    /// <summary>按职业和职业内序号同步个人工具、帽子与 RGB。派送图标及工人状态标记不受特效开关影响。</summary>
     internal void Draw(float dt)
     {
         bool resized = appliedSize != world.SizeMultiplier;
         if (resized) ApplySize();
+        int deliveryCount = 0;
         for (int i = 0; i < world.Workers.Count; ++i)
         {
             var w = world.Workers[i];
+            if (w.Delivery != null) DrawDelivery(w, deliveryCount++);
             if (w.Waiting) continue;
             if (i == rigs.Count)
             {
@@ -134,9 +156,12 @@ internal sealed class MineView
             if (w.Porter && (w.Resting || w.Stunned))
                 rig.FitGroundPause(world.PauseInset(w), world.WorkerHeight);
             int level = game.EquipmentLevel(w.Porter, w.Index);
+            rig.SetHat(game.HatStyle(w.Porter, w.Index));
             rig.Present(w, i, w.Porter ? -level : level, dt, resized);
             rig.SetSkin(game.SkinColor(w.Porter, w.Index));
         }
+        for (int i = deliveryCount; i < deliveries.Count; ++i)
+            if (deliveries[i].gameObject.activeSelf) deliveries[i].gameObject.SetActive(false);
         foreach (var group in groups) group.Flush();
         veins.Sample(world, game);
         if (groundRevision != world.GroundRevision)
@@ -199,14 +224,14 @@ internal sealed class MineView
     /// <summary>矿车收款文字显示在靠屏幕中心的一侧，避开车斗和计数板。</summary>
     private float CoinX => world.CartX + (world.CartPosition < 0.5f ? 147f : -147f);
 
-    /// <summary>手动与自动收入都在车斗旁上浮，期间跟随矿车拖动。</summary>
+    /// <summary>手动与自动收入共用矿车的金币色，在车斗旁上浮并跟随矿车拖动。</summary>
     private void ShowCoin(Vector2 at, long value)
     {
         if (!game.Effects) return;
         at.x = CoinX;
         at.y += 18f;
         var label = SpawnCoin(at);
-        label.color = Amber;
+        label.color = MineHud.Gold;
         label.text = $"+{value}";
     }
     #endregion

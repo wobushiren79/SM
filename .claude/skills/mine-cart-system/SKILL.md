@@ -27,7 +27,9 @@ watched_files:
 
 布局按画布逻辑单位计算。宽度为 W 时，车斗坐标为 `(64 + (W - 128) × cartPosition, 36)`。设置中的尺寸倍率仅用于工人和矿物，保留 `CartPosition`、车斗和菜单位置。矿车静止时宽 112、高 72，左右各保留 8。`SetCart` 将矿车底边中心放在地面，角标单独定位。`FollowCart` 分别约束计数器与跟车面板，含商店。菜单结构见 [mine-hud-system](../mine-hud-system/SKILL.md)。
 
-[个人装备页](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 在右键或拖起工人时打开。它与商店共用 `visible`，定位按工人位置和画布边界计算。将矿车移到屏幕另一端，检查装备页没有被移到车位。未研究和已研究肤色调节时，分别在 760×560 四角检查 `PlaceEquipment` 的开窗回弹与限位。从装备页进入商店后再检查跟车和命中。
+[个人装备页](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 在右键或拖起工人时打开。它与商店共用 `visible`，定位按工人位置和画布边界计算。将矿车移到屏幕另一端，检查装备页没有被移到车位。未研究和已研究肤色调节时，分别在 760×560 四角检查 `PlaceEquipment` 的开窗回弹与限位。从已解锁的管理页进入商店后再检查跟车和命中。
+
+派送成功时 `SelectEquipment` 收起个人页并复用 `PulseCart(true)`。`EquipmentDrop` 锁定发射时的相对车位，落点被拖动的车身覆盖时暂让到车旁，移开恢复。取装由指定员工完成，不产生收款。
 
 ## 车身弹动
 
@@ -37,7 +39,7 @@ watched_files:
 - `WorkerLaunched` 经 `ScreenMine.LaunchWorker` 调用 `PulseCart(true)` 拉伸车身，`Collected` 经 `ReceiveOre` 调用 `PulseCart(false)` 下压车身。手动与自动抛投抵达时，`MoveChunks` 逐块按抵达时间写入 `CartTiers`，新矿在前，空位为零。同一子步内扣除各自超出的飞行时间，完全同时抵达时后加入 `Airborne` 的优先。`ReceiveOre` 仅刷新一次矿堆并弹动一次。返回选档时 `BuildHud` 清空矿堆，换语言时沿用当前矿级序列。过期消失没有收货、飘字或车身反馈。
 - `AdvanceCart(dt)` 在每帧命中测试前更新。低帧率下复查拖动松手、面板跟随与点选帧率按钮，调帧不应触发移车。车底固定，0.08 秒到主形变，0.18 秒反弹，0.28 秒复原。连发从当前缩放继续，保持车斗坐标、角标、箭头和弹窗位置不变。
 - 出洞时只读计数区快速降至 18% 不透明度，第 0.33 秒开始恢复，第 0.52 秒恢复完成。连续出洞可延长，收货不改变计时。核对收起计数器后出洞不会重新展开。
-- [MineHudAchievements.ShowAchievement](../../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 先刷新成就册，再判断是否已有横幅在播。连续解锁时册内立即显示所有已达成项，未达成项保持纯黑奖杯。播放期间暂时隐藏 `stats`，计数器和箭头一起退出显示及命中。`AdvanceAchievement` 在最后一条播完后恢复父节点，保留原来展开或折叠的状态。分别检查连续解锁、播放中切换语言及隐藏箭头处的点击穿透。
+- [MineHudAchievements.ShowAchievement](../../../Assets/Scripts/Mining/UI/MineHudAchievements.cs) 先刷新成就册，再判断是否已有横幅在播。连续解锁时册内立即显示所有已达成项，未达成项保持纯黑奖杯。播放期间暂时隐藏 `stats`，计数器和箭头一起退出显示及命中。横幅的奖杯、文字和右侧矿物槽都允许穿透。`AdvanceAchievement` 在最后一条播完后恢复父节点，保留原来展开或折叠的状态。分别检查连续解锁、播放中切换语言及隐藏箭头处的点击穿透。
 
 ## 世界与存档联动
 

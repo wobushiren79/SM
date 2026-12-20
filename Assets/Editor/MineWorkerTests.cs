@@ -48,6 +48,9 @@ public static class MineWorkerTests
             CheckCeilingRopes(workers[4]);
             CheckDragPoses(workers[3], 5);
             CheckDragPoses(workers[12], -5);
+            CheckPickupPose(workers[6], 5, 0);
+            CheckPickupPose(workers[15], -5, 0);
+            CheckPickupPose(workers[15], -5, 3);
             string gpu = "设备不支持实例化";
             if (SystemInfo.supportsInstancing)
             {
@@ -56,8 +59,9 @@ public static class MineWorkerTests
                 gpu = "普通绘制与实例化像素一致";
             }
             CheckDepth(workers);
+            CheckHats(workers);
             CheckAnimationGroups(source, root.transform);
-            return $"十种工具图标轮廓独立，图集已释放。满编待机 {triangles} 面、90 个单槽模型。三种尺寸同位分层正常。60 帧稳定采样 30 次，独立与分组骨骼一致，动画图已释放。个人换装与 RGB 肤色、脚步、转向、落镐、顶边双绳、双墙休息、点醒感叹号、离手、挣扎、下落和摔晕正常，{gpu}。";
+            return $"十种工具、两顶职业帽及十款外观图标轮廓独立，图集已释放。外观跨职业共享、翻滚接地、俯身拾取及职业帽恢复正常。满编待机 {triangles} 面、90 个单槽模型。三种尺寸同位分层正常。60 帧稳定采样 30 次，独立与分组骨骼一致，动画图已释放。个人换装与 RGB 肤色、脚步、转向、落镐、顶边双绳、双墙休息、点醒感叹号、离手、挣扎、下落和摔晕正常，{gpu}。";
         }
         finally
         {
@@ -70,23 +74,37 @@ public static class MineWorkerTests
         }
     }
 
-    /// <summary>不创建工人即可生成两职五档工具。逐个检查透底留边、切面、轮廓差异、复用和释放。</summary>
+    /// <summary>不创建工人即可生成工具、职业帽和商店外观。逐个检查透底留边、切面、轮廓差异、复用和释放。</summary>
     private static void CheckToolIcons()
     {
         var pixels = new MinePixels();
-        var icons = new Sprite[WorkerGear.ToolTiers * 2];
+        const int tools = WorkerGear.ToolTiers * 2;
+        var icons = new Sprite[tools + 2 + MineGame.HatCount];
         var shapes = new System.Collections.Generic.HashSet<uint>();
         Texture2D sheet = null;
         try
         {
-            for (int i = 0; i < icons.Length; ++i)
+            for (int i = 0; i < tools; ++i)
             {
                 bool porter = i >= WorkerGear.ToolTiers;
                 int level = i % WorkerGear.ToolTiers + 1;
                 var icon = icons[i] = pixels.ToolIcon(porter, level);
-                if (i == 0) sheet = icon.texture;
+                if (i == 0)
+                {
+                    sheet = icon.texture;
+                    if (sheet.GetPixel((int)icon.rect.xMax, (int)icon.rect.center.y).a != 0)
+                        throw new InvalidOperationException("装备旋转时会采到未生成图标的底色");
+                }
                 if (!icon || icon != pixels.ToolIcon(porter, level) || icon.texture != sheet || sheet == pixels.Cart.texture)
                     throw new InvalidOperationException($"工具图标 {i} 未复用独立装备图集");
+            }
+            icons[tools] = pixels.HatIcon(false, 0);
+            icons[tools + 1] = pixels.HatIcon(true, 0);
+            for (int style = 1; style <= MineGame.HatCount; ++style)
+            {
+                var icon = icons[tools + 1 + style] = pixels.HatIcon(false, style);
+                if (!icon || icon != pixels.HatIcon(true, style) || icon.texture != sheet)
+                    throw new InvalidOperationException($"帽子 {style} 没有跨职业复用同一张装备图");
             }
             var image = sheet.GetPixels32();
             foreach (var icon in icons)
@@ -116,6 +134,46 @@ public static class MineWorkerTests
         }
         if (sheet || Array.Exists(icons, icon => icon != null))
             throw new InvalidOperationException("装备图集或精灵未随 MinePixels 释放");
+    }
+
+    /// <summary>两职同款共享网格和材质，换装、翻滚与拖拽沿用原头部挂点，重置后各自恢复职业帽。</summary>
+    private static void CheckHats(WorkerRig[] workers)
+    {
+        const string head = "Rig/Hips/Spine/Head";
+        var models = new System.Collections.Generic.HashSet<Mesh>();
+        for (int style = 1; style <= MineGame.HatCount; ++style)
+        {
+            var miner = workers[style - 1];
+            var porter = workers[workers.Length / 2 + style - 1];
+            var a = miner.transform.Find($"{head}/Helmet").GetComponent<MeshFilter>();
+            var b = porter.transform.Find($"{head}/Cap").GetComponent<MeshFilter>();
+            var helmet = a.sharedMesh;
+            var cap = b.sharedMesh;
+            miner.SetHat(style);
+            porter.SetHat(style);
+            miner.Pose(WorkerPose.Drag, 1, 0.2f, 5, 0);
+            porter.Pose(WorkerPose.Carry, -1, 0.1f, -5, 3);
+            if (!a.gameObject.activeInHierarchy || !b.gameObject.activeInHierarchy || a.sharedMesh == helmet ||
+                b.sharedMesh == cap || a.sharedMesh != b.sharedMesh || !models.Add(a.sharedMesh) ||
+                a.sharedMesh.subMeshCount != 1 || a.GetComponent<Renderer>().sharedMaterial != b.GetComponent<Renderer>().sharedMaterial)
+                throw new InvalidOperationException($"帽子 {style} 拖拽或搬矿时未共用同款模型与材质");
+            for (int step = 0; step <= 8; ++step)
+            {
+                miner.Pose(WorkerPose.Roll, 1, step / 8f, 1, 0);
+                float low = WorkerGear.HatEdge(WorkerGear.HatIndex(false, style), a.transform.parent, false);
+                if (low < miner.transform.position.y - 0.0001f || a.sharedMesh != b.sharedMesh)
+                    throw new InvalidOperationException($"帽子 {style} 在翻滚第 {step} 段穿地或随工具切换");
+            }
+            miner.SetHat(0);
+            porter.SetHat(0);
+            miner.Pose(WorkerPose.Idle, 1, 0, 1, 0);
+            porter.Pose(WorkerPose.Idle, -1, 0, -5, 0);
+            if (a.sharedMesh != helmet || b.sharedMesh != cap)
+                throw new InvalidOperationException($"帽子 {style} 卸下后未恢复原职业帽");
+            miner.SetHat(style);
+            porter.SetHat(style);
+        }
+        CheckDepth(workers);
     }
 
     /// <summary>检查两职各十人共用轻量身体、发型和装备材质。原模型仍能从预制体取得。</summary>
@@ -303,6 +361,49 @@ public static class MineWorkerTests
         rig.Present(w, 1, level, 0, false);
         if (Quaternion.Angle(landed, arm.localRotation) < 1f || !tool.gameObject.activeSelf)
             throw new InvalidOperationException("摔晕与落矿受击姿势相同或工具未恢复");
+    }
+
+    /// <summary>取装备时屈膝接地、探手再抬头，原工具不脱手，带货时矿块始终在双手之间。</summary>
+    private static void CheckPickupPose(WorkerRig worker, int level, int cargo)
+    {
+        var root = worker.transform;
+        var pose = cargo > 0 ? WorkerPose.Carry : WorkerPose.Idle;
+        var hips = root.Find("Rig/Hips");
+        var head = hips.Find("Spine/Head");
+        var foot = hips.Find("Thigh.L/Shin.L/Foot.L");
+        var left = hips.Find("Spine/UpperArm.L/Forearm.L/Grip.L");
+        var right = hips.Find("Spine/UpperArm.R/Forearm.R/Grip.R");
+        var tool = root.Find(level > 0 ? "Pick" : "Rig/Hips/Spine/UpperArm.L/Forearm.L/Glove");
+        var mesh = tool.GetComponent<MeshFilter>().sharedMesh;
+        float scale = root.lossyScale.y;
+        foreach (int facing in new[] { -1, 1 })
+        {
+            worker.Pose(pose, facing, 0, level, cargo);
+            float stand = head.position.y;
+            var near = facing > 0 ? right : left;
+            var free = level < 0 ? near : facing > 0 ? left : right;
+            worker.Pose(pose, facing, 0, level, cargo, pickup: 0.36f);
+            float low = head.position.y;
+            float hand = free.position.y;
+            if (stand - low < 0.06f * scale || Mathf.Abs((foot.position.y - root.position.y) / scale - 0.1f) > 0.01f)
+                throw new InvalidOperationException($"{level} 级装备拾取时未俯身或脚底离地");
+            if (!tool.gameObject.activeSelf || mesh != tool.GetComponent<MeshFilter>().sharedMesh ||
+                level > 0 && Vector3.Distance(tool.position, near.position) > 0.0001f)
+                throw new InvalidOperationException("俯身时原工具消失、脱手或提前换装");
+            if (cargo > 0)
+            {
+                var ore = root.Find("Ore");
+                var held = (left.position + right.position) * 0.5f + root.TransformVector(0, 0.097f, -0.132f);
+                if (!ore.gameObject.activeSelf || Vector3.Distance(ore.position, held) > 0.0001f)
+                    throw new InvalidOperationException("搬运工俯身拾取时未托住原矿");
+            }
+            worker.Pose(pose, facing, 0, level, cargo, pickup: 0.72f);
+            if (head.position.y <= low || cargo == 0 && free.position.y <= hand + 0.07f * scale)
+                throw new InvalidOperationException("拾取过程中未抬头或空手未抬起");
+            worker.Pose(pose, facing, 0, level, cargo);
+            if (Mathf.Abs(head.position.y - stand) > 0.02f * scale)
+                throw new InvalidOperationException("拾取结束后仍保留俯身姿势");
+        }
     }
 
     /// <summary>在预览实例上接入原控制器，实际推进 60 Hz 根位移，观察错开的关节更新与强制刷新。</summary>

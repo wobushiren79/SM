@@ -47,7 +47,8 @@ public sealed partial class WorkerRig : MonoBehaviour
 
     private WorkerPose pose;
     private int facing = 1, level, cargo, oreTier;
-    private float phase, poseOffset;
+    private int hatStyle, hatIndex = -1;
+    private float phase, poseOffset, pickup;
     private WallFrame wallFrame, startFrame;
     private float transfer = 1f;
 
@@ -126,7 +127,10 @@ public sealed partial class WorkerRig : MonoBehaviour
     }
     #endregion
 
-    #region 个人肤色
+    #region 个人外观
+    /// <summary>采样前指定已穿戴的帽子款式。0 由工种决定，切换工具等级不会改变帽子。</summary>
+    internal void SetHat(int style) => hatStyle = style;
+
     private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
     private Color32 skinColor = new(255, 255, 255, 255);
 
@@ -216,7 +220,7 @@ public sealed partial class WorkerRig : MonoBehaviour
     #endregion
 
     #region 动作采样
-    /// <summary>根位移与侧墙攀爬逐帧跟随世界，拖起时临时置前。其余动作按 30 Hz 采样，点醒等关键帧立即显示。</summary>
+    /// <summary>根位移与侧墙攀爬逐帧跟随世界，拖起时临时置前。其余动作按 30 Hz 采样，点醒及拾取起止帧立即显示。</summary>
     internal void Present(MineWorld.Worker worker, int index, int equipmentLevel, float dt, bool resized)
     {
         bool first = !positioned;
@@ -240,40 +244,46 @@ public sealed partial class WorkerRig : MonoBehaviour
         bool due = sampleClock >= PoseInterval;
         if (due) sampleClock %= PoseInterval;
         bool woke = wakeRevision != worker.WakeRevision;
-        if (!first && !due && !resized && !climbing && !woke && graph.IsValid() && !NeedsPose(worker, equipmentLevel)) return;
+        float reach = worker.Delivery?.Pickup ?? 0f;
+        if (!first && !due && !resized && !climbing && !woke && (reach > 0) == (pickup > 0) &&
+            graph.IsValid() && !NeedsPose(worker, equipmentLevel)) return;
 
         wakeRevision = worker.WakeRevision;
         ApplyPose(worker.Pose, worker.Facing, worker.Phase, equipmentLevel, worker.Cargo,
-            worker.Resting, worker.Stunned, worker.PauseTime, worker.FallStunned, sampleDelta, climbCycles, woke);
+            worker.Resting, worker.Stunned, worker.PauseTime, worker.FallStunned, sampleDelta, climbCycles, woke, reach);
         sampleDelta = 0f;
     }
 
     /// <summary>动作或朝向切换、换装、货物离手、停工变化、眩晕来源改变、再次受击和落镐帧都不能等到下一次采样。</summary>
     private bool NeedsPose(MineWorld.Worker worker, int equipmentLevel) =>
         pose != worker.Pose || facing != worker.Facing || cargo != worker.Cargo || level != equipmentLevel ||
+        hatIndex != WorkerGear.HatIndex(equipmentLevel < 0, hatStyle) ||
         paused != (worker.Resting || worker.Stunned) || dizzy != worker.Stunned || fallStunned != worker.FallStunned ||
         worker.PauseTime < elapsed ||
         phase < 1f && (worker.Phase >= 1f ||
             (pose is WorkerPose.WallMine or WorkerPose.CeilingMine) && worker.Phase < phase);
 
-    /// <summary>立即预览给定姿势，可单独指定摔落眩晕。正等级为镐，负等级为手套。</summary>
+    /// <summary>立即预览给定姿势，可指定摔落眩晕或装备拾取进度。正等级为镐，负等级为手套。</summary>
     public void Pose(WorkerPose pose, int facing, float phase, int equipmentLevel, int cargoTier,
-        bool resting = false, bool stunned = false, float pauseTime = 0, bool fallStunned = false)
+        bool resting = false, bool stunned = false, float pauseTime = 0, bool fallStunned = false, float pickup = 0)
     {
         ApplyPose(pose, facing, phase, equipmentLevel, cargoTier, resting, stunned, pauseTime, fallStunned,
-            Application.isPlaying ? Time.deltaTime : 0f);
+            Application.isPlaying ? Time.deltaTime : 0f, reach: pickup);
         if (pending) group.Flush();
     }
 
-    /// <summary>按采样间隔推进控制器和点醒提示，拖拽和下落保留完整秒数，进出顶边时同步开关双绳。</summary>
+    /// <summary>按采样间隔推进控制器和点醒提示，拾取时暂停脚步，拖放与停工立即退出拾取姿势。</summary>
     private void ApplyPose(WorkerPose pose, int facing, float phase, int equipmentLevel, int cargoTier,
-        bool resting, bool stunned, float pauseTime, bool fromFall, float dt, float climbCycles = -1f, bool woke = false)
+        bool resting, bool stunned, float pauseTime, bool fromFall, float dt, float climbCycles = -1f, bool woke = false,
+        float reach = 0)
     {
         if (face == null) Bind();
         bool wasUnarmed = Unarmed;
         bool changed = SetPause(resting, stunned, pauseTime);
-        bool moving = !paused && (pose == WorkerPose.Walk || pose == WorkerPose.Carry);
-        bool transition = this.pose != pose || changed;
+        bool wasPickingUp = pickup > 0;
+        pickup = !paused && pose is WorkerPose.Idle or WorkerPose.Carry ? Mathf.Clamp01(reach) : 0;
+        bool moving = !paused && pickup <= 0 && (pose == WorkerPose.Walk || pose == WorkerPose.Carry);
+        bool transition = this.pose != pose || changed || wasPickingUp != (pickup > 0);
         if (graph.IsValid() && (transition || !SideClimb(pose)))
         {
             float advance = dt;
@@ -290,8 +300,8 @@ public sealed partial class WorkerRig : MonoBehaviour
         }
         if (transition)
         {
-            // 独立预览没有控制器，放下或复工时用起身末帧复位手脚。
-            if (!graph.IsValid() && !paused && (changed || Airborne))
+            // 独立预览没有控制器，拾取结束、放下或复工时用起身末帧复位手脚。
+            if (!graph.IsValid() && !paused && (changed || Airborne || wasPickingUp))
             {
                 Body(0.478f, 0, 0, 0, 0, 0);
                 left.Fold(0, 0);
@@ -318,6 +328,12 @@ public sealed partial class WorkerRig : MonoBehaviour
         this.facing = facing < 0 ? -1 : 1;
         this.phase = Airborne ? phase : Mathf.Clamp01(phase);
         fallStunned = stunned && fromFall;
+        int nextHat = WorkerGear.HatIndex(equipmentLevel < 0, hatStyle);
+        if (hatIndex != nextHat)
+        {
+            hat = WorkerGear.EquipHat(head, hat, nextHat);
+            hatIndex = nextHat;
+        }
         if (level != equipmentLevel || wasUnarmed != Unarmed)
             ChangeTools(equipmentLevel, Unarmed);
         if (Unarmed) cargoTier = 0;
@@ -334,14 +350,12 @@ public sealed partial class WorkerRig : MonoBehaviour
         if (!pending) ApplyJoints(dt);
     }
 
-    /// <summary>出洞、被拖起、自由下落与摔晕时只保留职业帽，复工时按个人选择穿戴工具。</summary>
+    /// <summary>出洞、被拖起、自由下落与摔晕时只保留当前帽子，复工时按个人选择穿戴工具。</summary>
     private bool Unarmed => Arriving(pose) || Airborne || fallStunned;
 
-    /// <summary>在头骨上固定职业帽，按当前动作和个人装备等级显隐矿镐与手套。</summary>
+    /// <summary>按当前动作和个人装备等级显隐矿镐与手套，帽子单独更新。</summary>
     private void ChangeTools(int value, bool unarmed)
     {
-        if (level == 0 || (level > 0) != (value > 0))
-            hat = WorkerGear.Equip(head, hat, value > 0 ? WorkerGear.Kind.Helmet : WorkerGear.Kind.Cap);
         level = value;
         bool hasPick = !unarmed && level > 0;
         if (hasPick) pick = WorkerGear.Equip(transform, pick, WorkerGear.Kind.Pick, level);
@@ -387,6 +401,8 @@ public sealed partial class WorkerRig : MonoBehaviour
             StaggerAfterFall();
         else if (paused && !onWall && !ceiling)
             PauseGround();
+        else if (pickup > 0)
+            PickUpGear(near, far);
         else switch (pose)
         {
             case WorkerPose.Drag:
@@ -489,7 +505,7 @@ public sealed partial class WorkerRig : MonoBehaviour
         PlaceOnGround(pose == WorkerPose.Eject ? Ease(0.8f, 1) : 1);
     }
 
-    /// <summary>空中固定团身重心，落地后以当前朝下的帽沿、背部、手脚托住身体。只偏移骨架，保留世界层脚底坐标。</summary>
+    /// <summary>空中固定团身重心，翻滚时以帽面最低点、背部和手脚托住身体。只偏移骨架，保留世界层脚底坐标。</summary>
     private void PlaceOnGround(float contact)
     {
         if (contact <= 0f)
@@ -503,16 +519,8 @@ public sealed partial class WorkerRig : MonoBehaviour
         low = Mathf.Min(low, hips.TransformPoint(0, 0.115f, 0).y - 0.329f * scale);
         low = Mathf.Min(low, spine.TransformPoint(0, 0.175f, 0).y - 0.34f * scale);
         low = Mathf.Min(low, head.TransformPoint(0, 0.31f, -0.024f).y - 0.47f * scale);
-        // 帽壳按上半椭球估计投影，正立时仅取帽圈，倒立时加入帽顶的高度。
-        float up = head.up.y;
-        float width = level > 0 ? 0.54f : 0.51f;
-        float crown = up < 0 ? up * (level > 0 ? 0.445f : 0.437f) : 0;
-        float depth = Mathf.Sqrt(width * width * Mathf.Max(0, 1 - up * up) + crown * crown);
-        low = Mathf.Min(low, head.TransformPoint(0, 0.405f, -0.015f).y - depth * scale);
-        float brim = level > 0
-            ? head.TransformPoint(0, 0.56f, -0.48f).y - 0.14f * scale
-            : head.TransformPoint(0, 0.36f, -0.65f).y - 0.09f * scale;
-        float support = (transform.position.y - Mathf.Min(low, brim)) / scale;
+        low = Mathf.Min(low, WorkerGear.HatEdge(hatIndex, head, false));
+        float support = (transform.position.y - low) / scale;
         float height = Mathf.Lerp(0.73f, support, contact);
         rig.localPosition = Quaternion.Inverse(transform.localRotation) * (Vector3.up * height);
     }
@@ -738,6 +746,32 @@ public sealed partial class WorkerRig : MonoBehaviour
     #endregion
 
     #region 顶部与搬运
+    /// <summary>装备抬升前先屈膝俯身，再伸手接住并抬头。矿工让开原镐，持货的搬运工始终双手托矿。</summary>
+    private void PickUpGear(Limb near, Limb far)
+    {
+        const float grasp = MineWorld.PickupGrasp;
+        float rise = Mathf.InverseLerp(grasp, 1, pickup);
+        float dip = Mathf.SmoothStep(0, 1, pickup < grasp ? pickup / grasp : 1 - rise);
+        float lift = Mathf.Sin(Mathf.PI * rise);
+        bool loaded = cargo > 0;
+        float bend = 13 + (loaded ? 28 : 39) * dip;
+        float height = 0.098f + 0.385f * Mathf.Cos(bend * Mathf.Deg2Rad);
+        Body(height, 0, loaded ? 7 - 18 * dip : -22 * dip, (loaded ? -12 : 0) - 9 * dip + 11 * lift, 0, 15);
+        left.Leg(bend, -bend, 0);
+        right.Leg(bend, -bend, 0);
+        if (loaded)
+        {
+            HoldOre(39 - 8 * dip, 116 - 14 * dip, 9 + 6 * dip);
+            return;
+        }
+
+        var free = level > 0 ? far : near;
+        var other = level > 0 ? near : far;
+        free.Arm(-5 + 16 * dip + 24 * lift, 18 + 6 * dip + 72 * lift, 33 - 17 * dip, 7 - 24 * dip);
+        other.Arm(-5 - 12 * dip, 18 + 23 * dip, 33 + 15 * dip, 7 + 14 * dip);
+        if (level > 0) HoldPick(near.grip.position, 38 + 31 * dip);
+    }
+
     /// <summary>顶边后仰悬挂，左右摆荡换手，矿镐保持背负。</summary>
     private void CeilingClimb(Limb near, Limb far)
     {
@@ -784,7 +818,7 @@ public sealed partial class WorkerRig : MonoBehaviour
         HoldOre(upper, elbow, 9 + squat * 18 - release * 25, release);
     }
 
-    /// <summary>抱矿、休息和眩晕均用两手握点的中点托矿，离手帧对齐世界层的投掷起点。</summary>
+    /// <summary>抱矿、拾取装备、休息和眩晕均用两手握点的中点托矿，离手帧对齐世界层的投掷起点。</summary>
     private void HoldOre(float upper, float elbow, float tilt, float release = 0)
     {
         left.Arm(upper, elbow, 9, -30);
