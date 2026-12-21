@@ -181,23 +181,21 @@ public sealed class MinePixels : System.IDisposable
     #region 矿车和矿石
 
     private const int CartRim = 14;
-    // 以车图左上角为原点。先填前排中间和两侧，再填后排，右上角留给菜单角标。
+    // 以车图左上角为原点。前排从中央向两侧填三块，后排填四块，右上角留给菜单角标。
     private static readonly (int x, int y)[] CartSlots =
     {
-        (17, 6), (27, 7), (7, 7), (37, 7),
-        (22, 0), (12, 2), (32, 2)
+        (22, 6), (11, 7), (33, 7),
+        (17, 0), (27, 0), (9, 2), (35, 2)
     };
     private readonly int[] shownTiers = new int[CartSlots.Length];
 
-    /// <summary>复用图集中的矿块像素，由后向前填到车沿为止。空列表还原空车，外观相同时跳过上传。</summary>
+    /// <summary>按固定位置从后向前绘制矿块，截到车沿为止。空列表还原空车，外观相同时跳过上传。</summary>
     internal void SetCartLoad(System.ReadOnlySpan<int> tiers)
     {
         bool changed = false;
-        int count = 0;
         for (int i = 0; i < shownTiers.Length; ++i)
         {
             int tier = i < tiers.Length ? tiers[i] : 0;
-            if (tier != 0) ++count;
             if (shownTiers[i] == tier) continue;
             shownTiers[i] = tier;
             changed = true;
@@ -211,16 +209,15 @@ public sealed class MinePixels : System.IDisposable
             for (int x = 0; x < cart.width; ++x)
                 sheet[origin - y * Size + x] = default;
 
-        // 前排单数时右移半个间距，保持矿堆居中。
-        int shift = count is 1 or 3 ? 5 : 0;
-        for (int i = count - 1; i >= 0; --i)
+        for (int i = shownTiers.Length - 1; i >= 0; --i)
         {
+            if (shownTiers[i] == 0) continue;
             var source = Chunk(shownTiers[i]).rect;
             var (left, top) = CartSlots[i];
             for (int y = 0; y < source.height && top + y < CartRim; ++y)
             {
                 int from = ((int)source.yMax - 1 - y) * Size + (int)source.x;
-                int to = origin - (top + y) * Size + left + shift;
+                int to = origin - (top + y) * Size + left;
                 for (int x = 0; x < source.width; ++x)
                 {
                     var pixel = sheet[from + x];

@@ -15,6 +15,7 @@ watched_files:
   - Assets/Scripts/Mining/UI/MineHudEquipment.cs
   - Assets/Scripts/Mining/UI/MineHudResearch.cs
   - Assets/Scripts/Mining/UI/MineResearchMap.cs
+  - Assets/Scripts/Mining/UI/MineResearchEffects.cs
   - Assets/Scripts/Mining/UI/MineResearchPress.cs
   - Assets/Data/Excel/excel_mine_step[矿场成长].xlsx
   - Assets/Resources/JsonText/MineStepInfo.txt
@@ -37,8 +38,8 @@ watched_files:
 
 ## 商店与装备上架
 
-- `Talent.Shop`，存档下标 11。成长表 1401 为初始关闭，1402 花费 20 金币，`amount` 从 0 变为 1。初始图挂在 102 正下方 (0, -84)，矿级与手套分居左右。商店标题及说明为 1108、1109，图标复用 `coin`。研究后才显示商店入口。第 18 组 1801～1810 为开店即售的外观帽单价，无独立研究和属性加成。
-- 6、7 组的二至五级节点各自解锁对应商品。商店研究和装备研究可以先后完成，缺一时禁止成交。1030、1031 仅填该档伤害或运量。第 15、16 组是单件价格行，没有研究节点。`ResearchIcon` 按档位显示在售模型的缩略图。
+- `Talent.Shop`，存档下标 11。成长表 1401 为初始关闭，1402 花费 20 金币，`amount` 从 0 变为 1。初始图挂在 102 正下方 (0, -84)，矿级与手套分居左右。商店标题及说明为 1108、1109，图标复用 `coin`。研究后才显示商店入口。第 18 组 1801～1810 为开店即售的外观帽，无独立研究和属性加成。
+- 6、7 组的二至五级节点各自解锁对应商品。商店研究和装备研究可以先后完成，缺一时禁止成交。1030、1031 仅填该档伤害或运量。第 15、16 组是商品行，没有研究节点。与第 18 组共用首价 `cost` 和单次加价百分比 `amount`。研究费与复购价分开计算。`ResearchIcon` 按档位显示在售模型的缩略图。
 - `Talent.Skin` 追加在商店之后，存档下标 12。`StepId` 跳过两组商品价格，取 1701、1702。初始关闭，完成商店后在 (0, -168) 显示肤色调节。花费 30 金币使 `amount` 从 0 变成 1，个人页才显示 RGB 调节。标题与说明为 1130、1131。已有肤色仍能显示。
 - `Level(Pick/Glove)` 表示已解锁的最高上架档位。工人伤害、容量与模型通过 [MineEquipment](../../../Assets/Scripts/Mining/MineEquipment.cs) 按个人穿戴读取。高级工具购买后进背包，工人拾取后才更新属性。见[商店与交易](../mine-trade-system/SKILL.md)。
 
@@ -59,23 +60,23 @@ watched_files:
 ## 逐点矿级
 
 - `oreTiers` 按矿点序号保存等级。`RestoreOreTiers` 让旧档继承原统一矿级，扩容时仅新增一级矿点。`Level(Ore)` 是最高等级，`NextLevel(Ore)` 取最低等级加一，全部完成后返回等级上限加一。
-- `OreSlot` 返回最低级中序号最小的矿点，编号从 1 开始，满级返回 0。`OreCountAtLeast(level) / OreSlots` 显示完成度。每次仅改造一处，单价由 `Cost` 将目标等级价格按初始矿点数均摊并向上取整。研究扩容后仍按初始数量计算单价。
+- `OreSlot` 返回最低级中序号最小的矿点，编号从 1 开始，满级返回 0。`OreCountAtLeast(level) / OreSlots` 显示完成度。每次仅改造一处，单价由 `Cost` 将目标等级价格按初始矿点数均摊并向上取整。研究扩容后仍按初始数量计算单价。当前铜矿、金矿、翡翠、紫晶单点依次为 30、600、12,600、228,000 金币。
 - 矿级历史节点在扩容后可能暂未完成，只有当前目标等级可买。尚未开始的更高一级可暂时隐藏，已出现的掉落分支继续开放。
 - [存档](../mine-save-system/SKILL.md)只保存研究和逐点矿级等进度，忽略旧档落矿。局内研究或扩容时保留已掉落矿块的等级。
 
 ## 面板与连线
 
-`CreateNode` 将 [MineResearchPress](../../../Assets/Scripts/Mining/UI/MineResearchPress.cs) 绑定到 `ActionBar` 的根按钮。悬停和按下只缩放、旋转研究图标。浅色卡片的深色槽显示报价、矿点进度或状态。悬停时外框为金色，移出后已完成节点恢复绿框，其余恢复灰框。
+`CreateNode` 将 [MineResearchPress](../../../Assets/Scripts/Mining/UI/MineResearchPress.cs) 绑定到 `ActionBar` 的根按钮。悬停和按下只缩放、旋转研究图标。深色槽显示报价、矿点进度或状态。`StyleNode` 为不可买项置灰，为有正价且余额足够的项显示金边、箭头和价格下划线，为 `Completed` 项显示薄荷绿底和勾章。悬停另加金色四角，保留状态边框。
 
 [MineHudResearch](../../../Assets/Scripts/Mining/UI/MineHudResearch.cs) 按本局图坐标和 `ResearchStart` 定位节点，`Connect` 通过 [MineResearchPath](../../../Assets/Scripts/Mining/MineResearchPath.cs) 为同项和跨项分别绘制直角连接。696×326 的视口内，`ResearchPopup` 与 `Graph` 同级，保持 336×104 且不接收射线。`PlacePopup` 自动选择卡片上方或下方并在四边限位。顶部提示用 1105，弹窗显示效果、价格、完成状态或 1106 单击提示。余额不足时，价格槽用浅红数字，浅色底板用暗红提示。矿点编号用 1072，未补齐时用 1016 提示先研究的等级。
 
-悬停只预览，左键单击经 `TakeClick`、`Research` 和 `Upgrade(t, level)` 购买指针下的等级。按下与同卡松开时均需可买，每次最多扣费一次。同级矿点可原地连买，成交后更新当前节点的进度与下一矿点。移出、拖动、缩放或居中会取消按压，关窗和失焦时 `ResetInput` 同时清除悬停。
+悬停只预览，左键单击经 `TakeClick`、`Research` 和 `Upgrade(t, level)` 购买指针下的等级。按下与同卡松开时均需可买，每次最多扣费一次。同级矿点可原地连买，成交后更新当前节点的进度与下一矿点。移出、拖动、缩放或居中会取消按压，关窗和失焦时 `ResetInput` 同时清除悬停。`ResearchDragging` 期间 `MineHud.HandleRightClick` 拦截右键，拖出视口经过基地时不切换显隐。
 
 `Reveal` 仅在新增节点越界时移动[研究视口](../../../Assets/Scripts/Mining/UI/MineResearchMap.cs)，尽可能保留原倍率和位置。无新增节点的逐点改造、满级、交付收入和悬停预览均不移动镜头。裁剪和手势见 [HUD](../mine-hud-system/SKILL.md)。
 
-`Research` 先结束上一轮并记录各卡片的 `wasVisible`。`Upgrade` 经 `Changed` 同步刷新计数器，返回后统一刷新一次树与悬停详情。成功后对比可见性，收集本次新增或重新开放的节点。`DrawUnlock` 让购买卡片放大 8% 再回弹，`DrawPath` 依父节点到子节点的顺序展开直线或三段折线，随后新节点错峰淡入。矿点部分升级和满级时保留购买反馈。单纯刷新、读档和购买失败均不启动动画。
+`Research` 先结束上一轮并记录各卡片的 `wasVisible`。`Upgrade` 经 `Changed` 同步刷新计数器，返回后统一刷新一次树与悬停详情。成功后对比可见性，收集本次新增或重新开放的节点。[MineResearchEffects](../../../Assets/Scripts/Mining/UI/MineResearchEffects.cs) 通过 `ResearchWire.PointAt` 沿同项和跨项的可见前置折线取样，流光耗时随线长变化，最多 0.29 秒。`DrawUnlock` 在抵达时调用 `FillNode` 切换卡面并回弹，向外展开新线路和卡片。无前置直接回弹，部分矿级只更新进度，补齐全部矿点后才盖章。关闭特效时直接呈现结果，计费、购买资格和解锁均不等待动画。
 
-`RefreshTree` 在 `pricedNodes` 留下各分支有正价的下一张卡。单纯入账时 `RefreshResearchPrices` 比较余额，仅在跨价位时更新购买资格、颜色及悬停提示。核对按下时余额不足而松开前入账的卡片仍只预览。
+`RefreshTree` 在 `pricedNodes` 留下各分支有正价的下一张卡。单纯入账时 `RefreshResearchPrices` 比较余额，仅在跨价位时更新购买资格、颜色及悬停提示。`Hint` 仅在从不足变为足够时错峰亮一次。打开面板、读档和持续收款不会重复触发。核对按下时余额不足而松开前入账的卡片仍只预览。
 
 ## 新矿成就
 

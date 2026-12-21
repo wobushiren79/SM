@@ -311,7 +311,7 @@ public sealed partial class MineHud
         }
     }
 
-    /// <summary>十款帽子在两排浅色陈列卡上显示实穿模型投影，价格与空闲量共用卡片下部的深色槽。</summary>
+    /// <summary>十款帽子分两排展示，深色槽为五位数复购价及两位数库存分隔留位。</summary>
     private void BuildHatShop()
     {
         hatShelf = Place(shop, "Hats", 14, 92, 558, 294);
@@ -323,21 +323,21 @@ public sealed partial class MineHud
             var icon = Paint(Place(root, "Hat", 22, 0, 64, 64), Color.white);
             Label(root, 4, 61, 100, 22, 15, Ink, TextAnchor.MiddleCenter, game.Text(1138 + style));
             Inset(root, 3, 83, 102, 24);
-            var tag = Place(root, "Price", 6, 84, 54, 22);
+            var tag = Place(root, "Price", 6, 84, 58, 22);
             Icon(tag, "coin", 0, 3, 16);
             var buy = ActionBar(root, "Buy", 6, 110, 96, 31, KeyStyle.Orange, () => game.BuyHat(style),
                 out var button, false);
             products.Add(new ShopRow
             {
                 hat = true, id = style, root = root, icon = icon, buy = button,
-                count = Label(root, 60, 84, 42, 22, 12, Light, TextAnchor.MiddleRight),
-                price = Label(tag, 18, 0, 35, 22, 14, Gold, TextAnchor.MiddleLeft),
+                count = Label(root, 64, 84, 38, 22, 12, Light, TextAnchor.MiddleRight),
+                price = Label(tag, 18, 0, 40, 22, 14, Gold, TextAnchor.MiddleLeft),
                 action = Label(buy, 3, 0, 90, 28, 15, Light, TextAnchor.MiddleCenter)
             });
         }
     }
 
-    /// <summary>上架或库存变化时重排。普通入账只更新购买资格与深色槽中的报价颜色。</summary>
+    /// <summary>上架或库存变化时刷新下一件价格和余量。普通入账只更新购买资格与报价颜色。</summary>
     private void RefreshShop(bool restock)
     {
         shopGold.text = coins.text;

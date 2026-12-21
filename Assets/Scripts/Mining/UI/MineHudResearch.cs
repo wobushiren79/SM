@@ -14,24 +14,26 @@ public sealed partial class MineHud
     private ResearchNode previewed;
     private bool researching;
     private MineResearchMap researchMap;
+    private MineResearchEffects researchEffects;
     private RectTransform graph, connections;
     private Text popupTitle, popupRank, targetSlot, description, researchCost, researchLabel;
     private Image popupIcon, researchCoin, researchPriceSlot;
 
     /// <summary>已揭示的节点复用图元，避免入账刷新时重复生成。</summary>
-    private sealed class ResearchNode
+    internal sealed class ResearchNode
     {
         public Talent talent;
         public int level;
         public long cost;
         public bool done;
         public RectTransform path, branch;
-        public Image[] segments, branchSegments;
+        public ResearchWire wire, branchWire;
         public CanvasGroup group;
-        public Color borderColor;
+        public Color borderColor, wireColor;
+        public float hintStart = float.NegativeInfinity;
         public bool wasVisible;
-        public Image border, coin;
-        public Text detail, rank;
+        public Image border, face, icon, slot, coin;
+        public Text title, detail, rank;
         public MineResearchPress press;
     }
 
@@ -54,11 +56,15 @@ public sealed partial class MineHud
         graph = Place(area.rectTransform, "Graph", 0, 0, 0, 0);
         graph.anchorMin = graph.anchorMax = graph.pivot = Vector2.one * 0.5f;
         connections = Place(graph, "Connections", 0, 0, 0, 0);
+        var overlay = Place(graph, "ResearchEffects", 0, 0, 0, 0);
+        overlay.pivot = Vector2.one * 0.5f;
+        researchEffects = overlay.gameObject.AddComponent<MineResearchEffects>();
+        researchEffects.raycastTarget = false;
         var minus = ZoomButton(434, -1);
         var plus = ZoomButton(528, 1);
         Inset(tree, 468, 11, 58, 30);
         var zoom = Label(tree, 468, 11, 58, 30, 15, Light, TextAnchor.MiddleCenter);
-        researchMap.Initialize(graph, zoom, minus, plus, BuildResearchPopup(area.rectTransform), ShowResearchPopup);
+        researchMap.Initialize(graph, researchEffects, zoom, minus, plus, BuildResearchPopup(area.rectTransform), ShowResearchPopup);
         var center = ActionBar(tree, "Center", 570, 11, 94, 32, KeyStyle.Ivory, researchMap.Center);
         Label(center, 4, 1, 86, 28, 15, Ink, TextAnchor.MiddleCenter, game.Text(1074));
     }
@@ -95,8 +101,51 @@ public sealed partial class MineHud
     #endregion
 
     #region 节点与连线
-    /// <summary>从亮青回落到暗青灰，确保静止线路在深色视口内仍能辨认。</summary>
-    private static Color WireColor => Color.Lerp(Steel, Mint, 0.45f);
+    /// <summary>绘制与流光共用编辑器计算出的折点，距离不含线段接头的重叠部分。</summary>
+    internal sealed class ResearchWire
+    {
+        public readonly Vector2[] points;
+        private readonly Image[] segments;
+        public readonly float length;
+
+        /// <summary>沿前置到目标的方向创建连线并累计实际长度。</summary>
+        public ResearchWire(RectTransform path, Vector2[] points)
+        {
+            this.points = points;
+            segments = new Image[points.Length - 1];
+            for (int i = 0; i < segments.Length; i++)
+            {
+                segments[i] = Segment(path, points[i], points[i + 1]);
+                length += Vector2.Distance(points[i], points[i + 1]);
+            }
+        }
+
+        /// <summary>沿直角折线按距离取样，光点转弯时保持速度。</summary>
+        public Vector2 PointAt(float distance)
+        {
+            for (int i = 1; i < points.Length; i++)
+            {
+                float span = Vector2.Distance(points[i - 1], points[i]);
+                if (distance <= span) return Vector2.MoveTowards(points[i - 1], points[i], distance);
+                distance -= span;
+            }
+            return points[^1];
+        }
+
+        /// <summary>按路径顺序展开新分支，静态刷新只改变颜色。</summary>
+        public void Draw(Color tint, float progress = 1f)
+        {
+            for (int i = 0; i < segments.Length; ++i)
+            {
+                var line = segments[i];
+                float amount = Mathf.Clamp01(progress * segments.Length - i);
+                var rect = line.rectTransform;
+                rect.localScale = points[i].x != points[i + 1].x
+                    ? new Vector3(amount, 1, 1) : new Vector3(1, amount, 1);
+                line.color = tint;
+            }
+        }
+    }
 
     /// <summary>将轴心放在线段起点，解锁时沿延伸方向缩放。两端各多留两像素连接直角。</summary>
     private static Image Segment(RectTransform path, Vector2 start, Vector2 end)
@@ -104,20 +153,18 @@ public sealed partial class MineHud
         Vector2 delta = end - start;
         Vector2 direction = delta.normalized;
         var line = Block(path, 0, 0, Mathf.RoundToInt(Mathf.Abs(delta.x)) + 4,
-            Mathf.RoundToInt(Mathf.Abs(delta.y)) + 4, WireColor);
+            Mathf.RoundToInt(Mathf.Abs(delta.y)) + 4, Steel);
         line.rectTransform.pivot = (Vector2.one - direction) * 0.5f;
         line.rectTransform.anchoredPosition = start - direction * 2;
         return line;
     }
 
     /// <summary>沿编辑器预览的折线逐段创建图元，支持任意方向的前置。</summary>
-    private Image[] Connect(RectTransform path, int from, Vector2 point)
+    private ResearchWire Connect(RectTransform path, int from, Vector2 point)
     {
-        if (from == 0) return System.Array.Empty<Image>();
+        if (from == 0) return null;
         var points = MineResearchPath.Build(game.ResearchNode(from).point, point, game.researchCenters);
-        var lines = new Image[points.Length - 1];
-        for (int i = 0; i < lines.Length; i++) lines[i] = Segment(path, points[i], points[i + 1]);
-        return lines;
+        return points.Length < 2 ? null : new ResearchWire(path, points);
     }
 
     /// <summary>装备研究直接展示该级商品，卡片与弹窗读取同一张模型缩略图。</summary>
@@ -143,9 +190,9 @@ public sealed partial class MineHud
         var icon = Paint(Place(card, TalentIcons[(int)talent], 8, 9, 32, 32), Color.white);
         icon.sprite = ResearchIcon(talent, level);
         control.UseIcon(icon.rectTransform);
-        Label(card, 46, 3, 108, 22, 15, Ink, TextAnchor.MiddleLeft, TalentName(talent));
+        var title = Label(card, 46, 3, 86, 22, 15, Ink, TextAnchor.MiddleLeft, TalentName(talent));
         bool showRank = game.MaxLevel(talent) > MineGame.UnlockLevel;
-        Inset(card, 66, 25, 88, 22);
+        var slot = Inset(card, 66, 25, 88, 22);
         researchMap.Include(point, border.rectTransform);
         return new ResearchNode
         {
@@ -153,11 +200,15 @@ public sealed partial class MineHud
             level = level,
             press = press,
             path = path,
-            segments = Connect(path, layout.Previous, point),
+            wire = Connect(path, layout.Previous, point),
             branch = branch,
-            branchSegments = Connect(branch, layout.parentId, point),
+            branchWire = Connect(branch, layout.parentId, point),
             group = border.gameObject.AddComponent<CanvasGroup>(),
             border = border,
+            face = (Image)control.targetGraphic,
+            slot = slot,
+            icon = icon,
+            title = title,
             rank = Label(card, 44, 25, 20, 22, 15, Ink, TextAnchor.MiddleCenter,
                 showRank ? level.ToString() : ""),
             coin = Icon(card, "coin", 71, 28, 16),
@@ -171,6 +222,7 @@ public sealed partial class MineHud
     private void RefreshTree()
     {
         pricedNodes.Clear();
+        researchEffects.BeginTree(game);
         for (int i = 0; i < TalentIcons.Length; i++)
         {
             var talent = (Talent)i;
@@ -198,53 +250,75 @@ public sealed partial class MineHud
                 }
                 bool done = node.done = game.Completed(talent, level);
                 bool current = level == next;
-                bool redundant = current && game.Redundant(talent);
                 long cost = node.cost = current ? game.Cost(talent) : 0;
                 if (!done && cost > 0) pricedNodes.Add(node);
                 node.press.canBuy = !done && cost > 0 && cost <= game.Gold;
-                Highlight(node, node == previewed);
-                node.coin.enabled = talent != Talent.Ore && !done && !redundant;
-                var detail = node.detail.rectTransform;
-                float left = node.coin.enabled ? 89 : 74;
-                if (detail.offsetMin.x != left) detail.offsetMin = new Vector2(left, detail.offsetMin.y);
-                node.detail.alignment = node.coin.enabled ? TextAnchor.MiddleRight : TextAnchor.MiddleCenter;
-                node.detail.text = talent == Talent.Ore ? $"{game.OreCountAtLeast(level)} / {game.OreSlots}" :
-                    redundant ? game.Text(1081) : done ? game.Text(1073) : Amount(cost);
-                node.detail.color = done || redundant ? Mint : !current ? Light : cost > game.Gold ? Peach : Gold;
+                if (node != arriving) FillNode(node);
+                researchEffects.Include(node);
             }
         }
+        researchEffects.transform.SetAsLastSibling();
         if (previewed != null) Preview(previewed);
     }
 
-    /// <summary>入账时每条分支只检查当前有报价的节点。跨价位只改购买资格与颜色，不改变按下时的资格。</summary>
+    /// <summary>切换价格、进度或状态。成交资格即时更新，卡片上的文字与颜色等流光到达再一起变化。</summary>
+    private void FillNode(ResearchNode node)
+    {
+        bool ore = node.talent == Talent.Ore;
+        bool redundant = !node.done && game.Redundant(node.talent);
+        node.coin.enabled = !ore && !node.done && !redundant;
+        var detail = node.detail.rectTransform;
+        float left = node.coin.enabled ? 89 : 74;
+        if (detail.offsetMin.x != left) detail.offsetMin = new Vector2(left, detail.offsetMin.y);
+        node.detail.alignment = node.coin.enabled ? TextAnchor.MiddleRight : TextAnchor.MiddleCenter;
+        node.detail.text = ore ? $"{game.OreCountAtLeast(node.level)} / {game.OreSlots}" :
+            redundant ? game.Text(1081) : node.done ? game.Text(1073) : Amount(node.cost);
+        StyleNode(node);
+    }
+
+    /// <summary>仅在报价门槛两侧切换时换肤。新够钱的卡片错峰亮一次，不改变按下时的资格。</summary>
     private void RefreshResearchPrices()
     {
+        int hints = 0;
         foreach (var node in pricedNodes)
         {
             bool canBuy = game.Gold >= node.cost;
             if (node.press.canBuy == canBuy) continue;
             node.press.canBuy = canBuy;
-            node.detail.color = canBuy ? Gold : Peach;
+            if (node != arriving) StyleNode(node);
+            if (canBuy && game.Effects) researchEffects.Hint(node, hints++);
+            else node.hintStart = float.NegativeInfinity;
+            researchEffects.SetVerticesDirty();
             if (node == previewed) RefreshResearchStatus(node, false);
         }
     }
 
-    /// <summary>悬停使用金边、完成使用绿边，浅底等级文字同步采用对应深色。</summary>
-    private void Highlight(ResearchNode node, bool chosen)
+    /// <summary>已研究用薄荷绿，可买用金边，缺钱或暂不可买的节点整体置灰，报价和矿点进度仍可读。</summary>
+    private void StyleNode(ResearchNode node)
     {
-        node.borderColor = chosen ? Gold : node.done ? Green : Steel;
-        node.border.color = node.borderColor;
-        node.rank.color = chosen ? Copper : node.done ? Pine : Ink;
+        bool ready = node.press.canBuy, dim = !node.done && !ready;
+        node.borderColor = node.done ? new Color32(59, 216, 148, 255) : ready ? MineResearchEffects.Amber : Steel;
+        node.wireColor = node.done ? new Color32(81, 203, 155, 255) :
+            ready ? new Color32(75, 124, 125, 255) : new Color32(86, 89, 110, 255);
+        node.face.color = node.done ? new Color32(205, 255, 245, 255) :
+            dim ? new Color32(160, 169, 196, 255) : Color.white;
+        node.slot.color = node.done ? new Color32(125, 255, 180, 255) : Color.white;
+        node.title.color = node.rank.color = node.done ? new Color32(17, 70, 54, 255) : Ink;
+        node.detail.color = node.done ? Mint : ready ? Gold : node.cost > 0 ? new Color32(255, 172, 169, 255) : Light;
+        node.icon.overrideSprite = dim ? researchEffects.Gray(node.icon.sprite) : null;
+        node.coin.overrideSprite = dim && node.coin.enabled ? researchEffects.Gray(node.coin.sprite) : null;
+        if (revealed.Contains(node)) return;
+        if (node != purchased) node.border.color = node.borderColor;
+        node.wire?.Draw(node.wireColor);
+        node.branchWire?.Draw(node.wireColor);
     }
 
-    /// <summary>只高亮当前悬停节点，移出时恢复原来的完成状态。</summary>
+    /// <summary>悬停单独绘制四角，不覆盖购买资格和完成状态。</summary>
     private void ShowResearchPopup(MineResearchPress card)
     {
-        if (previewed != null) Highlight(previewed, false);
         previewed = card == null ? null : researchNodes[card.key];
-        if (previewed == null) return;
-        Highlight(previewed, true);
-        Preview(previewed);
+        researchEffects.Hover(previewed);
+        if (previewed != null) Preview(previewed);
     }
 
     /// <summary>预览悬停等级的变化、单次价格及下一处矿点。成交后仍展示当前等级，无报价时收起整个价格槽。</summary>
@@ -301,6 +375,7 @@ public sealed partial class MineHud
         researching = true;
         try { upgraded = game.Upgrade(talent, level); }
         finally { researching = false; }
+        if (upgraded && game.Effects) arriving = researchNodes[(talent, level)];
         RefreshTree();
         if (!upgraded) return;
 
@@ -317,7 +392,11 @@ public sealed partial class MineHud
         }
         Vector2 padding = new Vector2(NodeWidth / 2, NodeHeight / 2);
         Vector2 focus = revealed.Count > 0 ? revealed[0].border.rectTransform.anchoredPosition : min;
-        researchMap.Reveal(min - padding, max + padding, DrawUnlock, revealed.Count > 0, focus);
+        float distance = Mathf.Max(purchased.wire?.length ?? 0f,
+            purchased.branch && purchased.branch.gameObject.activeSelf ? purchased.branchWire?.length ?? 0f : 0f);
+        travel = distance > 0f ? Mathf.Min(0.29f, 0.145f + distance * 0.00064f) : 0f;
+        researchMap.Reveal(min - padding, max + padding, DrawUnlock, revealed.Count > 0, focus,
+            game.Effects ? travel + MineResearchEffects.Celebration : 0f);
     }
 
     /// <summary>编辑器与游戏按同一组文本编号定位研究标题。</summary>
@@ -361,25 +440,35 @@ public sealed partial class MineHud
     #endregion
 
     #region 研究解锁反馈
-    private ResearchNode purchased;
+    private ResearchNode purchased, arriving;
     private readonly List<ResearchNode> revealed = new(5);
-    private readonly RectTransform[] glints = new RectTransform[4];
+    private float travel;
 
-    /// <summary>购买卡片回弹，同项与跨项连线一起展开。限制总错峰时间，确保任意数量的分支均能完整显现。</summary>
+    /// <summary>先沿前置线路送入流光，再让成交卡回弹、盖章，向外展开新的分支。</summary>
     private void DrawUnlock(float progress)
     {
-        float pulse = progress < 0.18f ? Mathf.SmoothStep(0, 1, progress / 0.18f) :
-            Mathf.SmoothStep(1, 0, (progress - 0.18f) / 0.36f);
-        var card = purchased.border.rectTransform;
-        card.localScale = Vector3.one * (1f + 0.08f * pulse);
-        purchased.border.color = Color.Lerp(purchased.borderColor, Light, pulse);
-        DrawGlints(card.anchoredPosition, progress);
+        float age = progress * (travel + MineResearchEffects.Celebration) - travel;
+        if (arriving != null && age >= 0f)
+        {
+            FillNode(arriving);
+            arriving = null;
+        }
+        float pulse = age < 0f ? 0f : age < 0.09f ? Mathf.SmoothStep(-0.02f, 0.055f, age / 0.09f) :
+            age < 0.23f ? Mathf.SmoothStep(0.055f, -0.01f, (age - 0.09f) / 0.14f) :
+            Mathf.SmoothStep(-0.01f, 0f, (age - 0.23f) / 0.115f);
+        purchased.border.rectTransform.localScale = Vector3.one * (1f + pulse);
+        purchased.border.color = Color.Lerp(purchased.borderColor, Light, pulse / 0.055f);
+        researchMap.CoverPopup(travel > 0f && age < 0.1f ? purchased.press : null);
+        researchEffects.Purchase(progress < 1f ? purchased : null, travel, age);
+
         for (int i = 0; i < revealed.Count; ++i)
         {
             var node = revealed[i];
-            float t = progress - Mathf.Min(0.04f * i, 0.18f);
-            DrawPath(node.segments, Mathf.InverseLerp(0.08f, 0.41f, t), Mathf.InverseLerp(0.43f, 0.80f, t));
-            DrawPath(node.branchSegments, Mathf.InverseLerp(0.08f, 0.41f, t), Mathf.InverseLerp(0.43f, 0.80f, t));
+            float t = age / 0.58f - Mathf.Min(0.04f * i, 0.18f);
+            float extend = Mathf.InverseLerp(0.08f, 0.41f, t);
+            Color tint = Color.Lerp(Mint, node.wireColor, Mathf.InverseLerp(0.43f, 0.80f, t));
+            node.wire?.Draw(tint, extend);
+            node.branchWire?.Draw(tint, extend);
             float pop = Mathf.InverseLerp(0.34f, 0.81f, t);
             float scale = pop < 0.62f ? Mathf.SmoothStep(0.72f, 1.05f, pop / 0.62f) :
                 Mathf.SmoothStep(1.05f, 1f, (pop - 0.62f) / 0.38f);
@@ -388,45 +477,9 @@ public sealed partial class MineHud
             node.border.rectTransform.localScale = Vector3.one * scale;
             node.border.color = Color.Lerp(Mint, node.borderColor, pop);
         }
-    }
-
-    /// <summary>依次点亮直线或折线，再回到常态颜色。</summary>
-    private static void DrawPath(Image[] segments, float progress, float fade)
-    {
-        for (int i = 0; i < segments.Length; ++i)
-        {
-            var line = segments[i];
-            float amount = Mathf.Clamp01(progress * segments.Length - i);
-            var rect = line.rectTransform;
-            rect.localScale = rect.sizeDelta.x > rect.sizeDelta.y
-                ? new Vector3(amount, 1, 1) : new Vector3(1, amount, 1);
-            line.color = Color.Lerp(Mint, WireColor, fade);
-        }
-    }
-
-    /// <summary>从成交卡片四角向外散出像素星光。全树复用四个图元，关闭特效时跳过。</summary>
-    private void DrawGlints(Vector2 center, float progress)
-    {
-        float t = Mathf.InverseLerp(0.06f, 0.7f, progress);
-        bool show = game.Effects && t > 0 && t < 1;
-        for (int i = 0; i < glints.Length; ++i)
-        {
-            var star = glints[i];
-            if (show && star == null)
-            {
-                star = glints[i] = Place(graph, "Glint", 0, 0, 0, 0);
-                Block(star, -2, -6, 4, 12, Gold);
-                Block(star, -6, -2, 12, 4, Gold);
-                Block(star, -2, -2, 4, 4, Light);
-            }
-            if (star == null) continue;
-            if (star.gameObject.activeSelf != show) star.gameObject.SetActive(show);
-            if (!show) continue;
-            float drift = t * (2f - t);
-            star.anchoredPosition = center + new Vector2((i % 2 == 0 ? -1 : 1) * (76 + 18 * drift),
-                (i < 2 ? -1 : 1) * (26 + 16 * drift));
-            star.localScale = Vector3.one * Mathf.Sin(t * Mathf.PI);
-        }
+        if (progress < 1f) return;
+        purchased = null;
+        revealed.Clear();
     }
     #endregion
 }

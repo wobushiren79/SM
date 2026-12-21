@@ -95,9 +95,10 @@ internal sealed partial class MineWorld
 
     private const int CartCapacity = 7;
     private readonly int[] cartTiers = new int[CartCapacity];
-    private readonly double[] cartArrivals = new double[CartCapacity];
+    private readonly List<(float arrival, int airborneIndex, int tier)> cartArrivals = new(CartCapacity);
+    private int nextCartSlot;
 
-    /// <summary>本局最近入车的七块矿，最新的在前，空位为零。已结算的矿不再计入库存。</summary>
+    /// <summary>按车斗固定位置展示本局最近入车的七块矿，空位为零。已结算的矿不再计入库存。</summary>
     internal ReadOnlySpan<int> CartTiers => cartTiers;
 
     /// <summary>前景结构变化或可见矿块开始淡出时通知显示层重新采样。</summary>
@@ -785,22 +786,19 @@ internal sealed partial class MineWorld
         return c;
     }
 
-    /// <summary>按抵达时间保留最近七块。同一子步倒序处理，完全同时抵达时后加入空中列表的排在前面。</summary>
-    private void RecordDelivery(int tier, double arrival)
+    /// <summary>只按抵达时间排列本步新矿，同时抵达时沿用空中列表顺序。依次填空，满载后循环覆盖最老的位置。</summary>
+    private void RecordDeliveries()
     {
-        int slot = cartTiers.Length - 1;
-        if (arrival <= cartArrivals[slot]) return;
-        while (slot > 0 && arrival > cartArrivals[slot - 1])
+        if (cartArrivals.Count > 1) cartArrivals.Sort();
+        foreach (var arrival in cartArrivals)
         {
-            cartArrivals[slot] = cartArrivals[slot - 1];
-            cartTiers[slot] = cartTiers[slot - 1];
-            --slot;
+            cartTiers[nextCartSlot] = arrival.tier;
+            nextCartSlot = (nextCartSlot + 1) % CartCapacity;
         }
-        cartArrivals[slot] = arrival;
-        cartTiers[slot] = tier;
+        cartArrivals.Clear();
     }
 
-    /// <summary>下落时追踪落点并检查撞击，回抛时追踪车斗。抵达后逐块记下矿级，合并本步收入。</summary>
+    /// <summary>下落时追踪落点并检查撞击，回抛时追踪车斗。本步抵达的矿块依次入位，合并入账一次。</summary>
     private void MoveChunks(float dt)
     {
         long delivery = 0;
@@ -840,12 +838,14 @@ internal sealed partial class MineWorld
             if (thrown)
             {
                 c.Current = Basket;
-                RecordDelivery(c.Tier, groundTime - (c.Time - c.Duration));
+                // 相对本步结束的抵达时刻越小，越早入车。
+                cartArrivals.Add((c.Duration - c.Time, i, c.Tier));
                 delivery += game.OreValue(c.Tier);
                 RemoveChunk(c);
             }
             else Land(c);
         }
+        if (cartArrivals.Count > 0) RecordDeliveries();
         if (delivery > 0)
         {
             game.Deposit(delivery);

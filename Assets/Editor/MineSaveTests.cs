@@ -248,6 +248,7 @@ public sealed class MineSaveTests : MineStepInfoCfg
             Check(reopened.StockCount == 0 && loaded.gold == 123 && reopened.CartPosition == 0.25f,
                 "读档未正确区分本局库存、已结算金币与当前车位");
             CheckSkinMigration();
+            CheckShopPrices();
             CheckEquipment(slot);
             CheckHats(slot);
             return bytes;
@@ -282,7 +283,39 @@ public sealed class MineSaveTests : MineStepInfoCfg
             Check(reopened.SkinColor(false, i).Equals(palette[i]), $"旧档肤色 {i} 迁移错误");
     }
 
-    /// <summary>验证两职业共用的外观库存、预留不入档、旧档默认值和已穿戴数据的回读。</summary>
+    /// <summary>同一档依次买满所有商品，验证各自从首价起算、每次向上取整、失败无扣款且不推进价格。</summary>
+    private static void CheckShopPrices()
+    {
+        var save = new MineSaveBean();
+        Array.Fill(save.levels, 99);
+        var game = new MineGame(save);
+        foreach (var item in dicData.Values)
+        {
+            long group = item.id / 100;
+            if (group is not (15 or 16 or 18)) continue;
+            int id = item.level;
+            int limit = group == 18 ? game.HatLimit : game.EquipmentLimit;
+            Func<long> quote = () => group == 18 ? game.HatCost(id) : game.EquipmentCost(group == 16, id);
+            Func<bool> buy = () => group == 18 ? game.BuyHat(id) : game.BuyEquipment(group == 16, id);
+            long previous = 0;
+            for (int owned = 0; owned < limit; ++owned)
+            {
+                long expected = item.cost + (item.cost * owned * item.amount + 99) / 100;
+                Check(quote() == expected && expected > previous, $"商品 {item.id} 持有 {owned} 件时报价错误");
+                int revision = game.ProgressRevision;
+                save.gold = expected - 1;
+                Check(!buy() && game.Gold == expected - 1 && game.ProgressRevision == revision && quote() == expected,
+                    $"商品 {item.id} 余额不足仍成交或涨价");
+                ++save.gold;
+                Check(buy() && game.Gold == 0 && game.ProgressRevision == revision + 1, $"商品 {item.id} 未按报价成交");
+                previous = expected;
+            }
+            save.gold = long.MaxValue;
+            Check(quote() == previous && !buy() && game.Gold == long.MaxValue, $"商品 {item.id} 购满后仍涨价或扣款");
+        }
+    }
+
+    /// <summary>验证两职业共用的外观库存、预留不入档、旧档默认值和已穿戴数据与报价的回读。</summary>
     private static void CheckHats(MineSaveService slot)
     {
         var save = new MineSaveBean { gold = 100000 };
@@ -296,6 +329,7 @@ public sealed class MineSaveTests : MineStepInfoCfg
             total -= game.HatCost(i);
             Check(game.BuyHat(i) && game.Gold == total && game.AvailableHats(i) == 1, $"帽子 {i} 购买错误");
         }
+        long wornPrice = game.HatCost(1), reservedPrice = game.HatCost(2);
         Check(game.ReserveEquipment(false, 0, true, 1) && !game.ReserveEquipment(true, 0, true, 1) &&
             game.CollectEquipment(false, 0) && game.ReserveEquipment(true, 0, true, 2) &&
             game.AvailableHats(1) == 0 && game.AvailableHats(2) == 0, "帽子不遵守跨职业预留");
@@ -304,6 +338,8 @@ public sealed class MineSaveTests : MineStepInfoCfg
         Check(queue.Drain(), "保存帽子失败");
         var loaded = slot.Open();
         var restored = new MineGame(loaded);
+        Check(game.HatCost(1) == wornPrice && game.HatCost(2) == reservedPrice &&
+            restored.HatCost(1) == wornPrice && restored.HatCost(2) == reservedPrice, "穿戴、预留或重开改变了同款帽子的价格");
         Check(restored.HatStyle(false, 0) == 1 && restored.AvailableHats(1) == 0 &&
             restored.HatStyle(true, 0) == 0 && restored.AvailableHats(2) == 1 && restored.Gold == total &&
             !restored.HasReservation(true, 0) && game.HasReservation(true, 0), "保存改变了在途任务或读档丢失帽子");
@@ -315,7 +351,7 @@ public sealed class MineSaveTests : MineStepInfoCfg
             repaired.OwnedHats(2) == repaired.HatLimit && !repaired.BuyHat(2), "损坏档允许多戴或超买");
     }
 
-    /// <summary>使用生产成长表和隔离档，验证上架、逐件购买、返还、肤色及损坏进度校正。</summary>
+    /// <summary>使用生产成长表和隔离档，验证上架、逐件购买、转交后报价、肤色及损坏进度校正。</summary>
     private static void CheckEquipment(MineSaveService slot)
     {
         Color32 white = new(255, 255, 255, 255), black = new(0, 0, 0, 255), custom = new(18, 203, 79, 255);
@@ -367,6 +403,8 @@ public sealed class MineSaveTests : MineStepInfoCfg
         Check(queue.Drain(), "保存个人装备失败");
         var loaded = slot.Open();
         var restored = new MineGame(loaded);
+        Check(restored.EquipmentCost(false, 2) > price && restored.EquipmentCost(false, 2) == game.EquipmentCost(false, 2) &&
+            restored.EquipmentCost(true, 2) == game.EquipmentCost(true, 2), "工具转交或读档重置了复购价");
         Check(restored.ShopOpen && restored.SkinUnlocked && restored.Gold == game.Gold &&
             restored.SkinColor(false, 0).Equals(custom) && restored.SkinColor(false, 1).Equals(white) &&
             restored.EquipmentLevel(false, 0) == 1 && restored.EquipmentLevel(false, 1) == 2 &&

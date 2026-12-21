@@ -9,7 +9,7 @@ using UnityEngine.UI;
 public sealed class MineResearchTests : MineStepInfoCfg
 {
     #region 编辑态入口
-    /// <summary>加载生产成长表，用临时 HUD 检查交互动效与研究流程，结束时释放预览对象并恢复原表。</summary>
+    /// <summary>加载生产成长表，用临时 HUD 检查基地显隐、交互动效与研究流程，结束时释放预览对象并恢复原表。</summary>
     public static string Run()
     {
         Check(!EditorApplication.isPlayingOrWillChangePlaymode, "仅支持在编辑态检查研究手势");
@@ -34,6 +34,7 @@ public sealed class MineResearchTests : MineStepInfoCfg
             events.SetActive(false);
             events.transform.SetParent(root.transform, false);
             var data = new PointerEventData(events.AddComponent<EventSystem>()) { pointerId = 0, eligibleForClick = true };
+            CheckVisibility(hud, data);
             CheckMotion(hud, game, data);
             root.transform.Find("Management/Research").GetComponent<Button>().OnPointerClick(data);
             var map = root.GetComponentInChildren<MineResearchMap>();
@@ -42,7 +43,15 @@ public sealed class MineResearchTests : MineStepInfoCfg
             hud.Refresh();
             var crew = Card(map, "Crew_2");
             var popup = map.transform.Find("ResearchPopup");
+            map.Center();
+            var overlay = map.GetComponentInChildren<MineResearchEffects>();
+            var crewIcon = crew.transform.Find("Face/crew").GetComponent<Image>();
+            var coin = crew.transform.Find("Face/coin").GetComponent<Image>();
+            CheckGray(crewIcon);
+            CheckGray(coin);
             crew.OnPointerEnter(data);
+            Check(!HasArrow(crew) && crew.transform.parent.GetComponent<Image>().color != MineResearchEffects.Amber,
+                "缺钱时悬停误亮可研究箭头或金边");
             Tap(crew, data);
             Check(game.Level(Talent.Crew) == 1 && game.Gold == 0, "余额不足仍执行了研究");
             game.Deposit(game.Cost(Talent.Crew) - 1);
@@ -51,8 +60,15 @@ public sealed class MineResearchTests : MineStepInfoCfg
             game.Deposit(1);
             Check(crew.canBuy && HasText(popup, game.Text(1106)) && map.Pressed == crew,
                 "刚好够钱时未同步弹窗和卡片，或重置了按压");
+            overlay.Advance(0.3f);
+            Check(crewIcon.overrideSprite == crewIcon.sprite && coin.overrideSprite == coin.sprite &&
+                HasArrow(crew) && HasFlash(crew), "达标时未恢复彩色图标、金箭头和一次性提示");
             Release(crew, data);
             Check(game.Level(Talent.Crew) == 1, "按住期间入账导致误购");
+            overlay.Advance(1f);
+            game.Deposit(1);
+            overlay.Advance(0.3f);
+            Check(HasArrow(crew) && !HasFlash(crew), "已够钱后继续收款重复播放了达标提示");
             crew.OnPointerDown(data);
             game.Deposit(100000 - game.Gold);
             Check(map.Pressed == crew && map.Hovered == crew && popup.gameObject.activeSelf, "入账打断了节点按压或预览");
@@ -69,12 +85,22 @@ public sealed class MineResearchTests : MineStepInfoCfg
             root.transform.Find("Management/Research").GetComponent<Button>().onClick.Invoke();
             Release(crew, data);
             Check(game.Level(Talent.Crew) == 1 && !popup.gameObject.activeSelf, "重开面板继承了上次按压或弹窗");
+            overlay.Advance(0.3f);
+            Check(HasArrow(crew) && !HasFlash(crew), "重开面板重复播放了达标提示");
+            game.Effects = false;
+            overlay.Advance(0.3f);
+            Check(HasArrow(crew) && !HasFlash(crew), "关闭特效后丢失购买标记或仍有闪光");
             Tap(crew, data);
             Check(game.Level(Talent.Crew) == 2, "重开后无法单击购买");
+            map.SampleReveal(0.15f);
+            Check(HasBadge(crew) && !HasArrow(crew) && crew.transform.parent.localScale == Vector3.one &&
+                Card(map, "Veins_2").transform.parent.GetComponent<CanvasGroup>().blocksRaycasts,
+                "关闭特效后成交未直接显示绿勾或新分支仍在等待动画");
+            game.Effects = true;
             map.FinishReveal();
             CheckPanels(hud, game, save);
             CheckShop(hud, game, save, data);
-            return "界面动效和研究手势通过。已核对面板、按钮、计数器、悬停详情、单击与取消、逐点扣费、视口、入账门槛、招募、基地存档操作、设置、GM、商店、换装、模型图标、RGB 调色研究和窗口限位。";
+            return "界面动效和研究手势通过。已核对基地显隐、面板、按钮、计数器、悬停详情、研究三态、达标提示、折线流光、完成徽章、特效开关、单击与取消、逐点扣费、视口、入账门槛、招募、基地存档操作、设置、GM、商店、换装、模型图标、RGB 调色研究和窗口限位。";
         }
         finally
         {
@@ -92,6 +118,47 @@ public sealed class MineResearchTests : MineStepInfoCfg
     #endregion
 
     #region 界面动效
+    /// <summary>检查两端车位的角标尺寸与命中，按钮和右键共用一次请求，拖动、箭头和轮间空白不切换。</summary>
+    private static void CheckVisibility(MineHud hud, PointerEventData data)
+    {
+        var root = hud.transform;
+        var cart = (RectTransform)root.Find("Cart");
+        var menu = (RectTransform)root.Find("Menu");
+        var eye = (RectTransform)root.Find("ToggleMine");
+        var arrow = (RectTransform)root.Find("Counters/ToggleCounters");
+        int requests = 0;
+        Action toggle = () =>
+        {
+            requests++;
+            hud.SetMineHidden(requests % 2 == 1);
+        };
+        hud.VisibilityRequested += toggle;
+        foreach (float position in new[] { 0f, 1f })
+        {
+            hud.SetCart(position);
+            Check(eye.rect.size == menu.rect.size && eye.anchoredPosition.x == menu.anchoredPosition.x &&
+                eye.anchoredPosition.y == 0 && eye.anchoredPosition.x + eye.rect.width == cart.anchoredPosition.x + cart.rect.xMax,
+                "显隐按钮与菜单角标尺寸不同或未贴住矿车右下角");
+            Check(hud.HitTest(eye.TransformPoint(eye.rect.center)) && eye.GetComponent<Image>().raycastTarget,
+                "显隐按钮未拦截桌面点击");
+        }
+        eye.GetComponent<Button>().OnPointerClick(data);
+        Check(requests == 1 && eye.Find("ClosedEye").gameObject.activeSelf && !root.Find("Management").gameObject.activeSelf,
+            "点击眼睛未切换一次或误开菜单");
+        Check(!hud.HandleRightClick(cart.TransformPoint(new Vector2(0, 4))) &&
+            hud.HandleRightClick(arrow.TransformPoint(arrow.rect.center)) && requests == 1, "轮间空白或计数箭头误触显隐");
+        Check(hud.HandleRightClick(cart.TransformPoint(cart.rect.center)) && requests == 2 &&
+            eye.Find("OpenEye").gameObject.activeSelf, "右键车身未恢复矿场");
+        Check(hud.HandleRightClick(eye.TransformPoint(eye.rect.center)) && requests == 3 &&
+            hud.HandleRightClick(menu.TransformPoint(menu.rect.center)) && requests == 4, "右键两个角标未分别切换一次");
+        data.pointerPressRaycast = new RaycastResult { gameObject = eye.gameObject };
+        hud.OnBeginDrag(data);
+        Check(!data.eligibleForClick && !hud.HitTest(Vector2.zero) && requests == 4, "拖动眼睛触发了移车或点击");
+        data.pointerPressRaycast = default;
+        data.eligibleForClick = true;
+        hud.VisibilityRequested -= toggle;
+    }
+
     /// <summary>按固定时刻采样开窗、按钮回弹与计数器收放，核对被打断后仍能恢复原尺寸与点击范围。</summary>
     private static void CheckMotion(MineHud hud, MineGame game, PointerEventData data)
     {
@@ -173,6 +240,52 @@ public sealed class MineResearchTests : MineStepInfoCfg
     }
     #endregion
 
+    #region 研究状态与特效
+    /// <summary>核对灰度只用于覆盖切片，图形仍有不透明像素。</summary>
+    private static void CheckGray(Image icon)
+    {
+        var sprite = icon.overrideSprite;
+        Check(sprite != icon.sprite && sprite.texture != icon.sprite.texture, "缺钱时未改用独立灰度图集");
+        var r = sprite.rect;
+        var colors = sprite.texture.GetPixels((int)r.x, (int)r.y, (int)r.width, (int)r.height);
+        Check(Array.Exists(colors, c => c.a > 0f) && Array.TrueForAll(colors, c => c.r == c.g && c.g == c.b),
+            "灰度切片为空或仍含彩色像素");
+    }
+
+    /// <summary>读取实际提交的画布网格，在卡片局部区域查找有色像素块，避免只检查购买标志位。</summary>
+    private static bool Painted(MineResearchPress card, Rect area, Color32 tint)
+    {
+        var effects = card.map.GetComponentInChildren<MineResearchEffects>();
+        Check(!effects.raycastTarget, "研究特效拦截了鼠标");
+        effects.Rebuild(CanvasUpdate.PreRender);
+        var mesh = effects.canvasRenderer.GetMesh();
+        if (!mesh) return false;
+        var positions = mesh.vertices;
+        var colors = mesh.colors32;
+        var center = ((RectTransform)card.transform.parent).anchoredPosition;
+        for (int i = 0; i < colors.Length; i += 4)
+        {
+            Color32 c = colors[i];
+            if (c.a == 0 || c.r != tint.r || c.g != tint.g || c.b != tint.b) continue;
+            Vector2 point = (positions[i] + positions[i + 2]) * 0.5f;
+            if (area.Contains(point - center)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>只检查标题右侧的箭头填色。</summary>
+    private static bool HasArrow(MineResearchPress card) =>
+        Painted(card, new Rect(53, 2, 22, 24), new Color32(255, 202, 57, 255));
+
+    /// <summary>只检查卡片上沿短暂出现的亮金边。</summary>
+    private static bool HasFlash(MineResearchPress card) =>
+        Painted(card, new Rect(-3, 25, 6, 5), new Color32(255, 250, 195, 255));
+
+    /// <summary>检查右上角的完成徽章。</summary>
+    private static bool HasBadge(MineResearchPress card) =>
+        Painted(card, new Rect(55, 3, 20, 20), new Color32(18, 113, 75, 255));
+    #endregion
+
     #region 悬停与单击
     /// <summary>仅查找已揭示的卡片。</summary>
     private static MineResearchPress Card(MineResearchMap map, string name) =>
@@ -244,6 +357,12 @@ public sealed class MineResearchTests : MineStepInfoCfg
         speed.OnPointerEnter(data);
         button.OnPointerEnter(data);
         button.Advance(0.08f);
+        Check(HasArrow(speed) && !HasFlash(speed) && !HasBadge(speed), "首次开窗的可买节点提示不正确");
+        var tip = new Rect(62, 22, 4, 3);
+        Color32 outline = new(74, 53, 73, 255);
+        Check(!Painted(speed, tip, outline), "箭头未从静止位置起跳");
+        map.GetComponentInChildren<MineResearchEffects>().Advance(2.02f);
+        Check(Painted(speed, tip, outline), "可买箭头没有轻跳");
         Check(icon.localScale.y > 1f && button.targetGraphic.transform.localScale == Vector3.one &&
             speed.transform.parent.localScale == Vector3.one, "卡片悬停未单独弹动图标或干扰了边框");
         Check(HasText(popup, game.Text(1017)) && HasText(popup, game.Text(1106)) &&
@@ -254,12 +373,17 @@ public sealed class MineResearchTests : MineStepInfoCfg
         button.OnPointerExit(data);
         button.Advance(0.2f);
         map.SampleReveal(0.15f);
+        Check(speed.transform.parent.localScale.x > 1f && !HasBadge(speed), "入口购买缺少回弹或提前盖章");
         var border = Card(map, "Glove_2").transform.parent.GetComponent<Image>();
         Color revealing = border.color;
         game.Deposit(1);
         ++gold;
         Check(border.color == revealing, "入账刷新覆盖了解锁中的卡片边框");
+        map.SampleReveal(0.35f);
+        Check(Painted(speed, new Rect(-78, -20, 125, 40), Color.white), "回弹时没有扫光经过卡面");
         map.SampleReveal(1f);
+        Check(HasBadge(speed) && !HasArrow(speed) && speed.transform.parent.localScale == Vector3.one,
+            "入口完成后没有恢复原尺寸与完成标记");
         Check(game.Gold == gold - cost && purchases == 1, "首次点击未准确扣费一次");
         Check(graph.anchoredPosition == new Vector2(12, 6), "新分支已经可见仍移动了视口");
         speed.OnPointerEnter(data);
@@ -290,17 +414,27 @@ public sealed class MineResearchTests : MineStepInfoCfg
         Check(game.Gold == gold, "未松手就扣款");
         Release(ore, data);
         Release(ore, data);
+        map.SampleReveal(0.15f);
+        var elbow = new Rect(5, 36, 115, 12);
+        Color32 trail = new(104, 251, 195, 255);
+        Check(Painted(ore, elbow, trail) && popup.GetComponent<CanvasGroup>().alpha == 0f &&
+            HasText(ore.transform, "0 / 3") && game.OreCountAtLeast(2) == 1,
+            "折线流光或详情遮挡错误，或未能即时结算并等流光抵达再切换卡面");
         map.SampleReveal(1f);
+        Check(!Painted(ore, elbow, trail) && !HasBadge(ore) && HasArrow(ore) && HasText(ore.transform, "1 / 3") &&
+            popup.GetComponent<CanvasGroup>().alpha == 1f, "矿级部分改造残留流光、误盖完成章或详情没有恢复");
         Check(game.Gold == gold - cost && game.OreCountAtLeast(2) == 1 && purchases == 2 &&
             Array.Exists(popup.GetComponentsInChildren<Text>(), t => t.text.Contains("2/3")), "单击未只改造一处或下一矿点未更新");
         Check(graph.anchoredPosition.x > 0, "越界的掉落研究未进入视口");
         Vector2 offset = graph.anchoredPosition;
         Tap(ore, data);
-        map.SampleReveal(1f);
+        map.SampleReveal(0.1f);
         Check(graph.anchoredPosition == offset && game.OreCountAtLeast(2) == 2, "同级矿点连买时移动了视口或进度不符");
         Tap(ore, data);
+        Check(HasText(ore.transform, "2 / 3") && !HasBadge(ore), "流光途中连买未收尾上一笔或提前盖章");
         map.SampleReveal(1f);
         Check(game.Gold == gold - cost * 3 && purchases == 4 && HasText(popup, game.Text(1073)), "同级矿点完成后扣费或详情错误");
+        Check(HasBadge(ore) && !HasArrow(ore), "补齐全部矿点后未切换为已研究标记");
         ore.OnPointerExit(data);
         Tap(Card(map, "Ore_3"), data);
         Check(game.OreCountAtLeast(3) == 1 && purchases == 5, "首次单击新矿级未按目标购买");
@@ -309,7 +443,7 @@ public sealed class MineResearchTests : MineStepInfoCfg
     #endregion
 
     #region 面板刷新
-    /// <summary>从悬停研究到商店购买，检查未解锁入口、闲置库存、两类派送和换回自带装备。</summary>
+    /// <summary>从悬停研究到商店购买，检查上架、复购报价与按钮门槛、闲置库存、两类派送和换回自带装备。</summary>
     private static void CheckShop(MineHud hud, MineGame game, MineSaveBean save, PointerEventData pointer)
     {
         var root = hud.transform;
@@ -377,13 +511,22 @@ public sealed class MineResearchTests : MineStepInfoCfg
         entry.OnPointerClick(pointer);
         buy.OnPointerClick(pointer);
         buy.OnPointerClick(pointer);
-        Check(!buy.interactable && game.Gold == 0 && game.Owned(true, 2) == 1 &&
-            HasText(buy.transform.parent, "1 / 1"), "购买后余额、持有数量或空闲数量未刷新");
+        long nextPrice = game.EquipmentCost(true, 2);
+        Check(!buy.interactable && game.Gold == 0 && game.Owned(true, 2) == 1 && nextPrice > price &&
+            HasText(buy.transform.parent, $"{nextPrice:#,0}") && HasText(buy.transform.parent, "1 / 1") &&
+            HasText(shop, game.Text(1126)), "购买后工具报价、余额、持有数量或空闲数量未刷新");
         shop.Find("HatsTab").GetComponent<Button>().OnPointerClick(pointer);
-        game.Deposit(game.HatCost(1));
-        hats.Find("Hat1/Buy").GetComponent<Button>().OnPointerClick(pointer);
-        Check(game.Gold == 0 && game.AvailableHats(1) == 1 && game.HatStyle(true, 1) == 0,
-            "购买帽子未入库或直接替换了职业帽");
+        var hatBuy = hats.Find("Hat1/Buy").GetComponent<Button>();
+        long firstHat = game.HatCost(1);
+        game.Deposit(2 * firstHat);
+        hatBuy.OnPointerClick(pointer);
+        hatBuy.OnPointerClick(pointer);
+        long nextHat = game.HatCost(1);
+        Check(game.Gold == firstHat && game.AvailableHats(1) == 1 && game.HatStyle(true, 1) == 0 &&
+            !hatBuy.interactable && !hatBuy.GetComponent<Image>().raycastTarget && nextHat > firstHat &&
+            HasText(hats.Find("Hat1/Price"), $"{nextHat:#,0}"), "连点沿用了首价、报价未刷新或自动穿戴了帽子");
+        game.Deposit(nextHat - firstHat);
+        Check(hatBuy.interactable && hatBuy.GetComponent<Image>().raycastTarget, "余额达到复购价后购买按钮未恢复");
         hud.OpenEquipment(porter, start);
         var glove = panel.Find("Level2/Face/Tool").GetComponent<Image>().sprite;
         var equippedIcon = panel.Find("crew").GetComponent<Image>();
@@ -415,7 +558,8 @@ public sealed class MineResearchTests : MineStepInfoCfg
         rack.Find("Hat0").GetComponent<Button>().OnPointerClick(pointer);
         FinishDelivery(world, porter);
         hud.OpenEquipment(porter, start);
-        Check(game.AvailableHats(1) == 1 && game.HatStyle(true, 1) == 0, "换回职业帽未归还外观");
+        Check(game.AvailableHats(1) == 1 && game.HatStyle(true, 1) == 0 && game.HatCost(1) == nextHat &&
+            game.EquipmentCost(true, 2) == nextPrice, "换回自带装备未归还库存或重置了价格");
         save.gold = 0;
         CheckSkin(hud, game, panel, world, porter, pointer);
         hud.Close();

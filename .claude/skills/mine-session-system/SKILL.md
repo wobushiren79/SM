@@ -20,8 +20,9 @@ watched_files:
 3. `BuildHud(0)` 绑定 `SlotChosen` 和 `DeleteRequested`。「开始游戏」统一选档。点击空档由 `Enter` 调 `Create` 复核空档并落盘，旧档在主线程创建服务，后台调用 `Open()` 重新校验，在 `SlotReads` 有效且仍是原 HUD 时进场。将该槽服务的 `SaveAtomic` 绑定到本局 `MineSaveQueue`。`MineWorld` 从空地面开始，矿石进车后才由 `Changed` 标记存档变更。保存读取实时车位，无需访问矿石集合。矿车层排在矿物层上方。
 4. 基地主页的 `Home` 和 `Quit` 分别触发 `ReturnHome` 和局内 `Quit`，经 `SaveCurrent` 提交最终进度并等待写完，失败时保留当前局。返回成功才注销事件并移除模型、矿物层和队列，重建启动 HUD 后直接调用 `OpenSlots`。挂起、程序退出与销毁时由 `FinishSaves` 等待在途写入。场景级输入和 `GTask` 定时器只建立一次，销毁时释放。
 5. `Awake` 在设置正交相机后调用 `desktop.InitializeAntiAliasing(worldCamera)` 并订阅 `desktop.DisplayChanged`。每次重建局内 HUD，`BuildHud` 绑定 `SwitchDisplayRequested` 和 `AntiAliasingRequested`，`RefreshDisplay` 回填当前屏幕、实际采样数和设备上限。切屏与采样档位切换保留工作进度及相对车位，Windows 透明窗口始终使用纯黑色键。`OnDestroy` 解除订阅并调用 `desktop.Dispose()` 恢复相机、管线与窗口。
-6. `Enter` 绑定 `WorkerLaunched`、`Collected`，`ReturnHome` 对称解绑。首个 `Advance` 才弹出首名工人。新档与读档全员依次出洞，局内 `Purchase` 仅安排新员工。`Update` 在推进矿场前同步工人长按位置，再用相同的未缩放时间依次调用 `world.Advance`、`view.Draw`、`hud.AdvanceCart`，最后判断命中。`ReceiveOre` 将 `world.CartTiers` 交给 `pixels.SetCartLoad`。`BuildHud` 重建时同步本局矿堆，返回选档时清空，避免同一图集带入上一局的矿石。切屏不重复出洞。
+6. `Enter` 绑定 `WorkerLaunched`、`Collected`，`ReturnHome` 对称解绑。首个 `Advance` 才弹出首名工人。新档与读档全员依次出洞，局内 `Purchase` 仅安排新员工。`Update` 在推进矿场前同步工人长按位置，再用相同的未缩放时间依次调用 `world.Advance`、`view.Draw`、`hud.AdvanceCart`，最后判断命中。矿场可见时，`ReceiveOre` 将 `world.CartTiers` 交给 `pixels.SetCartLoad`。`BuildHud` 根据本局显隐状态回填车斗，返回选档时清空，避免同一图集带入上一局的矿石。切屏不重复出洞。
 7. 每次进场都调用 `ApplyAudio`。局内 `RefreshStatus` 仍对每次 `Changed` 标记待保存并通知 HUD，只有音量或静音变化才再次调用 `ApplyAudio`。切换不同静音状态的档位时核对[矿场音效](../mine-audio-system/SKILL.md)。
+8. 进场后 `VisibilityRequested` 交给 `ScreenMine.SetMineHidden`。隐藏时取消工人按压、收起两层并清空车斗图案，仍执行 `world.Advance`、计数刷新及存档。换语言时复用 `view.Hidden`，换档时新建的 `MineView` 默认可见。
 
 新建和继续游戏都在 `Enter` 主线程通过 `new MineGame(data, MineResearchLayout.Load())` 应用研究树。通过「游戏 → 屏幕矿工 → 研究树编辑器」保存的配置位于 `Assets/Resources/MineResearchLayout.asset`，仅传存档构造的编辑态测试使用默认树。
 

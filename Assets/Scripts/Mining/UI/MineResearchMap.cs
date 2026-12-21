@@ -11,6 +11,9 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     private const float MinZoom = 0.65f, MaxZoom = 1.5f;
     private readonly List<(Vector2, RectTransform)> nodes = new();
     private RectTransform viewport, graph, popup;
+    private MineResearchEffects effects;
+    private CanvasGroup popupGroup;
+    private MineResearchPress covered;
     private Text zoomLabel;
     private Button minus, plus;
     private float zoom = 1f;
@@ -21,15 +24,17 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     internal bool Dragging => pointer.HasValue;
 
     /// <summary>图层原点位于视口中心。缩放按钮以此为锚点。</summary>
-    internal void Initialize(RectTransform content, Text label, Button decrease, Button increase,
+    internal void Initialize(RectTransform content, MineResearchEffects overlay, Text label, Button decrease, Button increase,
         RectTransform details, System.Action<MineResearchPress> preview)
     {
         viewport = (RectTransform)transform;
         graph = content;
+        effects = overlay;
         zoomLabel = label;
         minus = decrease;
         plus = increase;
         popup = details;
+        popupGroup = popup.gameObject.AddComponent<CanvasGroup>();
         hoverChanged = preview;
         Center();
     }
@@ -80,6 +85,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
             max = Vector2.Max(max, center);
         }
         graph.anchoredPosition = Vector2.Max(-edge - max * zoom, Vector2.Min(edge - min * zoom, offset));
+        effects.SetView(new Rect((-viewport.sizeDelta * 0.5f - graph.anchoredPosition) / zoom, viewport.sizeDelta / zoom));
     }
     #endregion
 
@@ -105,9 +111,18 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     private void RefreshHover()
     {
         bool show = Hovered != null && !Dragging;
+        popupGroup.alpha = covered != null && covered == Hovered ? 0f : 1f;
         if (show) PlacePopup();
         hoverChanged(show ? Hovered : null);
         popup.gameObject.SetActive(show);
+    }
+
+    /// <summary>仅在流光抵达前让购买卡的详情让出连线，移到其它卡片仍即时预览。</summary>
+    internal void CoverPopup(MineResearchPress card)
+    {
+        if (covered == card) return;
+        covered = card;
+        popupGroup.alpha = covered != null && covered == Hovered ? 0f : 1f;
     }
 
     /// <summary>弹窗与图层同级，取卡片上下空间较大的一侧，贴近裁剪边界时向内收。</summary>
@@ -144,7 +159,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     #endregion
 
     #region 研究解锁
-    private const float RevealDuration = 0.58f;
+    private float revealDuration;
     private GTaskCancel revealCancel;
     private System.Action<float> drawUnlock;
     private Vector2 startOffset, endOffset;
@@ -152,7 +167,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     private bool following;
 
     /// <summary>新分支越界时移动视口。最小倍率仍无法同时显示时，优先完整展示一个新节点。</summary>
-    internal void Reveal(Vector2 min, Vector2 max, System.Action<float> draw, bool hasNewNodes, Vector2 focus)
+    internal void Reveal(Vector2 min, Vector2 max, System.Action<float> draw, bool hasNewNodes, Vector2 focus, float duration)
     {
         Vector2 size = max - min;
         startScale = zoom;
@@ -170,6 +185,12 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
             Mathf.Clamp(startOffset.y, lower.y, upper.y));
         following = hasNewNodes && !Dragging && (startOffset != endOffset || startScale != endScale);
         drawUnlock = draw;
+        revealDuration = duration;
+        if (duration <= 0f)
+        {
+            SampleReveal(1f);
+            return;
+        }
         SampleReveal(0f);
         if (Application.isPlaying) _ = PlayReveal();
     }
@@ -180,20 +201,20 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         if (revealCancel == null) revealCancel = GTask.NewCancel(gameObject);
         else revealCancel.Reset();
         float elapsed = 0;
-        while (elapsed < RevealDuration)
+        while (elapsed < revealDuration)
         {
             await GTask.WaitFrame(revealCancel);
             elapsed += Time.unscaledDeltaTime;
-            SampleReveal(Mathf.Min(1f, elapsed / RevealDuration));
+            SampleReveal(Mathf.Min(1f, elapsed / revealDuration));
         }
     }
 
-    /// <summary>前半段完成视口移动。玩家开始拖动、缩放或居中后只更新节点。</summary>
+    /// <summary>保留原先 0.29 秒的跟随时间。玩家接管后只更新节点，关闭特效时直接定位。</summary>
     internal void SampleReveal(float progress)
     {
         if (following)
         {
-            float t = Mathf.SmoothStep(0, 1, progress / 0.5f);
+            float t = revealDuration > 0f ? Mathf.SmoothStep(0, 1, progress * revealDuration / 0.29f) : 1f;
             SetView(Mathf.Lerp(startScale, endScale, t), Vector2.Lerp(startOffset, endOffset, t));
             if (t >= 1f) following = false;
         }

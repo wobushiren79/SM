@@ -22,7 +22,7 @@ watched_files:
 ## 修改步骤
 
 1. 先在 `Colors` 查调色板。点号表示透明，井号为深色外轮廓。矩阵区分大小写，所有行与第一行等宽。调整共用颜色时检查其他使用同一字符的图标。
-2. `DrawCart` 只绘制 56×22 的空车身，`Draw` 在切片顶部预留 `CartRim` 的 14 行。`SetCartLoad` 按最新到最早填入前四后三个位置，只有一块或三块时居中。绘制时从后往前复制 `Chunk(tier)` 的非透明像素，截到车沿为止。仅矿级序列改变时更新原图集并调用 `Apply(false, false)`，传空序列清除矿堆。车身外和轮间透明，右上角 9×9 像素留给 [MineHud](../../../Assets/Scripts/Mining/UI/MineHud.cs) 单独布置 18×18 菜单角标。矿车图使用 0.5 的透明度命中阈值。保持纹理可读，详见 [mine-cart-system](../mine-cart-system/SKILL.md)。
+2. `DrawCart` 只绘制 56×22 的空车身，`Draw` 在切片顶部预留 `CartRim` 的 14 行。`SetCartLoad` 将 `CartTiers` 的下标直接映射到 `CartSlots`。前排依次填中央、左、右，后排从中间两块向两侧填。绘制时跳过空位，按固定坐标从后往前复制 `Chunk(tier)` 的非透明像素，截到车沿为止。满载后由矿场决定替换位置。仅各位置的矿级有变化时更新原图集并调用 `Apply(false, false)`，传空序列清除矿堆。车身外和轮间透明，右上角 9×9 像素留给 [MineHud](../../../Assets/Scripts/Mining/UI/MineHud.cs) 单独布置 18×18 菜单角标。矿车图使用 0.5 的透明度命中阈值。保持纹理可读，详见 [mine-cart-system](../mine-cart-system/SKILL.md)。
 3. 修改矿物时在 `DrawOres` 同步维护矿脉和对应矿块。煤、铜、金、翡翠、紫晶依次为 1～5 级，以 `tier - 1` 访问数组。默认岩层在上、晶簇朝下，左右旋转交给 [mine-view-system](../mine-view-system/SKILL.md)。工人手持的立体矿块另见 [mine-gear-system](../mine-gear-system/SKILL.md)。
 4. 新增图标时在 `DrawIcons` 中使用唯一的键。当前 21 个图标格已满。增加第 22 个之前调整布局或图集尺寸。`Icon(key)` 直接索引字典，改名后核对 [mine-hud-system](../mine-hud-system/SKILL.md) 的调用处及 `TalentIcons` 顺序。
 

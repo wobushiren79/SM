@@ -12,6 +12,8 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     private MinePixels pixels;
     private Font font;
     private Image cart, badge;
+    private Button visibilityButton;
+    private RectTransform openEye, closedEye;
     private RectTransform menu, tree, settings, visible, stats;
     private RectTransform counterToggle, arrow;
     private CanvasGroup counters;
@@ -36,7 +38,9 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     #endregion
 
     #region 矿场入口
-    /// <summary>按当前阶段创建界面，菜单角标的三条横线独立于拖动热区。</summary>
+    private const int CartWidth = 112, CartHeight = 72, BadgeSize = 18;
+
+    /// <summary>启动和局内共用菜单角标，进场后才在车身右下角创建显隐按钮。</summary>
     public void Initialize(MineGame game, MinePixels pixels, Font font)
     {
         this.game = game;
@@ -44,12 +48,12 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         this.font = font;
         Skin = new HudSkin();
 
-        cart = Paint(Dock("Cart", 112, 72, 0), Color.white);
+        cart = Paint(Dock("Cart", CartWidth, CartHeight, 0), Color.white);
         cart.rectTransform.pivot = new Vector2(0.5f, 0);
         cart.sprite = pixels.Cart;
         cart.alphaHitTestMinimumThreshold = 0.5f;
         Bind(cart.gameObject.AddComponent<Button>(), cart, ToggleMenu);
-        badge = Surface(Dock("Menu", 18, 18, 54), Skin.Inset);
+        badge = Surface(Dock("Menu", BadgeSize, BadgeSize, CartHeight - BadgeSize), Skin.Inset);
         Bind(badge.gameObject.AddComponent<Button>(), badge, ToggleMenu);
         for (int i = 0; i < bars.Length; i++)
         {
@@ -64,6 +68,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
             return;
         }
 
+        BuildVisibilityButton();
         BuildCounters();
         BuildMenu();
         BuildTree();
@@ -72,17 +77,68 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         Refresh();
     }
 
-    /// <summary>拖动时保持捕获。折叠按钮与角标独立命中，车身按弹动后的轮廓判断。</summary>
-    public bool HitTest(Vector2 screenPoint)
+    /// <summary>点击眼睛或右键基地时请求切换本局矿场的显示。</summary>
+    internal event System.Action VisibilityRequested;
+
+    /// <summary>沿用菜单角标的底板和金色像素，睁眼与闭眼共用同一点击区域。</summary>
+    private void BuildVisibilityButton()
     {
+        var face = Surface(Dock("ToggleMine", BadgeSize, BadgeSize, 0), Skin.Inset);
+        visibilityButton = face.gameObject.AddComponent<Button>();
+        Bind(visibilityButton, face, () => VisibilityRequested?.Invoke());
+        openEye = Place(face.transform, "OpenEye", 0, 0, BadgeSize, BadgeSize);
+        closedEye = Place(face.transform, "ClosedEye", 0, 0, BadgeSize, BadgeSize);
+        Block(openEye, 6, 5, 6, 2, Gold);
+        Block(openEye, 8, 8, 2, 2, Gold);
+        Block(openEye, 6, 11, 6, 2, Gold);
+        Block(closedEye, 6, 9, 6, 2, Gold);
+        Block(closedEye, 8, 11, 2, 2, Gold);
+        for (int side = -1; side <= 1; side += 2)
+        {
+            int x = 8 + side * 4;
+            Block(openEye, x, 6, 2, 2, Gold);
+            Block(openEye, x + side, 8, 2, 2, Gold);
+            Block(openEye, x, 10, 2, 2, Gold);
+            Block(closedEye, x + side, 7, 2, 2, Gold);
+            Block(closedEye, x, 8, 2, 2, Gold);
+            Block(closedEye, x, 10, 2, 2, Gold);
+        }
+        closedEye.gameObject.SetActive(false);
+    }
+
+    /// <summary>回填显隐状态时只切换眼睛图案，不重复发送请求或播放按钮音效。</summary>
+    internal void SetMineHidden(bool hidden)
+    {
+        openEye.gameObject.SetActive(!hidden);
+        closedEye.gameObject.SetActive(hidden);
+    }
+
+    /// <summary>右键车身或任一角标复用眼睛按钮。面板、计数箭头与拖动只拦截输入。</summary>
+    internal bool HandleRightClick(Vector2 screenPoint)
+    {
+        if (ResearchDragging) return true;
+        if (!HitTest(screenPoint, out bool onCart)) return false;
+        if (onCart && visibilityButton) visibilityButton.onClick.Invoke();
+        return true;
+    }
+
+    /// <summary>按当前各个界面的实际命中范围决定是否拦截矿场和桌面输入。</summary>
+    public bool HitTest(Vector2 screenPoint) => HitTest(screenPoint, out _);
+
+    /// <summary>优先处理拖动和上层面板，两个角标独立命中，车身按弹动后的不透明轮廓判断。</summary>
+    private bool HitTest(Vector2 screenPoint, out bool onCart)
+    {
+        onCart = false;
         if (!isActiveAndEnabled || cart == null) return false;
         if (dragPointer.HasValue) return true;
         if (visible != null && RectTransformUtility.RectangleContainsScreenPoint(visible, screenPoint)) return true;
         if (counterToggle != null && counterToggle.gameObject.activeInHierarchy &&
             RectTransformUtility.RectangleContainsScreenPoint(counterToggle, screenPoint)) return true;
-        if (RectTransformUtility.RectangleContainsScreenPoint(badge.rectTransform, screenPoint)) return true;
-        return RectTransformUtility.RectangleContainsScreenPoint(cart.rectTransform, screenPoint) &&
-               cart.IsRaycastLocationValid(screenPoint, null);
+        onCart = RectTransformUtility.RectangleContainsScreenPoint(badge.rectTransform, screenPoint) ||
+            (visibilityButton && RectTransformUtility.RectangleContainsScreenPoint(visibilityButton.image.rectTransform, screenPoint)) ||
+            (RectTransformUtility.RectangleContainsScreenPoint(cart.rectTransform, screenPoint) &&
+             cart.IsRaycastLocationValid(screenPoint, null));
+        return onCart;
     }
 
     /// <summary>点击矿车或菜单角标都能打开管理面板或收起任意子页面。</summary>
@@ -665,7 +721,7 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         return rect;
     }
 
-    /// <summary>按车底中心定位基地。装备窗口单独按工人位置限位，移动矿车不会带走它。</summary>
+    /// <summary>两个角标对齐车身右侧并跟随车位，装备窗口单独按工人位置限位。</summary>
     public void SetCart(float normalized)
     {
         cartPosition = float.IsFinite(normalized) ? Mathf.Clamp01(normalized) : 1f;
@@ -673,7 +729,9 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         float width = ((RectTransform)transform).rect.width;
         float center = Mathf.Round(Mathf.Lerp(64, width - 64, cartPosition));
         cart.rectTransform.anchoredPosition = new Vector2(center, 0);
-        badge.rectTransform.anchoredPosition = new Vector2(center + 38, 54);
+        float badgeX = center + CartWidth * 0.5f - BadgeSize;
+        badge.rectTransform.anchoredPosition = new Vector2(badgeX, CartHeight - BadgeSize);
+        if (visibilityButton) visibilityButton.image.rectTransform.anchoredPosition = new Vector2(badgeX, 0);
         FollowCart(stats, center, width);
         FollowCart(toast, center, width);
         if (equipment != null && visible == equipment) PlaceEquipment(equipmentAnchor);
@@ -697,12 +755,14 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
     private float cartPosition = 1f, dragOrigin;
     private int? dragPointer;
 
-    /// <summary>箭头上拖动仅取消单击。只有矿车或菜单角标的拖动可移动车位。</summary>
+    /// <summary>拖动箭头或眼睛只取消单击。车身和菜单角标保留移车手势。</summary>
     public void OnBeginDrag(PointerEventData data)
     {
         if (data.button != PointerEventData.InputButton.Left || dragPointer.HasValue) return;
         var source = data.pointerPressRaycast.gameObject;
-        if (counterToggle != null && source == counterToggle.gameObject) data.eligibleForClick = false;
+        if ((counterToggle && source == counterToggle.gameObject) ||
+            (visibilityButton && source == visibilityButton.gameObject))
+            data.eligibleForClick = false;
         if (source != cart.gameObject && source != badge.gameObject) return;
         data.eligibleForClick = false;
         dragPointer = data.pointerId;

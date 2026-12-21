@@ -29,7 +29,7 @@ watched_files:
 
 帧率、抗锯齿与切屏使用固定按钮，文字和标记随面层弹动。回填禁用项时检查面层归位。特效关闭时停止翻币，保留基础操作反馈。
 
-`LanguageButton` 提供中文与 English，用绿色底边标出当前语言。跟踪 `LanguageRequested` 至 `ScreenMine.ChangeLanguage`，确认当前档位、矿车位置和车斗矿石不变，设置页保持打开，返回主页后以新语言显示最近的保存结果。商店与个人调色区分别在对应研究完成后显示。切换语言或重置大小保留当前档工具、帽子、肤色与在途换装。
+`LanguageButton` 提供中文与 English，用绿色底边标出当前语言。跟踪 `LanguageRequested` 至 `ScreenMine.ChangeLanguage`，确认当前档位、矿车位置、矿场显隐和车斗记录不变，设置页保持打开，返回主页后以新语言显示最近的保存结果。商店与个人调色区分别在对应研究完成后显示。切换语言或重置大小保留当前档工具、帽子、肤色与在途换装。
 
 `SettingSlider` 为音量与角色矿石大小设置范围，底层 `BuildSlider` 也供个人 RGB 调色使用。大小按档保存，100% 代表现有 4/5 尺寸，范围 50%～150%。重置只改大小。编辑器和开发包放大矿物时，沿 `ScreenMine.ResizeArt` 检查[性能行的顶边间距](../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs)。关闭特效仍显示成就名。
 

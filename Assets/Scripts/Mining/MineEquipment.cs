@@ -126,11 +126,22 @@ public sealed partial class MineGame
         return count;
     }
 
-    /// <summary>矿镐和手套的单件价格分别取第 15、16 组。商店关闭或未上架时返回零。</summary>
+    /// <summary>按同款持有总数和首价的加价百分比计算下一件价格。只对最终金额向上取整，购满后保留末件价。</summary>
+    private static long ShopCost(int id, int owned, int limit)
+    {
+        var item = MineStepInfoCfg.GetItemData(id);
+        if (item == null || item.cost <= 0 || limit <= 0) return 0;
+        int repeats = Math.Min(owned, limit - 1);
+        decimal rate = Math.Max(0, item.amount) / 100m;
+        decimal price = item.cost * (1m + repeats * rate);
+        return (long)Math.Min(long.MaxValue, Math.Ceiling(price));
+    }
+
+    /// <summary>矿镐、手套分职业和档位累加价格。商店关闭或未上架时返回零。</summary>
     public long EquipmentCost(bool porter, int level)
     {
         if (!ShopOpen || level < UnlockLevel || level > Level(EquipmentTalent(porter))) return 0;
-        return MineStepInfoCfg.GetItemData((porter ? 1600 : 1500) + level)?.cost ?? 0;
+        return ShopCost((porter ? 1600 : 1500) + level, Owned(porter, level), EquipmentLimit);
     }
 
     /// <summary>按成交时的上架资格、库存和余额校验，增加一件库存并只扣一次款。</summary>
@@ -148,9 +159,9 @@ public sealed partial class MineGame
     /// <summary>每种外观最多供两个职业全部满编时各戴一顶。</summary>
     internal int HatLimit => EquipmentLimit * 2;
 
-    /// <summary>第 18 组为外观单价。营业后十款一起上架，默认帽不出售。</summary>
+    /// <summary>两种职业共享同款帽子的复购价，各款独立计价。营业后十款一起上架，默认帽不出售。</summary>
     internal long HatCost(int style) => ShopOpen && style is >= 1 and <= HatCount
-        ? MineStepInfoCfg.GetItemData(1800 + style)?.cost ?? 0 : 0;
+        ? ShopCost(1800 + style, OwnedHats(style), HatLimit) : 0;
 
     /// <summary>指定款式的持有总量，不含自带帽。</summary>
     internal int OwnedHats(int style) => style is >= 1 and <= HatCount ? data.hats[style - 1] : 0;

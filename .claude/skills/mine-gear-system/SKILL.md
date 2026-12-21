@@ -17,7 +17,7 @@ watched_files:
 
 ## 穿戴入口
 
-[MineView.Draw](../../../Assets/Scripts/Mining/UI/MineView.cs) 按 `game.EquipmentLevel(w.Porter, w.Index)` 读取这名工人的工具等级，矿镐传正值、手套传负值给 `WorkerRig.Present`。1～5 级决定模型，伤害值和运量只用于玩法。研究决定上架，购买增加库存，个人换装后才换模型。工具、货物或动作状态变化时立即采样，其余时间装备与停工标记跟随骨骼采样，根位移逐帧更新。分组模型在同帧的 `AnimationGroup.Flush` 完成控制器求值和关节覆盖后检查握点，持续侧攀的背镐逐帧跟随手脚。
+[MineView.Draw](../../../Assets/Scripts/Mining/UI/MineView.cs) 按 `game.EquipmentLevel(w.Porter, w.Index)` 读取这名工人的工具等级，矿镐传正值、手套传负值给 `WorkerRig.Present`。1～5 级决定模型，伤害值和运量只用于玩法。研究决定上架，购买增加库存，个人换装后才换模型。矿场可见时，工具、货物或动作状态变化会立即触发采样，其余时间装备与停工标记跟随骨骼采样，根位移逐帧更新。恢复显示时 `MineView.SetHidden(false)` 强制重新采样。分组模型在同帧的 `AnimationGroup.Flush` 完成控制器求值和关节覆盖后检查握点，持续侧攀的背镐逐帧跟随手脚。
 
 `game.SkinColor(w.Porter, w.Index)` 返回本人的 RGB。`WorkerRig.SetSkin(Color32)` 仅在通道值变化时更新 `_BaseColor`，保留普通与停工两套表情中的纹理和帧号。首次停工由 `CreatePauseMarks` 复制身体当前属性块，之后同步写入 `face` 和 `pauseFace`。严禁通过修改共享材质给个人换肤。
 

@@ -6,7 +6,7 @@ using UnityEngine.UI;
 internal sealed class MineView
 {
     #region 画布与图元
-    private readonly RectTransform effectLayer;
+    private readonly RectTransform minerals, effectLayer;
     private readonly MineVeinGraphic veins;
     private readonly MineChunkGraphic ground, airborne;
     private readonly MineSparkGraphic sparks;
@@ -37,6 +37,7 @@ internal sealed class MineView
         this.world = world;
         this.game = game;
         this.pixels = pixels;
+        minerals = layer;
         veins = Batch<MineVeinGraphic>(layer, "矿脉耐久");
         veins.Initialize(pixels, models);
         ground = Batch<MineChunkGraphic>(layer, "地面");
@@ -102,6 +103,30 @@ internal sealed class MineView
     #endregion
 
     #region 场景同步
+    /// <summary>本局画面是否收起。矿场模拟、库存和收款不受影响。</summary>
+    internal bool Hidden { get; private set; }
+
+    /// <summary>同步开关模型和矿物画布，丢弃短时反馈，重新显示时立即按当前世界采样。</summary>
+    internal void SetHidden(bool hidden)
+    {
+        if (Hidden == hidden) return;
+        Hidden = hidden;
+        models.gameObject.SetActive(!hidden);
+        minerals.gameObject.SetActive(!hidden);
+        if (hidden)
+        {
+            foreach (var coin in coins)
+            {
+                coin.Life = 0;
+                coin.Label.gameObject.SetActive(false);
+            }
+            return;
+        }
+        // 强制重采样骨骼，避免把隐藏期间的位移计作一帧攀爬行程。
+        appliedSize = 0f;
+        Draw(0f);
+    }
+
     /// <summary>按当前身高换算模型根缩放。帽子、工具、货物和标记均从根节点继承。</summary>
     private Vector3 WorkerScale => Vector3.one * (world.WorkerHeight / (100f * WorkerRig.Height));
 
@@ -132,9 +157,10 @@ internal sealed class MineView
         rect.localRotation = Quaternion.Euler(0, 0, -drop.Direction * 360f * drop.Flight);
     }
 
-    /// <summary>按职业和职业内序号同步个人工具、帽子与 RGB。派送图标及工人状态标记不受特效开关影响。</summary>
+    /// <summary>仅在可见时同步工人、装备与矿物。派送图标及工人状态标记不受特效开关影响。</summary>
     internal void Draw(float dt)
     {
+        if (Hidden) return;
         bool resized = appliedSize != world.SizeMultiplier;
         if (resized) ApplySize();
         int deliveryCount = 0;
@@ -215,19 +241,19 @@ internal sealed class MineView
         return item.Label;
     }
 
-    /// <summary>敲击时飞出碎屑，破碎时增加粒子数量。</summary>
+    /// <summary>可见时为敲击和破碎发射碎屑，隐藏期间不积压事件。</summary>
     private void ShowHit(Vector2 at, bool broken)
     {
-        if (game.Effects) sparks.Emit(at, broken);
+        if (!Hidden && game.Effects) sparks.Emit(at, broken);
     }
 
     /// <summary>矿车收款文字显示在靠屏幕中心的一侧，避开车斗和计数板。</summary>
     private float CoinX => world.CartX + (world.CartPosition < 0.5f ? 147f : -147f);
 
-    /// <summary>手动与自动收入共用矿车的金币色，在车斗旁上浮并跟随矿车拖动。</summary>
+    /// <summary>仅为显示期间的收入创建金色飘字，在车斗旁上浮并跟随矿车拖动。</summary>
     private void ShowCoin(Vector2 at, long value)
     {
-        if (!game.Effects) return;
+        if (Hidden || !game.Effects) return;
         at.x = CoinX;
         at.y += 18f;
         var label = SpawnCoin(at);

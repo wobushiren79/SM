@@ -19,7 +19,7 @@ watched_files:
 
 先读 [mine-gear-system](../skills/mine-gear-system/SKILL.md)。造型、色板和缓存从 [WorkerGear.cs](../../Assets/Scripts/Mining/Art/WorkerGear.cs) 修改，穿戴和左右手镜像从 [WorkerRig.cs](../../Assets/Scripts/Mining/Art/WorkerRig.cs) 修改。
 
-- `MineView.Draw` 按职业和职业内序号取 `EquipmentLevel` 和 `HatStyle`，员工拾取派送件后才更新穿戴。默认款 0 为矿工黄安全帽或搬运工青蓝长檐帽。1～10 为两职共用的商店外观，绑定 `Head`，不改变工具或能力。调节大小后仅随根节点的 `WorkerHeight` 等比缩放。
+- `MineView.Draw` 按职业和职业内序号取 `EquipmentLevel` 和 `HatStyle`，员工拾取派送件后才更新穿戴。快速隐藏时派送继续，恢复显示时按最新穿戴重画。默认款 0 为矿工黄安全帽或搬运工青蓝长檐帽。1～10 为两职共用的商店外观，绑定 `Head`，不改变工具或能力。调节大小后仅随根节点的 `WorkerHeight` 等比缩放。
 - `WorkerRig.SetSkin(Color32)` 接收每位工人的 RGB，同步普通与停工表情属性块。模型和色样用 `DisplaySkin` 略微提亮近黑色，避免桌面色键穿透。存档和数值保留原值。用 `MineWorkerTests.CheckAppearance` 核对休息、眩晕、拖拽与复工，不改共享皮肤材质。
 - `WorkerGear.ToolPixels`、`HatPixels` 用真实网格和色板生成透明底图标。个人装备页、商店和派送复用 [MinePixels](../../Assets/Scripts/Mining/Art/MinePixels.cs) 的 `ToolIcon`、`HatIcon`。矿镐、手套研究卡及悬浮详情按档位取工具图标。更换界面皮肤时核对图标在浅色卡片和深色页眉上都清晰可见。
 - `WorkerRig.Unarmed` 覆盖出洞、翻滚、起身、拖拽、自由下落及摔晕。期间只保留当前帽子，复工按个人等级穿戴工具。检查从顶攀、侧挖或抱矿切到拖拽时，挂绳、镐和货物立即隐藏。`WorkerGear.HatEdge` 根据真实帽面校正翻滚接地及标记高度，换款后用 `MineWorkerTests.CheckHats` 核对两职共享、接地、分层及恢复默认帽。

@@ -74,7 +74,7 @@ public sealed class ScreenMine : MonoBehaviour
         _ = AutoSave();
     }
 
-    /// <summary>启动和选档时清空车斗，局内重建时保留矿堆并回填本机显示设置。</summary>
+    /// <summary>启动和选档时清空车斗，局内重建时恢复矿场显隐、车斗和本机显示设置。</summary>
     private void BuildHud(int slot)
     {
         if (hud)
@@ -84,17 +84,19 @@ public sealed class ScreenMine : MonoBehaviour
         }
         hud = Layer("矿车").gameObject.AddComponent<MineHud>();
         hud.ActiveSlot = slot;
-        pixels.SetCartLoad(world == null ? default : world.CartTiers);
         hud.Initialize(game, pixels, font);
         hud.SetCart(cartPosition);
         hud.CartMoved += MoveCart;
         if (slot == 0)
         {
+            pixels.SetCartLoad(default);
             hud.SlotChosen += (chosen, create) => _ = Enter(chosen, create);
             hud.DeleteRequested += DeleteSlot;
             hud.QuitRequested += Quit;
             return;
         }
+        SetMineHidden(view.Hidden);
+        hud.VisibilityRequested += () => SetMineHidden(!view.Hidden);
         hud.SaveRequested += SaveNow;
         hud.RequestEquipment = world.RequestEquipment;
         hud.HomeRequested += ReturnHome;
@@ -106,7 +108,19 @@ public sealed class ScreenMine : MonoBehaviour
         RefreshDisplay();
     }
 
-    /// <summary>只重建界面文字，保留矿场、已选档位、计数器显隐和正在查看的保存反馈。</summary>
+    /// <summary>只切换本局画面与矿场输入。车斗隐藏时清空贴图，恢复时读取实际入车记录。</summary>
+    private void SetMineHidden(bool hidden)
+    {
+        if (hidden) world.CancelPress();
+        view.SetHidden(hidden);
+        hud.SetMineHidden(hidden);
+        pixels.SetCartLoad(hidden ? default : world.CartTiers);
+    }
+
+    /// <summary>选档期间和隐藏时都只允许操作基地界面。</summary>
+    private bool MineVisible => view != null && !view.Hidden;
+
+    /// <summary>重建界面文字，保留当前档位、矿场和计数器的显隐以及保存反馈。</summary>
     private void ChangeLanguage(bool english)
     {
         var text = TextHandler.Instance;
@@ -292,7 +306,7 @@ public sealed class ScreenMine : MonoBehaviour
         return rect;
     }
 
-    /// <summary>先同步长按位置再推进矿场，绘制后按工人、矿物和基地的实际位置判断桌面穿透。</summary>
+    /// <summary>隐藏时继续推进矿场，只有可见的工人、矿物和基地界面参与桌面命中。</summary>
     private void Update()
     {
         if (Screen.width != width || Screen.height != height) Resize();
@@ -309,17 +323,21 @@ public sealed class ScreenMine : MonoBehaviour
         if (desktop.Pointer(out var point))
         {
             bool interactive = click.IsPressed() || hud.ResearchDragging || hud.HitTest(point) ||
-                (world != null && world.HitTest(point / canvas.scaleFactor));
+                (MineVisible && world.HitTest(point / canvas.scaleFactor));
             desktop.Interactive(interactive);
         }
     }
 
-    /// <summary>每名工人真正离开基地时触发一次弹出反馈。</summary>
-    private void LaunchWorker() => hud.PulseCart(true);
+    /// <summary>仅在工人可见时播放出洞反馈。</summary>
+    private void LaunchWorker()
+    {
+        if (MineVisible) hud.PulseCart(true);
+    }
 
-    /// <summary>按本步所有入车矿块刷新矿堆，和入账同步弹动一次。</summary>
+    /// <summary>仅在矿场可见时刷新车斗并弹动，隐藏不影响矿块入账。</summary>
     private void ReceiveOre(Vector2 position, long value)
     {
+        if (!MineVisible) return;
         pixels.SetCartLoad(world.CartTiers);
         hud.PulseCart(false);
     }
@@ -382,12 +400,13 @@ public sealed class ScreenMine : MonoBehaviour
         events.SetActive(true);
     }
 
-    /// <summary>右键绕过左键手势，HUD 上的点击不传给背后的工人。</summary>
+    /// <summary>右键优先让基地切换显隐，未被界面拦截时才查看可见工人。</summary>
     private void OnInspect(InputAction.CallbackContext callback)
     {
-        if (!isActiveAndEnabled || world == null || callback.control.device is not Pointer pointer) return;
+        if (!isActiveAndEnabled || world == null || click.IsPressed() ||
+            callback.control.device is not Pointer pointer) return;
         var point = pointer.position.ReadValue();
-        if (!hud.HitTest(point) && !hud.ResearchDragging) world.Inspect(point / canvas.scaleFactor);
+        if (!hud.HandleRightClick(point) && MineVisible) world.Inspect(point / canvas.scaleFactor);
     }
 
     /// <summary>按下时的工人与当前位置交给当前语言的界面，换语言后不再引用旧面板。</summary>
@@ -396,15 +415,16 @@ public sealed class ScreenMine : MonoBehaviour
     /// <summary>在松手回落前同步最后一次指针位置，避免低帧率下窗口停在上一帧。</summary>
     private void FollowWorker(Vector2 center) => hud.FollowWorker(center);
 
-    /// <summary>矿车菜单优先，矿场用原始输入时间区分点击和长按。</summary>
+    /// <summary>矿车菜单优先，仅在矿场可见时将按下位置和时间交给工人与矿物。</summary>
     private void OnPick(InputAction.CallbackContext callback)
     {
         if (!isActiveAndEnabled || callback.control.device is not Pointer pointer) return;
         Vector2 point = pointer.position.ReadValue();
         if (hud.HitTest(point)) return;
         hud.Close();
+        if (!MineVisible) return;
         pressTime = callback.time;
-        world?.Press(point / canvas.scaleFactor);
+        world.Press(point / canvas.scaleFactor);
     }
 
     /// <summary>松手时即使指针已移到矿车也要结束工人拖动。设备重置时取消手势，避免补发点击。</summary>

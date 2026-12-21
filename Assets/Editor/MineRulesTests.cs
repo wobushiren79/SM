@@ -1767,7 +1767,7 @@ public sealed class MineRulesTests : MineStepInfoCfg
         Check(world.StockCount == 0, "入账后库存未清空");
     }
 
-    /// <summary>五级手套一次交付五块，和手动回抛共用车斗，按抵达顺序保留最近七块。</summary>
+    /// <summary>五级手套与手动回抛共用七个固定位置，同批按抵达顺序填空，满载后原位替换最早的矿块。</summary>
     private static void FillGloves()
     {
         var save = new MineSaveBean();
@@ -1793,9 +1793,9 @@ public sealed class MineRulesTests : MineStepInfoCfg
         world.Collected += (_, _) => ++receipts;
         world.Advance(timeout);
         Check(receipts == 1 && game.Gold == game.OreValue(1) + 5 * game.OreValue(3) &&
-            world.CartTiers.SequenceEqual(new[] { 3, 3, 3, 3, 3, 1, 0 }), "同批五块应合并入账一次并逐块显示");
+            world.CartTiers.SequenceEqual(new[] { 1, 3, 3, 3, 3, 3, 0 }), "同批五块应合并入账一次并填入空位，保留首块位置");
 
-        // 同一子步内，距离较近的五级矿先到，另两块同时到达，后抛的二级矿排在最前。
+        // 五级矿先抵达并填满末位，四级和二级同时抵达，依次替换第一、二块。
         foreach (var (tier, x) in new[] { (4, 200f), (5, 204f), (2, 200f) })
         {
             world.PlaceGroundForTest(tier, x);
@@ -1803,8 +1803,8 @@ public sealed class MineRulesTests : MineStepInfoCfg
         }
         world.Advance(world.Airborne[1].Duration - 0.01f);
         world.Advance(1f / 30f);
-        Check(receipts == 2 && world.CartTiers.SequenceEqual(new[] { 2, 4, 5, 3, 3, 3, 3 }),
-            "车斗未按抵达顺序保留最近七块矿石");
+        Check(receipts == 2 && world.CartTiers.SequenceEqual(new[] { 4, 2, 3, 3, 3, 3, 5 }),
+            "同批抵达应先填空位，再按先入先出原位替换");
         VerifyRestart(world, game, save, 3, 0);
         CheckPorterSearch();
     }

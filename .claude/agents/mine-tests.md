@@ -26,9 +26,11 @@ watched_files:
 
 `PersonalTools` 检查两名矿工伤害和手套降档，`ReleaseWorker` 复核右键与拖起只打开一次。`EquipmentPickup` 同时给墙上矿工和带货搬运工发货，核对车斗抛出、库存预留、落地后前往拾取、换装提交与复工。`CheckHatPickup` 验证跨职业预留、拖放和摔晕后继续取帽、GM 只撤回在途工具、帽子不影响运量及换回职业帽后返还库存。
 
-`MineResearchTests.CheckShop` 从隐藏商店入口开始，验证开店后十款外观、空工具架、研究上架与单件购买。检查个人页只显示实穿和可领取的装备，`FinishDelivery` 推进真实派送直到完成，再核对换回自带装备、员工隔离、松手位置和四角限位。`CheckSkin` 验证肤色区默认隐藏、研究解锁、RGB 回填及重置。
+`MineResearchTests.CheckShop` 从隐藏商店入口开始，验证开店后十款外观、空工具架、研究上架、复购价刷新和连点时的余额门槛。检查个人页只显示实穿和可领取的装备，`FinishDelivery` 推进真实派送直到完成，再核对换回自带装备、员工隔离、松手位置和四角限位。`CheckSkin` 验证肤色区默认隐藏、研究解锁、RGB 回填及重置。
 
-`MineSaveTests.CheckEquipment` 验证工具库存与个人穿戴快照，`MineSaveTests.CheckHats` 验证十款帽子购买、跨职业占用、在途保存与异常库存修复，`CheckSkinMigration` 校验旧八色。`MineWorkerTests.CheckToolIcons` 检查十件工具、两顶职业帽和十款商店帽的投影、复用与释放。`MineWorkerTests.CheckHats` 检查同款网格与材质、翻滚防穿地和恢复职业帽，`CheckAppearance` 对照普通和停工时的个人 RGB。 `CheckPickupPose` 对比矿工、空手和抱矿搬运工朝左右两侧俯身拾取时的脚底、握点、货物与起身复位。
+`MineSaveTests.CheckShopPrices` 逐件买满每档工具和每款帽子，核对报价、余额与提交次数。`MineSaveTests.CheckEquipment` 验证工具库存、报价与个人穿戴快照，`MineSaveTests.CheckHats` 验证十款帽子购买、跨职业占用、在途保存与异常库存修复，`CheckSkinMigration` 校验旧八色。`MineWorkerTests.CheckToolIcons` 检查十件工具、两顶职业帽和十款商店帽的投影、复用与释放。`MineWorkerTests.CheckHats` 检查同款网格与材质、翻滚防穿地和恢复职业帽，`CheckAppearance` 对照普通和停工时的个人 RGB。 `CheckPickupPose` 对比矿工、空手和抱矿搬运工朝左右两侧俯身拾取时的脚底、握点、货物与起身复位。
+
+`MineResearchTests.CheckVisibility` 核对基地眼睛的尺寸、车位、右键与拖动。`MineChunkGraphicTests.VerifyVisibility` 核对隐藏期间交付、恢复后的地面与空中网格及过期飘字。
 
 `MineResearchTests.CheckMotion` 在 760×560 画布中定时采样面板、按钮、折叠计数器和金币，核对快速重开、禁用复位与热区不漂移。
 
@@ -36,9 +38,11 @@ watched_files:
 
 [MineResearchTests](../../Assets/Editor/MineResearchTests.cs) 在独立预览场景创建研究面板。`CheckPopup` 检查视口四角的悬停详情、缩放和射线穿透。`Verify` 用内存金币检查单击购买、松手前取消、逐点连买和视口跟随。入账时核对跨价位、按住不误购、解锁动画、折叠计数器、招募、设置和 GM。`CheckSaveRow` 核对基地主页的三项存档操作同排、设置页无重复入口、各按钮只发出一次对应请求。`CheckPanels` 检查返回主页的保存提示和关窗重开后的采矿说明，并用模拟设备上限核对抗锯齿按钮的禁用、恢复、回填及请求次数。真实滚轮、拖动、失焦与悬停手感仍需用户手动 Play。
 
-`MineWorkerTests.CheckDepth` 让满编工人站在同一点，检查三种尺寸下各自的身体、装备与标记前后分离。`MineChunkGraphicTests` 同时核对空车、单块、七块混合矿的像素和清空后的图集，以及只有人数变化时的矿面位置。
+研究三态用 `CheckGray` 检查图标与金币切片，用 `Painted` 采样实际画布网格。覆盖达标只闪一次、按住时入账、前置折线流光、矿点补齐盖章与关闭特效立即解锁。
 
-`FillGloves` 中的 `CheckPorterSearch` 用原前景倒序全扫作为基准，对照分区寻矿的对象、等距先后、严格 42 像素边界及释放后的再预订。
+`MineWorkerTests.CheckDepth` 让满编工人站在同一点，检查三种尺寸下各自的身体、装备与标记前后分离。`MineChunkGraphicTests.VerifyCart` 连续回抛十块矿，逐次核对七个位置的像素、同级替换后的先后和清空后的图集。`VerifyVeins` 检查只有人数变化时的矿面位置。
+
+`FillGloves` 检查手动和搬运交付填满车斗后按抵达顺序原位替换。`CheckPorterSearch` 用原前景倒序全扫作为基准，对照分区寻矿的对象、等距先后、严格 42 像素边界及释放后的再预订。
 
 `CompactStock` 覆盖大量局内独立矿块、同列双侧前景与隐藏预订。`GroundExpiry`、`ReservedExpiry` 和 `HiddenExpiry` 检查落稳后 60 秒到期、1 秒淡出、预订保护与遮挡重排。`IdleHour` 对照 `StockCount`、独立清点、过期量和入账。`MineSaveTests` 用阻塞首笔写入的方式核对快照隔离和连续提交，并验证后台预览失效、旧档忽略未售矿、失败重试、备份恢复与离场等待。比较空场和 10 万未售矿的实际存档，再验证合成旧档中位于大数组后的字段和原档备份。
 

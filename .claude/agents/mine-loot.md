@@ -20,7 +20,7 @@ watched_files:
 
 跟踪单块矿从 `Launch` 到 `Land`、`Collect` 或 `RemoveChunk`。触地后按 `Chunk.BounceHeight` 衰减弹跳两次，落稳后才开放搬运。地面按原层级逐块保留 `GroundItem`。前景和预订矿保留 `Active`，其余背层保留落点、矿级和到期时间。落稳 60 秒后用 1 秒淡出，首帧起不可拾取或预订，完全消失时清除库存，不给金币，也不显示入账飘字。已预订矿保留至取走或解除预订，超时解除时从头淡出。用 `StockCount` 核对局内总量，`Chunks.Count` 只统计活跃对象。
 
-点击下落、弹跳或落稳的矿块时，沿用原对象从当前位置抛向实时车斗。立即归还落点或释放搬运预订，抵达后只结算一次，并将该块矿级记入 `CartTiers`。用 `CompactStock` 和 `DenseStock` 核对密集库存的移车、缩放和前景补位，用 `RestartEmpty` 核对重开时余额不变、库存清空。
+点击下落、弹跳或落稳的矿块时，沿用原对象从当前位置抛向实时车斗。立即归还落点或释放搬运预订，抵达后只结算一次。快速隐藏时停用手动拾取，已起飞的矿块继续入车。`CartTiers` 按车斗位置记录矿级，手动与自动投递共用一套先入先出规则。用 `CompactStock` 和 `DenseStock` 核对密集库存的移车、缩放和前景补位，用 `RestartEmpty` 核对重开时余额不变、库存清空。
 
 [MineChunkGraphic](../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 分别绘制地面和空中两张网格。地面按 `GroundRevision` 更新，移车、切屏和调节倍率还会推进 `GroundLayoutRevision`，使原坐标失效。纯淡出帧只改顶点颜色，空中逐帧采样。每块矿保留自己的坐标、矿级和绘制顺序，点击和搬运预订仍由矿场逐块处理。
 

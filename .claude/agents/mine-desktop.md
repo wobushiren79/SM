@@ -21,7 +21,7 @@ watched_files:
 
 矿车拖拽归 [mine-cart](mine-cart.md)，矿石点击归 [mine-ore](mine-ore.md)。[工人](mine-workers.md)悬停通过 `MineWorld.HitTest` 关闭穿透。长按后拖过空白处应持续跟随，松手或失焦后恢复按位置命中。启动阶段检查三槽列表、行内删除和删除确认页各自的命中范围。车身弹动或收货后按车身和矿堆的实时轮廓命中，收起计数器时保留箭头的独立点击区。
 
-`InputActionUIEnum.RightClick` 经 `OnInspect` 只查看工人。装备页和商店同样参与 HUD 命中，按下时优先拦截背后目标。验证四个角落、右键查看停工员工、拖起松手与调整窗口大小后的显示范围。调节 RGB 至纯黑时，核对工人与色样仍可见。
+`InputActionUIEnum.RightClick` 经 `OnInspect` 先交给 `MineHud.HandleRightClick`。右键基地切换显隐，右键可见工人查看装备。矿场隐藏时跳过 `MineWorld.HitTest`、`Press` 和 `Inspect`，保留基地与菜单的命中。装备页和商店同样参与 HUD 命中，按下时优先拦截背后目标。验证四个角落、右键查看停工员工、拖起松手与调整窗口大小后的显示范围。调节 RGB 至纯黑时，核对工人与色样仍可见。
 
 研究树通过框架滚轮事件缩放。悬停详情不拦截节点单击，拖出视口后松手不购买。基地抛出的装备图标只用于显示，不扩大桌面拦截区域。
 

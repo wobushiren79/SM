@@ -22,17 +22,17 @@ watched_files:
 
 肤色调节单独研究 1702，解锁后可免费编辑个人 RGB。`SetSkin` 仅触发 `Changed`，拖动滑条时不会逐帧写盘或刷新成交状态。
 
-[MineEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 按第 14 组判断商店是否开启。矿镐和手套的研究等级决定可售档位，第 15、16 组分别定单价。[装备商店](../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 展示闲置量和持有总量。第 18 组十种帽子随开店上架，按顶购买，两职业共用，仅改外观。购买每次增加一件。`EquipmentValue` 按个人穿戴等级算伤害或载量。检查默认工具、库存上限、余额不足、换装返还和重开恢复。
+[MineEquipment](../../Assets/Scripts/Mining/MineEquipment.cs) 按第 14 组判断商店是否开启。矿镐和手套的研究等级决定可售档位，第 15、16 组分别提供首价与加价百分比。[装备商店](../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 展示闲置量和持有总量。第 18 组十种帽子随开店上架，按顶购买，两职业共用，仅改外观。`ShopCost` 按同档工具或同款帽子的持有总数报价，成交增加一件并刷新下一件价格。`EquipmentValue` 按个人穿戴等级算伤害或载量。检查默认工具、库存上限、余额不足、换装返还和重开恢复。
 
 `ReserveEquipment` 在抛出前按人预留，个人页只显示本人穿戴及可用件。绿色标记指向已穿戴的工具和帽子，取装途中保持不变。`CollectEquipment` 在工人抵达并拾取后替换工具或帽子、返还旧物并提交快照。途中不改变穿戴或金币，重开按已购库存恢复。
 
-招募只给新员工排队出洞。手动拾取和自动交付均在矿块抵达车斗时结算，并由 [mine-cart](mine-cart.md) 播放收货反馈。计数器收起时也应更新余额。手动调整帧率不改变进车结算条件。
+招募只给新员工排队出洞。手动拾取和自动交付均在矿块抵达车斗时结算。矿场可见时由 [mine-cart](mine-cart.md) 播放收货反馈。矿场隐藏或计数器收起时也应更新余额。手动调整帧率不改变进车结算条件。
 
 `MineHud.Refresh` 比较前后余额决定金币向上或向下翻动。数字和购买资格立即更新，不等待动效完成，读档不触发翻币。
 
 排查跨屏操作导致的误购时，核对 [设置页](mine-settings.md) 的切换按钮、[矿车](mine-cart.md) 命中和招募回调是否独立。
 
-调整 [成长表](../../Assets/Data/Excel/excel_mine_step%5B矿场成长%5D.xlsx) 后导出 JSON，数值只在源表维护。移速第 1～5 级只调 `amount`，首个移速研究仍需 15 金币。研究价格与前置归 [mine-talent](mine-talent.md)，运输规则归 [mine-haul](mine-haul.md)。
+调整 [成长表](../../Assets/Data/Excel/excel_mine_step%5B矿场成长%5D.xlsx) 后导出 JSON，数值只在源表维护。研究和招募调价用 `cost`。首个移速研究 15 金币，开店 20 金币，第二名矿工和搬运工分别为 25、20 金币。研究价格与前置归 [mine-talent](mine-talent.md)，运输规则归 [mine-haul](mine-haul.md)。
 
 研究树编辑器配置各级的跨项前置。检查前置未满足时余额和 `ProgressRevision` 均不变。
 

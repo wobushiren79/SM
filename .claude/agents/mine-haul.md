@@ -12,7 +12,7 @@ watched_files:
 
 先读 [mine-haul-system](../skills/mine-haul-system/SKILL.md)，从 [MineWorldWorkers.cs](../../Assets/Scripts/Mining/MineWorldWorkers.cs) 开始定位。
 
-长按抓起时，先解除补货预订，再用 `DropCargo` 从原手持位置逐块掉矿并取消投掷。用 `DragPorter` 核对手套装有多块时的矿级、库存和重新落稳后的寿命。已投向车斗的货物继续原来的投递，抵达时按实际块数更新车斗。
+长按抓起时，先解除补货预订，再用 `DropCargo` 从原手持位置逐块掉矿并取消投掷。用 `DragPorter` 核对手套装有多块时的矿级、库存和重新落稳后的寿命。已投向车斗的货物继续原来的投递。每块抵达的矿石占一个固定位置，满载后依次替换最早入车的矿石。
 
 `MovePorter` 按 `EquipmentValue(true, w.Index)` 读取个人手套容量。右键查看继续搬运，`RequestEquipment` 成功后即解除补货预订和投掷前摇，保留手中货物。经 `WalkGround` 抱矿取装备，拾取后按新容量补货或返程。长按抓起仍会卸货。检查 `EquipmentPickup` 中的手套降级。
 

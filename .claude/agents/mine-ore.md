@@ -20,13 +20,13 @@ watched_files:
 
 贴边矿点由 `Place` 定位，`AnimateVein` 登记冒出和受击动画，`VeinRevision` 通知矿面与耐久网格同步，地面散矿由 `Strike` 逐块抽取落点，相关规则见 [mine-loot](mine-loot.md)。新员工须完成出洞、翻滚和起身才能预订矿点。
 
-`Press` 命中工人时保留短按目标，长按拖起只释放矿工的目标，不扣矿脉耐久。`TapAt` 先检查休息员工，再由 `PickMineral` 查空中矿和附近地面矿。地面用 `GroundHit` 读取附近的 `FrontAt` 前景。淡出矿、背层和回抛中的矿块不拦截点击。最后按三边矿面最大探出深度排除中间空白，再对贴边候选倒序执行 `Contains`。调整冒出峰值时核对 `EmergeVeins` 的峰值内外命中。
+快速隐藏期间 `ScreenMine` 跳过矿场命中，矿工继续开采。`Press` 命中工人时保留短按目标，长按拖起只释放矿工的目标，不扣矿脉耐久。`TapAt` 先检查休息员工，再由 `PickMineral` 查空中矿和附近地面矿。地面用 `GroundHit` 读取附近的 `FrontAt` 前景。淡出矿、背层和回抛中的矿块不拦截点击。最后按三边矿面最大探出深度排除中间空白，再对贴边候选倒序执行 `Contains`。调整冒出峰值时核对 `EmergeVeins` 的峰值内外命中。
 
 招募后检查 [MineVeinGraphic.Sample](../../Assets/Scripts/Mining/UI/MineVeinGraphic.cs) 是否按工人总数后移矿面。矿面在所有工人身后，矿点之间的显示与点击顺序仍由矿点序号决定。受损时检查耐久条的深紫底与亮绿填充，低耐久时转为亮黄。
 
 敲击和击碎时，[MineSparkGraphic](../../Assets/Scripts/Mining/UI/MineSparkGraphic.cs) 在 GPU 上计算碎屑运动。碎屑只提供视觉反馈，不参与射线命中或库存结算。关闭特效后仍应能开采和拾取矿块。
 
-工人接近路径归 [mine-workers](mine-workers.md)，矿石碎裂后的轨迹归 [mine-loot](mine-loot.md)。改矿级时同步核对数值、精灵、文案和本局已掉落货物的等级，车斗按实际入车矿级显示。读档保留矿点等级，未售散矿不继承。
+工人接近路径归 [mine-workers](mine-workers.md)，矿石碎裂后的轨迹归 [mine-loot](mine-loot.md)。改矿级时同步核对数值、精灵、文案和本局已掉落货物的等级，车斗在固定位置显示抵达时的矿级，直到该块按入车次序被替换。读档保留矿点等级，未售散矿不继承。
 
 检查 [研究](mine-talent.md) 的逐点升级。按稳定序号匹配 `oreTiers`，重生时保留原序号和等级，扩容只增加一级矿点。
 

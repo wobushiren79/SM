@@ -18,6 +18,8 @@ watched_files:
 
 先读 [mine-view-system](../skills/mine-view-system/SKILL.md)，从 [MineView.Draw](../../Assets/Scripts/Mining/UI/MineView.cs) 核对逻辑数据与画面。
 
+`MineView.SetHidden` 一起开关工人模型层与矿物画布。隐藏期间不采样工人、矿脉和矿块，不积压碎屑或飘字。恢复时按最新状态立即重画，核对隐藏期间出洞、换装、移车或缩放的结果。
+
 - 工人、装备、矿点、矿块与耐久条按本局 `Scale` 同步变化，设置 100% 对应原始美术的 4/5。`ApplySize` 更新工人，散矿按重排结果采样。[MineVeinGraphic](../../Assets/Scripts/Mining/UI/MineVeinGraphic.cs) 按 `VeinRevision` 更新工人后方的一张矿点网格和画布上的一张耐久条网格，序号大者在前。耐久、地面和空中矿块、前景反馈依次显示。动作交给 [mine-motion](mine-motion.md)，装备交给 [mine-gear](mine-gear.md)，图标和矿石图案交给 [mine-pixels](mine-pixels.md)。
 - 按世界发射顺序创建模型，跳过 `Waiting`。首次 `Present` 前按奇偶加入本矿场的两个动画组，所有人提交后各组调用一次 `Flush`。工人按 `Workers` 下标由前向后排列，身体与装备同层。顶部仰挖和打盹时检查两根绳从屏幕左右斜挂到腰间，顶锚不随身体摆动。拖起的工人临时在所有工人前方，松手恢复原序号，动画分组保持不变。人数变化时矿面随队尾后移，矿点之间仍保持大序号在前。
 - 个人帽子、工具和 RGB 肤色由 `game.HatStyle(w.Porter, w.Index)`、 `game.EquipmentLevel(w.Porter, w.Index)` 与 `game.SkinColor(w.Porter, w.Index)` 读取，全局序号只用于模型复用、分组和深度。核对两名同职业工人分别换装，`SetSkin` 在休息和拖拽期间仍即时生效，近黑色不透出桌面。

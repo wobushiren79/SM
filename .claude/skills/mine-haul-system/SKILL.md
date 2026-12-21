@@ -19,7 +19,7 @@ watched_files:
 3. 对预订矿、车位、待命点和装备落点，`WalkGround` 先以 `goal - w.Position.x` 的绝对值小于 0.01 判定到达。行进中朝向取剩余距离的符号，限速后的 `dx` 只推进位置与步相。每帧最后的子步可能极短，用 `dx` 判断到达会让搬运工在途中突然转身。
 4. 检查以 `CartX` 为准的投掷距离和朝向。前摇时车被拖远应中断前摇且保留负载。`Throw` 按当前 `WorkerHeight` 算出手中矿块离手时的位置，对每块货物各调用一次 `Launch`，离手后才清空手中货物。
 5. `FrontAt` 刷新本列后只为前景和已预订的地面矿保留完整对象。子步寻矿清除 `Dirty` 后仍要保留 `FrontChanged`，到 `Surface` 合并才清除。移车或新矿落地后，即使 `Reserved` 不在可见列表中，也必须满足 `Reserved.Landing.Items[Reserved.Slot].Active == Reserved`。`Lift` 在装货和手动抢先拾取时都释放预订，并更新后续活跃矿的索引。
-6. 手动拾取的矿块直接进入 `Flying`，与搬运投掷一起追踪实时车斗，不可再次拾取。`MoveChunks` 为每块抵达的货物调用 `RecordDelivery`，同一趟的同级矿也各占一个车斗位置。当步收入合计后只派发一次提示和车身下压反馈。用 `StockCount` 核对本局库存，手持和在途均未售出。保存不改变正在运输的货物。
+6. 手动拾取的矿块直接进入 `Flying`，与搬运投掷一起追踪实时车斗，不可再次拾取。`MoveChunks` 汇集本步抵达的货物，`RecordDeliveries` 按抵达顺序填入[车斗](../mine-cart-system/SKILL.md)。同一趟的同级矿也逐块占位，空位用完后依次覆盖最早入车的矿块。当步收入合计后只派发一次提示和车身下压反馈。用 `StockCount` 核对本局库存，手持和在途均未售出。保存不改变正在运输的货物。
 
 `FindAvailable` 从 `CompactX` 投影后的脚下分区向两侧查找 `FrontAt`。压缩车道后的列间距离是实际距离的下界，超过现有最短距离后才停止。列内按层级倒序，`ClosestIn` 逐块读取 `Owner` 和真实 `TargetX`。等距时右列优先，同列取最前面一块。预订目标不会因落稳超过 60 秒而消失，装入手中后继续正常交付。若被砸中，`ReleaseReservation` 让超时矿从解锁时起淡出 1 秒，未到期的矿可立即重新预订。未到期的预订释放时 `GroundRevision` 可能不变，不能按该版本缓存空闲目标。
 

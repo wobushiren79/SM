@@ -12,7 +12,7 @@ watched_files:
 
 先读 [mine-pixels-system](../skills/mine-pixels-system/SKILL.md)，从 [MinePixels.cs](../../Assets/Scripts/Mining/Art/MinePixels.cs) 定位字符矩阵、布局与调色板。
 
-- 以原生像素尺寸设计轮廓、切面和高光，保留清晰深色描边。`DrawCart` 画空车，双轮贴底。`SetCartLoad` 在车沿上方复用七块以内的入车矿石，保留轮间和角标处的透明区域。
+- 以原生像素尺寸设计轮廓、切面和高光，保留清晰深色描边。`DrawCart` 画空车，双轮贴底。`SetCartLoad` 按固定坐标绘制前排三块、后排四块，首块居中。增矿和替换都保持其余矿块原位，保留轮间和角标处的透明区域。
 - 商店研究和入口复用 `coin`。矿镐、手套研究卡与悬浮详情按档位取 `ToolIcon(porter, level)`。个人页、货架和派送按类别取 `ToolIcon` 或 `HatIcon(porter, style)`。默认款 0 按职业取图，其余十款跨职业共用。新图集先清零，旋转时避免相邻空格渗色。22 张 64×64 切片按需生成，货架帽子显示为 60×60。使用 [WorkerGear](../../Assets/Scripts/Mining/Art/WorkerGear.cs) 的模型和分色，独立图集在 `Dispose` 中释放。RGB 色样由 `WorkerRig.DisplaySkin` 处理近黑色。
 - 新增图标时检查键名、切片边界和图集余量。调整矿车图案时检查 [mine-cart](mine-cart.md) 的透明命中，调整矿物时检查 [mine-view](mine-view.md) 的三边朝向。
 - 员工研究的盾牌、靶心和沙漏占用三个 16×16 格子。奖杯 `trophy` 用于矿种发现成就，21 个图标格已用满。头顶标记及眼睛贴图另由 [mine-motion](mine-motion.md) 管理。

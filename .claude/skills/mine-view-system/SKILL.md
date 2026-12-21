@@ -16,6 +16,8 @@ watched_files:
 
 ## 先核对坐标和生命周期
 
+[基地眼睛按钮与右键](../mine-cart-system/SKILL.md) 经 `ScreenMine.SetMineHidden` 调用 `MineView.SetHidden`。`models` 承载工人和矿脉，`minerals` 承载耐久条、散矿、空中矿块、派送和反馈。隐藏时两层停用，碎屑由 `OnDisable` 释放，已有飘字结束。`Draw`、`ShowHit` 和 `ShowCoin` 跳过隐藏时段。恢复时重置 `appliedSize` 并执行 `Draw(0)`，避免将隐藏期间的位移算成单帧攀爬。
+
 [ScreenMine.Enter](../../../Assets/Scripts/Mining/ScreenMine.cs) 在选档成功后创建模型层、矿物层和 [MineView](../../../Assets/Scripts/Mining/UI/MineView.cs)，再创建覆盖在矿物层之上的矿车界面。`ScreenMine.Update` 每帧取 `dt = Mathf.Min(Time.unscaledDeltaTime, 0.5f)`，先 `world.Advance(dt)`，再 `view.Draw(dt)`。桌面帧率由玩家选择，目标为 15、20、30、45、60 或 120 FPS，默认 60。世界按实际经过的时间推进，每个模拟子步最长 1/30 秒。回到选档页时本局的世界和显示层一同释放，图集保留给下一局。涉及跨局事件时检查 [mine-session-system](../mine-session-system/SKILL.md) 的注销流程。
 
 1. `Graphic<T>` 一律使用左下锚点。四个全幅容器按耐久、地面、空中、前景特效的顺序创建，复用图元时仍保持原层级。保持 `raycastTarget = false`，矿物命中由 [MineWorld.PickMineral](../../../Assets/Scripts/Mining/MineWorld.cs) 判断，工人命中由 [WorkerAt](../../../Assets/Scripts/Mining/MineWorldWorkers.cs) 判断。

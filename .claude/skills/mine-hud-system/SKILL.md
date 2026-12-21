@@ -1,6 +1,6 @@
 ---
 name: mine-hud-system
-description: 创建、修改或排查 ScreenMiner 矿场 HUD 时使用。触发场景包括晶脉机房皮肤、启动小菜单、三槽选档、坏档保护、删除确认、计数器显隐、成就册与庆祝、大小设置、工具与帽子换装、模型图标、RGB 调色、商店、招募价格、研究悬停详情与单击购买、研究树平移缩放和解锁动画、语言切换、手动帧率、抗锯齿、基地主页的保存与退出、保存结果提示。
+description: 创建、修改或排查 ScreenMiner 矿场 HUD 时使用。触发场景包括晶脉机房皮肤、启动小菜单、三槽选档、坏档保护、删除确认、矿场快速显隐、计数器折叠、成就册与庆祝、大小设置、工具与帽子换装、模型图标、RGB 调色、商店、招募价格、研究悬停详情与单击购买、研究树平移缩放和解锁动画、语言切换、手动帧率、抗锯齿、基地主页的保存与退出、保存结果提示。
 watched_files:
   - Assets/Scripts/Mining/UI/MineHud.cs
   - Assets/Scripts/Mining/UI/MineHudSkin.cs
@@ -14,6 +14,7 @@ watched_files:
   - Assets/Scripts/Mining/UI/MineFireworks.cs
   - Assets/Scripts/Mining/UI/MineHudResearch.cs
   - Assets/Scripts/Mining/UI/MineResearchMap.cs
+  - Assets/Scripts/Mining/UI/MineResearchEffects.cs
   - Assets/Scripts/Mining/MineResearchPath.cs
   - Assets/Scripts/Mining/UI/MineResearchPress.cs
   - Assets/Scripts/Mining/UI/MineHudStart.cs
@@ -38,7 +39,8 @@ watched_files:
 
 | 修改位置 | 行为与约束 |
 | --- | --- |
-| `Initialize`、`ToggleMenu` | 112×72 的矿车与 18×18 的菜单角标共用开关。`ScreenMine` 在重建与收货时更新同一张矿车图，车身和最近七块矿石按当前精灵透明度命中。 |
+| `Initialize`、`ToggleMenu` | 112×72 的矿车与 18×18 的菜单角标共用左键菜单开关。`ScreenMine` 在重建与收货时更新同一张矿车图，车身和最近七块矿石按当前精灵透明度命中。 |
+| `BuildVisibilityButton`、`HandleRightClick` | 仅局内创建 18×18 的右下角 `ToggleMine`，用 `Skin.Inset` 和金色像素画睁眼、闭眼。右键基地复用同一按钮，`ScreenMine.SetMineHidden` 回填图案和车斗，切换语言后保留。 |
 | [MineHud.BuildStart](../../../Assets/Scripts/Mining/UI/MineHudStart.cs) | 首次启动 `game == null`，HUD 只显示矿车和启动菜单。菜单保留开始游戏与退出，点击开始游戏打开统一列表。 |
 | `OpenSlots`、`ApplyPreviews`、`Choose` | 档号从 1 开始。打开列表先禁用旧行并隐藏删除按钮，后台 [MineSaveService.Inspect](../../../Assets/Scripts/Mining/MineServices.cs) 取得时间、金币及人数。同批预览未完成时复用任务。点击可读行直接继续，空行新建，损坏行禁用进场。选择后锁定三行和全部删除按钮，交给 `Enter` 复核。 |
 | `AskDelete`、`ConfirmDelete` | 仅非空行显示独立删除按钮，损坏档也可删除。确认页必须显示档号和不可恢复警告，确认按钮低于所有档位行，防止连点误删。确认只消费一次档号。取消或操作结束后回到选档列表。 |
@@ -52,7 +54,7 @@ watched_files:
 
 - [MineHudEquipment](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 在第一次查看时创建商店和个人页。管理页的 `RefreshNavigation` 在开店前隐藏商店，将研究和设置居中。`ShopOpen` 后，商店入口出现在两者之间。`OpenShop` 再次检查营业资格，返回键回管理页。
 - `ShowShelf` 在「工具」和「帽子」间切换，绿色底边标记当前货架。首次开店若没有已研究的高级工具，优先展示帽子。工具按已研究且有正单价的档位上架，按实际行数调整高度，空架提示用 1125。帽子随开店全部上架，五列两行共十款，使用 1139～1148 的名称和 1135 的纯外观说明。
-- `RefreshShop` 显示余额、单价和空闲数 / 持有数，未购买的帽子省略数量。入账时复用报价，余额不足或已购满时同时禁用按钮和根图形射线，避免按住期间入账造成松手误购。购买只增加库存，个人页不设购买按钮。详见[装备交易](../mine-trade-system/SKILL.md)。
+- `RefreshShop(true)` 在开窗、切换货架和成交后刷新余额、同款下一件的报价和空闲数 / 持有数。购满保留末件价。未购买的帽子省略数量，购买后价格和库存各占 40、38 像素。1126、1135 提示同款涨价。入账时复用报价，余额不足或已购满时同时禁用按钮和根图形射线，避免按住期间入账造成松手误购。购买只增加库存，个人页不设购买按钮。详见[装备交易](../mine-trade-system/SKILL.md)。
 - 右键或拖起工人时 `OpenEquipment` 记录本人，`FollowWorker` 跟随至最后一次松手采样。工人复工后窗口保持静止。个人页宽 352，工具逐行排列，帽子每行六顶，按实际内容和调色区显隐计算高度。更改尺寸后重新限位并更新回弹。切屏和移动矿车时 `SetCart` 调用 `PlaceEquipment`，在逻辑画布四边保留 8 像素。
 - `RefreshEquipment` 显示实穿工具及同职业仍有空闲量的工具。`RefreshHatRack` 展示已戴帽和两种职业共享的可用帽子，保留职业帽供免费换回，仅有职业帽时整区隐藏。当前穿戴的工具行左侧和帽子下方有绿色标记，按钮禁用。工具图标取 `MinePixels.ToolIcon(porter, level)`，帽子图标取 `MinePixels.HatIcon(porter, style)`，职业帽为 0。
 - `ScreenMine.BuildHud` 将 `RequestEquipment` 绑定到矿场。`SelectEquipment` 派送成功后关闭个人页并调用 `PulseCart(true)`。在途装备先预留，工人抵达并完成拾取后才换装、退回旧件。期间重新打开本人页面，标题显示 1136「取装中」，所有换装按钮不可用。
@@ -91,10 +93,12 @@ watched_files:
 - 滚轮锚点为视口局部鼠标坐标减去矩形中心，加减按钮以中心为锚点。倍率限制为 65%～150%，居中恢复本局 `ResearchStart` 和 100%。`Pan` 按可见图的外接矩形限位，可拖过宽于一屏的空白。调整控件时确认图层外不可点击、拖动不移车、固定区域不缩放。
 - [MineResearchPath](../../../Assets/Scripts/Mining/MineResearchPath.cs) 在研究编辑器和游戏里共用 164×56 的卡片边界和正交线路。每级可同时绘制同项上一级与跨项前置。旧档或 GM 进度若绕过隐藏的前置，暂时隐藏该连线。新增分支即使超过五条也应在同一轮完成显现，最小倍率仍无法容纳全组时优先显示一张新卡。
 - `RefreshTree` 按 `Visible` 创建或复用卡片及连线，缓存每条分支当前有报价的节点。成交后统一刷新一次树与当前悬停详情，`Reveal` 将新节点纳入视口。入账时 `RefreshResearchPrices` 只在余额跨过报价时更新资格、颜色与弹窗提示，保留手势和解锁动画。矿点进度与目标编号分别显示。文本 1035 用于平移缩放提示，1072～1074 用于矿点编号、完成及居中。等级与购买规则见 [研究系统](../mine-talent-system/SKILL.md)。
+- [MineResearchEffects](../../../Assets/Scripts/Mining/UI/MineResearchEffects.cs) 位于 `Graph` 顶层，和卡片共用视口裁剪。`SetView` 按平移与缩放筛选，标记跟随卡片的缩放和透明度。`Gray` 按需从普通和装备图集复制灰度切片，用 `overrideSprite` 显示，销毁 HUD 时仅释放副本。
+- `StyleNode` 用灰底配灰图标、金边配上箭头、薄荷绿底配勾章区分暂不可买、可买与已完成。悬停只加四个金角。金箭头错峰轻跳，刚够钱时 `Hint` 触发一次扩环与闪星。完成后的可见勾章每 4.4 秒轮流闪光。关窗取消等待，重开不补播达标提示。
 - [MineResearchPress](../../../Assets/Scripts/Mining/UI/MineResearchPress.cs) 监听悬停和同卡按压，拖动和滚轮交给视口。标题栏 1105 提示悬停与单击。`ShowResearchPopup` 高亮当前卡片，展示效果、价格、下一矿点和状态。已完成或余额不足时也能查看。全树复用 336×104 的 `ResearchPopup`，与 `Graph` 同级，图文不拦截射线。`PlacePopup` 根据卡片位置在上下两侧择一展示，缩放和视口跟随时重新限位。
 - `TakeClick` 只消费一次有效的同卡点击，按下与松手都满足资格才购买。可购买时弹窗显示 1106。移出、拖动、缩放或居中调用 `CancelPress`。拖动时收起弹窗，松手后按指针下的卡片恢复。关窗和失焦通过 `ResetInput` 解除捕获并清除按压、悬停和弹窗。
-- `Reveal` 只在有新分支且范围越界时移动视口，按边界修正最小偏移，空间不足时缩小。使用 `GTask.WaitFrame` 和未缩放时间推进 0.58 秒，前半程完成视角跟随。按下卡片、拖动、滚轮、加减按钮或居中都会停止跟随，保留卡片动画。
-- `DrawUnlock` 使购买卡片回弹并点亮连线，新卡片由中心淡入，完全显现后才接收点击。四枚像素星光复用图元，遵循特效开关。关闭面板或再次购买时调用 `FinishReveal`，取消上一轮并恢复线段、卡片大小、颜色、透明度和点击状态。检查动画期间入账、缩放和重开面板。
+- `Reveal` 只在有新分支且范围越界时移动视口，按边界修正最小偏移，空间不足时缩小。使用 `GTask.WaitFrame` 和未缩放时间推进，视角跟随用时 0.29 秒。按下卡片、拖动、滚轮、加减按钮或居中都会停止跟随，保留卡片动画。
+- `DrawUnlock` 先沿同项上一级和跨项前置的可见线路播放流光，暂时隐藏成交卡的详情。流光抵达后用 0.64 秒播放回弹、扫光、扩环、星屑与完成盖章，向外展开连线并错峰淡入新卡。无前置直接回弹，未补齐的矿级不盖章。关闭特效直接定位并显示最终状态。连续购买或关窗时 `FinishReveal` 恢复尺寸、颜色、透明度与点击。
 
 `TalentIcons` 末尾对应盾牌、靶心、沙漏、商店金币和肤色调节的矿工头像。`ResearchIcon` 给矿镐、手套卡片和弹窗提供同档模型图标。商店和肤色调节是单次研究，隐藏等级。1075～1080 提供新分支名称和效果。任一休息研究满级后，另一分支的下一张卡片显示 1081，弹窗显示 1082，隐藏价格且不可购买。
 

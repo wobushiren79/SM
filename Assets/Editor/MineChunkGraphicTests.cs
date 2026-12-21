@@ -15,7 +15,7 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
     private static readonly Vector2[] Corners = { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
     private static readonly int[] Triangles = { 0, 1, 2, 0, 2, 3 };
 
-    /// <summary>临时加载成长表和图集，核对车斗装矿、透明轮廓与矿物绘制，结束后释放预览对象并还原缓存。</summary>
+    /// <summary>临时加载成长表和图集，核对车斗装矿、显隐、透明轮廓与矿物绘制，结束后释放预览对象并还原缓存。</summary>
     public static string Run()
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode)
@@ -42,11 +42,12 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
                 throw new InvalidOperationException("合批图元拦截了输入或未使用矿块图集");
 
             VerifyCart(pixels);
+            VerifyVisibility(rect, pixels);
             VerifyVeins(rect, pixels);
             VerifyFade(rect, pixels);
             VerifyGroundCache(graphic, pixels);
             Verify(graphic, pixels);
-            return $"空车、七块矿显示与透明区域、满编遮挡和矿物合批通过。已检查 100 个矿点、耐久条、淡出和复用，{Count} 块散矿的双层绘制、各帧率下的拾取交付、重叠顺序、五级图集、三种尺寸、飞行和弹跳角度及清空。";
+            return $"空车、七块矿显示与透明区域、隐藏期间交付、满编遮挡和矿物合批通过。已检查 100 个矿点、耐久条、淡出和复用，{Count} 块散矿的双层绘制、各帧率下的拾取交付、重叠顺序、五级图集、三种尺寸、飞行和弹跳角度及清空。";
         }
         finally
         {
@@ -59,7 +60,7 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
     #endregion
 
     #region 矿车、矿点与耐久
-    /// <summary>核对空车、单块与七块混合装载的图集像素，车身、轮间和菜单角标区域不受影响。</summary>
+    /// <summary>逐块回抛并核对七个固定位置的切面，满载后只替换最早入车的矿块，保留角标和轮间空白。</summary>
     private static void VerifyCart(MinePixels atlas)
     {
         var cart = atlas.Cart;
@@ -74,23 +75,32 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
             if (pixels[i].a != 0) throw new InvalidOperationException("空车残留固定矿石");
 
         var original = cart.texture.GetPixels32();
-        atlas.SetCartLoad(new[] { 1, 0, 0, 0, 0, 0, 0 });
-        if (cart.texture.GetPixel(28, (int)rect.y + 26).a < 0.5f)
-            throw new InvalidOperationException("单块矿石未在车斗中央显示");
-
-        int[] tiers = { 4, 3, 1, 2, 5, 3, 4 };
-        atlas.SetCartLoad(tiers);
-        var loaded = cart.texture.GetPixels((int)rect.x, (int)rect.y, 56, 36);
+        var save = new MineSaveBean();
+        var world = new MineWorld(new MineGame(save), save, 1024, 600, 53);
+        world.Workers.Clear();
         // 取各矿块自左上角起 (5, 3) 的未遮挡切面，按车图左下角换算采样点。
-        (int x, int y)[] samples = { (22, 26), (32, 25), (12, 25), (42, 25), (27, 32), (17, 30), (37, 30) };
-        for (int i = 0; i < tiers.Length; ++i)
+        (int x, int y)[] samples = { (27, 26), (16, 25), (38, 25), (22, 32), (32, 32), (14, 30), (40, 30) };
+        // 第九块替换同级矿，画面不变，第十块仍须替换第三个位置。
+        int[] arrivals = { 4, 3, 1, 2, 5, 3, 4, 1, 3, 5 };
+        var tiers = new int[samples.Length];
+        for (int n = 0; n < arrivals.Length; ++n)
         {
-            var ore = atlas.Chunk(tiers[i]).rect;
-            var expected = cart.texture.GetPixel((int)ore.x + 5, (int)ore.yMax - 4);
-            var (x, y) = samples[i];
-            if (expected.a == 0 || loaded[y * 56 + x] != expected)
-                throw new InvalidOperationException($"车斗第 {i + 1} 块矿的矿级或位置不符");
+            world.PlaceGroundForTest(arrivals[n], 200f);
+            if (!world.Pointer(world.Surface()[0].Position, true))
+                throw new InvalidOperationException($"第 {n + 1} 块矿未能回抛");
+            world.Advance(1f);
+            atlas.SetCartLoad(world.CartTiers);
+            tiers[n % samples.Length] = arrivals[n];
+            for (int i = 0; i < samples.Length && i <= n; ++i)
+            {
+                var ore = atlas.Chunk(tiers[i]).rect;
+                var expected = cart.texture.GetPixel((int)ore.x + 5, (int)ore.yMax - 4);
+                var (x, y) = samples[i];
+                if (expected.a == 0 || cart.texture.GetPixel((int)rect.x + x, (int)rect.y + y) != expected)
+                    throw new InvalidOperationException($"第 {n + 1} 块矿入车后，第 {i + 1} 个位置的矿级或坐标不符");
+            }
         }
+        var loaded = cart.texture.GetPixels((int)rect.x, (int)rect.y, 56, 36);
         for (int y = 27; y < 36; ++y)
             for (int x = 47; x < 56; ++x)
                 if (loaded[y * 56 + x].a >= 0.5f) throw new InvalidOperationException("矿车遮住菜单角标预留区域");
@@ -98,6 +108,48 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
         atlas.SetCartLoad(default);
         if (cart != atlas.Cart || !System.Linq.Enumerable.SequenceEqual(original, cart.texture.GetPixels32()))
             throw new InvalidOperationException("清空车斗后未复原图集或替换了矿车精灵");
+    }
+
+    /// <summary>回抛途中隐藏两层，验证照常入账，恢复时显示最新落点且不重放收款飘字。</summary>
+    private static void VerifyVisibility(RectTransform parent, MinePixels pixels)
+    {
+        var save = new MineSaveBean();
+        var game = new MineGame(save);
+        var world = new MineWorld(game, save, 1920, 1080, 53);
+        world.Workers.Clear();
+        var models = new GameObject("模型").transform;
+        models.SetParent(parent, false);
+        var layer = (RectTransform)new GameObject("矿物", typeof(RectTransform)).transform;
+        layer.SetParent(parent, false);
+        layer.sizeDelta = parent.rect.size;
+        var view = new MineView(world, game, pixels, layer, Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"), models, null);
+        world.PlaceGroundForTest(1, 100);
+        world.Pointer(world.Surface()[0].Position, true);
+        world.Advance(1f);
+        view.Draw(0f);
+        var coin = layer.GetComponentInChildren<Text>();
+        if (!coin) throw new InvalidOperationException("隐藏前缺少收款飘字");
+        long balance = game.Gold;
+        world.PlaceGroundForTest(2, 200);
+        world.Pointer(world.Surface()[0].Position, true);
+        view.Draw(0f);
+        var batches = layer.GetComponentsInChildren<MineChunkGraphic>();
+        var stream = new List<UIVertex>();
+        ReadMesh(batches[1], stream, 1);
+        view.SetHidden(true);
+        world.Advance(1f);
+        world.PlaceGroundForTest(3, 300);
+        view.Draw(1f);
+        if (!view.Hidden || models.gameObject.activeSelf || layer.gameObject.activeSelf ||
+            game.Gold != balance + game.OreValue(2) || world.StockCount != 1)
+            throw new InvalidOperationException("隐藏未同时收起模型和矿物，或中断了在途矿块结算");
+        view.SetHidden(false);
+        if (view.Hidden || !models.gameObject.activeSelf || !layer.gameObject.activeSelf ||
+            layer.GetComponentInChildren<Text>() || layer.GetComponentsInChildren<Text>(true).Length != 1)
+            throw new InvalidOperationException("恢复后缺少显示层或残留收款飘字");
+        ReadMesh(batches[1], stream, 0);
+        ReadMesh(batches[0], stream, 1);
+        CheckQuad(stream, 0, pixels.Chunk(3), new Vector2(300, world.GroundY), world.ChunkWidth, 0);
     }
 
     /// <summary>检查同一矿场从三处扩至一百处，招募、手动受击、切屏、重生与静止时的显示。</summary>

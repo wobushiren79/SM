@@ -34,7 +34,8 @@ watched_files:
 - `BindInput` 复用框架 Click、RightClick、Point、ScrollWheel、ESC。`Click.performed` 进入 `OnPick`，先排除 HUD，再把按下位置传入 `MineWorld.Press`。仅 `HasPress` 成立时，在 `Update` 中按当前指针位置调用 `Hold`。按下、跟随、松开均以屏幕坐标除以 `canvas.scaleFactor`。
 - `Click.canceled` 进入 `OnRelease`，用松手事件的位置和时间完成 `Release`。即便低帧率下两次事件同帧派发，按住时长也按事件时间差计算。失焦、设备重置、挂起、停用时调用 `CancelPress`，丢弃待定短按并放下已拖起的工人。
 
-- `RightClick.performed` 调用 `OnInspect`。排除 HUD、研究拖动和已按下的员工后，`Inspect` 仅查看已离开等待队列的人，保留工作和停工状态。`WorkerInspected` 打开装备页，`WorkerDragged` 跟随最后一次位置。`MineHud.HitTest` 仍以当前可见页的实际范围拦截。检查按住时和 `ESC` 关闭后是否正确穿透。
+- `RightClick.performed` 调用 `OnInspect`，左键按住时忽略。`MineHud.HandleRightClick` 在拖动、面板和计数箭头处拦截，车身不透明处或两个角标触发显隐。其余位置仅在 `MineVisible` 时交给 `MineWorld.Inspect` 查看工人。`WorkerInspected` 打开装备页，`WorkerDragged` 跟随最后一次位置。
+- 隐藏时 `OnPick` 跳过 `Press`，`Update` 跳过 `MineWorld.HitTest`。检查旧矿点和工人位置可穿透，眼睛和空车仍能恢复显示，轮间透明区不切换。
 
 ## 本机目标帧率
 

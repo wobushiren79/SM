@@ -26,7 +26,7 @@ watched_files:
 
 调整[矿车图案](mine-pixels.md)时，核对空车和收货后横幅都跟随车位，轮间透明区域不拦截指针。
 
-收放过渡中触发横幅时，以 `CountersExpanded` 为准。横幅期间箭头仍随计数器隐藏，恢复后检查最终展开状态。检查横幅与烟花不拦截工人长按。
+收放过渡中触发横幅时，以 `CountersExpanded` 为准。横幅期间箭头仍随计数器隐藏，恢复后检查最终展开状态。检查横幅与烟花不拦截可见工人的长按，快速隐藏矿场不打断横幅。
 
 涉及实际矿级与文案时联查 [mine-talent](mine-talent.md)、[mine-text](mine-text.md) 与 [mine-save](mine-save.md)。按 [项目规范](../../CLAUDE.md) 运行编辑态回归，Play 由用户手动验证。
 
