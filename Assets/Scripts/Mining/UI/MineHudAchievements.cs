@@ -27,20 +27,24 @@ public sealed partial class MineHud
             achievementGems[i] = Jewel(button, left + spacing * i, 23 - size / 2, size);
     }
 
-    /// <summary>底板与成就内容分层，未解锁的条目只显示相同的纯黑奖杯。</summary>
+    /// <summary>按矿级从左到右每行放三项，未解锁的条目只显示相同的纯黑奖杯。</summary>
     private void OpenAchievements()
     {
         if (achievements == null)
         {
-            achievements = Panel("AchievementList", 392, 328, 1085);
+            const int columns = 3, width = 224, height = 96, gap = 8;
+            int rows = (game.AchievementCount + columns - 1) / columns;
+            achievements = Panel("AchievementList", 32 + columns * (width + gap) - gap,
+                62 + rows * (height + gap) - gap + 16, 1085);
             achievementRows = new (RectTransform, RectTransform, Image)[game.AchievementCount];
             for (int i = 0; i < achievementRows.Length; ++i)
             {
-                int y = 62 + i * 64;
-                var plate = Place(achievements, "Plate", 16, y, 360, 58);
+                int x = 16 + i % columns * (width + gap);
+                int y = 62 + i / columns * (height + gap);
+                var plate = Place(achievements, "Plate", x, y, width, height);
                 Sheet(plate);
-                var row = Place(achievements, "Discovery", 16, y, 360, 58);
-                var cover = Icon(row, "trophy", 164, 13, 32);
+                var row = Place(achievements, "Discovery", x, y, width, height);
+                var cover = Icon(row, "trophy", (width - 32) / 2, (height - 32) / 2, 32);
                 cover.color = Color.black;
                 achievementRows[i] = (plate, row, cover);
             }
@@ -50,7 +54,7 @@ public sealed partial class MineHud
         Show(achievements);
     }
 
-    /// <summary>按存档进度点亮宝石，成就册仅为首次显示的已达成条目补充图文。</summary>
+    /// <summary>按存档进度点亮宝石，仅为新解锁的卡片补充矿图、标题、状态与解锁条件。</summary>
     private void RefreshProgress()
     {
         if (displayedProgress == game.EarnedAchievements) return;
@@ -65,20 +69,20 @@ public sealed partial class MineHud
             var (plate, row, cover) = achievementRows[i];
             cover.gameObject.SetActive(false);
             int tier = i + 2;
-            Inset(plate, 8, 7, 44, 44);
-            var ore = Paint(Place(row, "Ore", 12, 11, 36, 36), Color.white);
+            Inset(plate, 10, 9, 44, 44);
+            var ore = Paint(Place(row, "Ore", 14, 13, 36, 36), Color.white);
             ore.sprite = pixels.Chunk(tier);
-            Label(row, 64, 3, 196, 26, 17, Ink, TextAnchor.MiddleLeft, AchievementName(tier));
+            Label(row, 64, 8, 150, 24, 17, Ink, TextAnchor.MiddleLeft, AchievementName(tier));
             tokens.Clear();
             tokens[TextReplaceEnum.Name] = game.OreName(tier);
             string target = TextHandler.Instance.GetTextReplace(game.Text(1087), tokens);
-            Label(row, 64, 28, 286, 24, 14, Muted, TextAnchor.MiddleLeft, target);
-            Label(row, 264, 4, 86, 24, 14, Pine, TextAnchor.MiddleRight, game.Text(1092));
+            Label(row, 10, 54, 204, 34, 14, Muted, TextAnchor.MiddleLeft, target);
+            Label(row, 64, 31, 150, 22, 14, Pine, TextAnchor.MiddleLeft, game.Text(1092));
         }
     }
 
-    /// <summary>成就名称按铜矿到紫晶的顺序排列。</summary>
-    private string AchievementName(int tier) => game.Text(1088 + tier - 2);
+    /// <summary>按矿级取成就标题，二至五级和六至十级各占一段连续编号。</summary>
+    private string AchievementName(int tier) => game.Text(tier <= 5 ? 1088 + (tier - 2) : 1171 + (tier - 6));
     #endregion
 
     #region 基地庆祝

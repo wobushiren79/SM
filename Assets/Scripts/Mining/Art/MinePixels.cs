@@ -1,18 +1,20 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>桌面矿场共用 128×128 像素图集，车斗矿堆随收货变化。装备模型投影另用一张按需创建的图集。</summary>
+/// <summary>桌面矿场共用 152×152 像素图集。装备投影按需生成，角色头像引用预览精灵。</summary>
 public sealed class MinePixels : System.IDisposable
 {
     #region 精灵缓存
 
-    private const int Size = 128;
+    private const int Size = 152;
     private readonly Dictionary<string, Sprite> icons = new Dictionary<string, Sprite>();
-    private readonly Sprite[] veins = new Sprite[5];
-    private readonly Sprite[] chunks = new Sprite[5];
+    private readonly Sprite[] veins = new Sprite[WorkerGear.OreTiers];
+    private readonly Sprite[] chunks = new Sprite[WorkerGear.OreTiers];
     private Texture2D atlas;
     private const int ToolCount = 2 * WorkerGear.ToolTiers;
-    private readonly Sprite[] gearIcons = new Sprite[ToolCount + 2 + MineGame.HatCount];
+    private const int SuitStart = ToolCount + 2 + MineGame.HatCount;
+    private readonly Sprite[] gearIcons = new Sprite[SuitStart + 1 + MineGame.SuitCount];
+    private readonly Sprite[] bodyIcons;
     private Texture2D gearAtlas;
 
     /// <summary>56×36 的矿车入口，车身与实时矿堆共用透明命中轮廓，右上角留给菜单角标。</summary>
@@ -21,9 +23,13 @@ public sealed class MinePixels : System.IDisposable
     /// <summary>场景内矿脉共享无光照材质，沿用图集颜色，与工人按深度遮挡。</summary>
     internal Material VeinMaterial { get; }
 
-    /// <summary>创建矿脉材质及原生像素图集，保留 CPU 像素供 UI 透明度测试使用。</summary>
-    public MinePixels()
+    /// <summary>未绑定场景头像的独立预览使用职业图标。</summary>
+    public MinePixels() : this(null) { }
+
+    /// <summary>借用按款号排列的角色头像，创建矿脉材质和原生图集，保留像素供透明度测试。</summary>
+    public MinePixels(Sprite[] bodyIcons)
     {
+        this.bodyIcons = bodyIcons;
         VeinMaterial = new Material(Shader.Find("Sprites/Default")) { name = "ScreenMiner Ore" };
         atlas = new Texture2D(Size, Size, TextureFormat.RGBA32, false)
         {
@@ -64,7 +70,30 @@ public sealed class MinePixels : System.IDisposable
         return GearIcon(slot, $"Hat{index}", WorkerGear.HatPixels(index));
     }
 
-    /// <summary>统一缓存装备图标。前两行保持工具顺序，其后依次为职业帽和商店帽。</summary>
+    /// <summary>服装图标跨职业复用，零号用空衣架表示恢复初始装束。</summary>
+    internal Sprite SuitIcon(int style)
+    {
+        if (style is < 0 or > MineGame.SuitCount) style = 0;
+        int slot = SuitStart + style;
+        if (gearIcons[slot]) return gearIcons[slot];
+        return GearIcon(slot, $"Suit{style}", WorkerGear.SuitPixels(style));
+    }
+
+    /// <summary>零号为原工人，整模头像跨职业共用。缺图时沿用原生职业图标。</summary>
+    internal Sprite BodyIcon(bool porter, int style) =>
+        bodyIcons != null && (uint)style < bodyIcons.Length && bodyIcons[style]
+            ? bodyIcons[style] : Icon(porter ? "porter" : "miner");
+
+    /// <summary>商店、个人页和派送共用装备投影与整模头像。</summary>
+    internal Sprite EquipmentIcon(GearSlot slot, bool porter, int id) => slot switch
+    {
+        GearSlot.Hat => HatIcon(porter, id),
+        GearSlot.Suit => SuitIcon(id),
+        GearSlot.Body => BodyIcon(porter, id),
+        _ => ToolIcon(porter, id)
+    };
+
+    /// <summary>统一缓存装备图标。前两行保持工具顺序，其后依次为职业帽、商店帽、衣架和服装。</summary>
     private Sprite GearIcon(int slot, string name, Color32[] image)
     {
         const int size = WorkerGear.IconSize;
@@ -135,7 +164,11 @@ public sealed class MinePixels : System.IDisposable
         ['M'] = Rgb(0xB17CFC), ['m'] = Rgb(0xF7B7FF), ['s'] = Rgb(0x314C46),
         ['S'] = Rgb(0x518748), ['D'] = Rgb(0x93BB4C), ['H'] = Rgb(0xD4E673),
         ['q'] = Rgb(0x192037), ['Q'] = Rgb(0x324362), ['Z'] = Rgb(0x5B7698),
-        ['g'] = Rgb(0xE87034), ['l'] = Rgb(0xFFAE62), ['j'] = Rgb(0xF7CF5A)
+        ['g'] = Rgb(0xE87034), ['l'] = Rgb(0xFFAE62), ['j'] = Rgb(0xF7CF5A),
+        ['d'] = Rgb(0x721936), ['a'] = Rgb(0xC51E45), ['E'] = Rgb(0xFF3054),
+        ['h'] = Rgb(0xFF95AB), ['n'] = Rgb(0x182057), ['k'] = Rgb(0x788299),
+        ['K'] = Rgb(0xB9C2D2), ['o'] = Rgb(0xAA3C08), ['O'] = Rgb(0xFF8F09),
+        ['i'] = Rgb(0xF7FFFF), ['x'] = Rgb(0x33256E), ['X'] = Rgb(0x483FB8)
     };
 
     /// <summary>把六位 RGB 色值转为不透明像素。</summary>
@@ -161,19 +194,19 @@ public sealed class MinePixels : System.IDisposable
         return sprite;
     }
 
-    /// <summary>矿脉在右上方分两列排放，矿块位于矿车下方，相邻精灵间隔两像素。</summary>
+    /// <summary>矿脉在右上方分三列排放，矿块位于矿车下方，相邻精灵间隔两像素。</summary>
     private void AddOre(int tier, string[] vein, string[] chunk)
     {
         int slot = tier - 1;
-        veins[slot] = Draw($"Vein{tier}", 58 + slot % 2 * 28, slot / 2 * 24, vein);
+        veins[slot] = Draw($"Vein{tier}", 58 + slot % 3 * 28, slot / 3 * 24, vein);
         chunks[slot] = Draw($"Chunk{tier}", slot % 4 * 14, 38 + slot / 4 * 14, chunk);
     }
 
-    /// <summary>图集下部按每行七个图标排列。</summary>
+    /// <summary>避开四行矿脉，在图集下部按每行八个图标排列。</summary>
     private void AddIcon(string key, params string[] rows)
     {
         int slot = icons.Count;
-        icons.Add(key, Draw(key, slot % 7 * 18, 72 + slot / 7 * 18, rows));
+        icons.Add(key, Draw(key, slot % 8 * 18, 96 + slot / 8 * 18, rows));
     }
 
     #endregion
@@ -255,7 +288,7 @@ public sealed class MinePixels : System.IDisposable
         "..............#####..................#####.............."
     }, CartRim);
 
-    /// <summary>矿脉和对应的矿块采用相同色阶，煤块与金属保留碎边，宝石突出切面。</summary>
+    /// <summary>按矿级绘制同色的矿脉与掉落物，银矿保留金属反光，紫金以金色纹路区分星辉的星芒。</summary>
     private void DrawOres()
     {
         // 煤
@@ -340,8 +373,49 @@ public sealed class MinePixels : System.IDisposable
             "....#####..."
         });
 
-        // 金
+        // 银矿
         AddOre(3, new[]
+        {
+            "##########################",
+            "#344443321223334333123332#",
+            "#433321122333433222132221#",
+            "#332211#3223322211222211:#",
+            ".#211:#122211111#2####::#.",
+            ".#21:#####1::###1#i55K#:#.",
+            ".#1##i55Kk###11:#ii5KKk##.",
+            "..#ii55KKk#13211#5KKKkk#..",
+            "..#5KKKKk2#######KkkkKK#..",
+            "..#KKkkk##i5555K##kK55Kk#.",
+            ".#5kkK5#ii555KKKK##KKkk2#.",
+            ".#K55K#i55KKKKKkk2#kk22#..",
+            ".#KKkk#5KKKKkkkKK2#####...",
+            "..#k22#KKKkkkK55Kk#.......",
+            "...####KkkkK5ii5Kk2#......",
+            "......#kkK55i5KKkk2#......",
+            ".......#K55KKKkkkk2#......",
+            ".......#KKKKkkk222#.......",
+            "........#kkk2222##........",
+            ".........#######..........",
+            "..........................",
+            ".........................."
+        }, new[]
+        {
+            "....#####...",
+            "..##ii55K#..",
+            ".#ii55KKKk#.",
+            "#i55KKKkk2#.",
+            "#5KKKkkkKK2#",
+            "#KKkkkK55Kk#",
+            "#kkkK5ii5Kk#",
+            ".#K55i5KKkk#",
+            ".#55KKKkkk2#",
+            "..#KKkkk22#.",
+            "...#k222##..",
+            "....####...."
+        });
+
+        // 金矿
+        AddOre(4, new[]
         {
             "##########################",
             "#344443321223334333123332#",
@@ -381,8 +455,90 @@ public sealed class MinePixels : System.IDisposable
             "....####...."
         });
 
+        // 钻石矿
+        AddOre(5, new[]
+        {
+            "##########################",
+            "#344443321223334333123332#",
+            "#433321122333433222132221#",
+            "#332211#3223322211222211:#",
+            ".#211:#122211111#2####::#.",
+            ".#21:#####1::###1#fiiF#:#.",
+            ".#1:#ifffF###11:#ifiifFU#.",
+            "..##fifffFU#2#1#ifffFFUU#.",
+            "..#ifffF##########ffFUU#..",
+            "..#ffF##iiiffifffi##FU#...",
+            "...#F#iiffiiifiiiffi#U#...",
+            "....#ifFiiiFFFiiifFfi#....",
+            "....#iffiiiifiiiifffi#....",
+            "....#fFFFffiiiifFFFFU#....",
+            ".....#fUFfFiifFiFFUU#.....",
+            "......#fUFfiifFfFFU#......",
+            ".......#FFfiifFFFU#.......",
+            "........#FFifFFFU#........",
+            ".........#FifFFU#.........",
+            "..........#FffU#..........",
+            "...........#FU#...........",
+            "............##............"
+        }, new[]
+        {
+            "...######...",
+            "..#iiffii#..",
+            ".#ififfifi#.",
+            "#iFifffifFf#",
+            "#iiiffffiii#",
+            "#fFFffifFFU#",
+            ".#fUFiifFU#.",
+            "..#FfifFU#..",
+            "...#FffU#...",
+            "....#FU#....",
+            ".....##.....",
+            "............"
+        });
+
+        // 琥珀
+        AddOre(6, new[]
+        {
+            "##########################",
+            "#344443321223334333123332#",
+            "#433321122333433222132221#",
+            "#332211#3223322211222211:#",
+            ".#211:#122211111#2####::#.",
+            ".#21:####11::###1#LGOo#:#.",
+            ".#1:#WLGG#:##11:#WGGGOo##.",
+            "..##LGOOO#:13211#LGGOOo#..",
+            "..#LGGOOOo######GOOOOOo#..",
+            "..#GOOOOo#WLLLGO#OOOGOoo#.",
+            ".#OOOGO#WLLGGGGOO#GGGOgo#.",
+            ".#OOGG#LLWGOOOOOOg#OOgoo#.",
+            ".#OGog#LWGOOGGGOOgo#ooo#..",
+            "..#go#LGGOOGooGOOgo####...",
+            "...###GGOOOgOoGOOgo#......",
+            ".....#GOOOOGGGOOOgo#......",
+            ".....#OOOOOOOOOOggo#......",
+            "......#OOgOOOGGgoo#.......",
+            "......#gOgggGGGgo#........",
+            ".......#ggOOOOgo#.........",
+            "........##gooo##..........",
+            "..........####............"
+        }, new[]
+        {
+            "....#####...",
+            "..##LLGGO#..",
+            ".#LWGOOOOg#.",
+            "#LWGOOGGOgo#",
+            "#GGOOGoGOgo#",
+            "#GOOOgGGOgo#",
+            "#OOOOOOOOgo#",
+            ".#OgOOGGgo#.",
+            ".#gOggGGgo#.",
+            "..#gOOOgo#..",
+            "...##oo##...",
+            ".....##....."
+        });
+
         // 翡翠
-        AddOre(4, new[]
+        AddOre(7, new[]
         {
             "##########################",
             "#344443321223334333123332#",
@@ -422,45 +578,127 @@ public sealed class MinePixels : System.IDisposable
             "............"
         });
 
-        // 紫晶
-        AddOre(5, new[]
+        // 宝石
+        AddOre(8, new[]
+        {
+            "##########################",
+            "#344443321223334333123332#",
+            "#433321122333433222132221#",
+            "#332211#3223322211222211:#",
+            ".#211:#122211111#2#####:#.",
+            ".#21#####11::###1#hhEEd##.",
+            ".#1#WhhEE#:#111:#hWEEaad#.",
+            "..#hhWEEa##1####1#EEEaadd#",
+            ".#hWEEaa##WWhhhE##aEaaadd#",
+            ".#hEEaa#WhhEEEEaaa#aaaad#.",
+            ".#Eaaa#hhWEEEEEEaaa#ddd#..",
+            "..#aa#hWWWEEEEEaaaad###...",
+            "...#d#WaahhhhhhaaEad#.....",
+            "....##hEaEEEEEEaEEad#.....",
+            ".....#hEaEEEEEaaaEad#.....",
+            ".....#EaEEEEEaaaaadd#.....",
+            "......#aEaaaahhaaad#......",
+            ".......#aaEEEEaaad#.......",
+            "........#aadddddd#........",
+            ".........########.........",
+            "..........................",
+            ".........................."
+        }, new[]
+        {
+            "...######...",
+            "..#WhhhEa#..",
+            ".#hhWEEaaa#.",
+            "#hWWWEEEaad#",
+            "#Wahhhhhaad#",
+            "#hEaEEEEaEd#",
+            "#hEaEEEaaad#",
+            "#EaEEEaaadd#",
+            ".#aaaEhaad#.",
+            "..#aEEaad#..",
+            "...#dddd#...",
+            "....####...."
+        });
+
+        // 紫金
+        AddOre(9, new[]
         {
             "##########################",
             "#344443321223334333123332#",
             "#433321122333433222132221#",
             "#332211#3223322211222211:#",
             ".#211:#122211111#2##W#::#.",
-            ".#21:####11::###1#WWWW#:#.",
-            ".#1:#WMMv#:##11:#WmMWMV##.",
-            "..##mmMMV#:13211#mMMVVV#..",
-            "..#mMMMVM#:######mMMMVV#..",
-            "..#MMVWVM##WmmmM##MMVMV#..",
-            "..#MVVWv#WmWmMMMV#VMMVv#..",
-            ".#MVWWWWWmWmMMMVVv#VMVv#..",
-            ".#MVVvW#WmWmMMMVVv#VVMv#..",
-            ".#MVvvW#mWMmMMMVVv##Vvv#..",
-            ".#vv##.#mMMmMMMVVv#.###...",
-            "..##....#MMmMMVVv#........",
-            "........#VMmMMVVv#........",
-            ".........#VMMMVv#.........",
-            "..........#VMVv#..........",
-            "...........#Mv#...........",
-            "............##............",
-            ".........................."
+            ".#21:####11::###1#mWmM#:#.",
+            ".#1:#WmMv#:##11:#mMMMVV##.",
+            "..##mmMMV#:13211#MMVGLG#..",
+            "..#mMMVVG#:######VLGMVV#..",
+            "..#MMVLGV##WmmmM##GVVVv#..",
+            "..#VGLGv#WmmMMMVV#VVMVv#..",
+            ".#MGLVv#mmmMMMVVVv#VVVv#..",
+            ".#VVVv##mMMMVMVLWG#VVvv#..",
+            ".#VVvv##MMMVVLWGGv##vvv#..",
+            ".#vv##.#MVVLWLGMVv#.###...",
+            "..##...#VLWLGVMVVv#.......",
+            ".......#LGGMVVVMVv#.......",
+            "........#GVVMVMVv#........",
+            ".........#MVVMVv#.........",
+            "..........#VVVv#..........",
+            "...........#vv#...........",
+            "............##............"
         }, new[]
         {
-            "......#.....",
-            ".....#W#....",
-            "....#Wmm#...",
-            "...#WWmmM#..",
-            "..#mWmmMMV#.",
-            ".#WmMMMVVVv#",
-            ".#mmMMVVVvM#",
-            "..#MMVVVMv#.",
-            "...#MMVMv#..",
-            "....#MVv#...",
-            ".....#v#....",
-            "......#....."
+            "....####....",
+            "...#WmmM#...",
+            "..#mmmMMV#..",
+            ".#mMMMVVVG#.",
+            "#mMMMVVLWLv#",
+            "#MMVVLWLGVv#",
+            "#VVLWLGVMVv#",
+            ".#GLGVMVVv#.",
+            ".#GVMVVMVv#.",
+            "..#MVVVvv#..",
+            "...#Vvvv#...",
+            "....####...."
+        });
+
+        // 星辉
+        AddOre(10, new[]
+        {
+            "##########################",
+            "#344443321223334333123332#",
+            "#433321122333433222132221#",
+            "#332211#3223322211222211:#",
+            ".#211:#122211111#2#L#:::#.",
+            ".#21:#MM##1::###1#MLXx#:#.",
+            ".#1:#MMXXx###L##1#XWXxx##.",
+            "..##MXWLXx##WLXx#XLWLXxn#.",
+            "..#MXLWLX#MMLWMXx#XWXxxn#.",
+            "..#XXXLX#MMXLWLXXx#LXxn#..",
+            "..#XXxx#MMXXLWLXXxn#xn#...",
+            "...#xn#MXXXLWWWLXXxn##....",
+            "....##MXLLLWWWWWLLLXn#....",
+            ".....#XGGLLWWWWWLLGGn#....",
+            ".....#XxxxXLWWWLXxxxn#....",
+            "......#XXxxxLWLxxxnn#.....",
+            ".......#XxxGLWLxnnn#......",
+            "........#nxXLWLxnn#.......",
+            ".........#xxGLGnn#........",
+            "..........#nGLGn#.........",
+            "...........#nGn#..........",
+            "............###..........."
+        }, new[]
+        {
+            ".....##.....",
+            "...##WL##...",
+            "..#MXLWXx#..",
+            ".#MXXLWLXx#.",
+            "#MXXLWWWLXx#",
+            "#GLLWWWWWLG#",
+            "#xxXLWWWLXx#",
+            ".#XxxLWLxn#.",
+            "..#xxLWLn#..",
+            "...#xGLn#...",
+            "....#nG#....",
+            ".....##....."
         });
     }
 

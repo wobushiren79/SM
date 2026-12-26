@@ -44,8 +44,10 @@ watched_files:
 
 - 两个 `LanguageButton` 使用 1069～1071。当前项显示绿色底边，重复点击由 `ScreenMine.ChangeLanguage` 忽略。选择另一项后发出 `LanguageRequested`，由 `TextHandler.SetMineEnglish` 保存本机偏好，三个槽位共享。
 - `ScreenMine.ChangeLanguage` 重建当前 HUD 并调用 `RestoreSettings`。核对设置页的屏幕信息和计数器状态，返回主页后检查最近的保存结果以新语言显示，返回选档时确认列表文案已切换。切换不触发存档、员工出洞或重新订阅桌面事件。
-- 换语言后重开[研究面板](../mine-talent-system/SKILL.md)，核对新 HUD 沿用本局 `MineGame` 的节点位置与前置，已购等级保持不变。
-- 主页 `RefreshNavigation` 在开店前居中显示研究与设置，解锁后在中间加入商店。换语言后两种布局都能打开设置。重开[装备页](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs)，核对工具、帽子和库存仍取当前档，调色区只在 `SkinUnlocked` 后显示。
+- 从管理页或启动菜单点页眉打开制作人名单，核对标题与职务跟随本机语言，署名始终为 `AppleCoffee`。通过返回箭头回到管理页时保留最近的保存结果。
+- 仅局内名单下方显示 1220「庆祝 / Celebrate」。静音或零音量时检查工人仍按节拍起舞，关闭特效时检查不放烟花，离开名单后开关复位。
+- 换语言后重开[研究面板](../mine-talent-system/SKILL.md)，核对新 HUD 沿用本局 `MineGame` 的节点位置与前置，已购等级保持不变。复查六至十级的矿名、九项成就和十级工具的两位等级。
+- 主页 `RefreshNavigation` 在开店前居中显示研究与设置，解锁后在中间加入商店。换语言后两种布局都能打开设置。开店后检查矿镐、手套、帽子和服装页的左键换装提示均完整显示，解锁身体替换后还要检查第五个页签。重开[装备页](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs)，核对工具、帽子、服装、身体和库存仍取当前档，调色区只在 `SkinUnlocked` 后显示。
 - 「手动保存」「保存并返回选档」「保存并退出」仅在基地主页横排显示，反馈在下一行。验证两种语言在最小逻辑画布下都能完整阅读。
 
 矿场可见时，`Effects` 关闭后仍显示员工表情、头顶状态、车斗最近入车的矿石和换装图标。快速隐藏独立于特效开关，切换语言、切换屏幕和调整音量不应重置停工时间或货物。

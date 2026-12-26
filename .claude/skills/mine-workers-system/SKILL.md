@@ -21,17 +21,17 @@ watched_files:
 
 ## 抛出与拾取装备
 
-- `RequestEquipment` 只接受本局员工，一人同时领取一件。由[库存](../mine-trade-system/SKILL.md)的 `ReserveEquipment` 校验并占用后，才清空矿点、蓄力、补货预订和投掷前摇。已装矿照常保留，旧工具和帽子仍穿在身上。
+- `RequestEquipment` 按 `GearSlot` 区分工具、帽子和服装，只接受本局员工，一人同时领取一件。由[库存](../mine-trade-system/SKILL.md)的 `ReserveEquipment` 校验并占用后，才清空矿点、蓄力、补货预订和投掷前摇。保留 `CargoTiers` 中每一块的原矿级，旧工具、帽子和服装仍穿在身上。
 - `EquipmentDrop` 保存发射时车位和带方向的距离，优先选员工一侧的空地。切屏和变更大小后约束在可达底边。车身压到原落点时暂移至可达的车道边界，移开后复位。`Position` 以图标中心计，边长取 `EquipmentSize`。检查[显示层](../mine-view-system/SKILL.md)的飞行旋转、落地位置和抬起时的缩小。
-- `AdvanceEquipment` 在出洞和停工判断前推进 0.5 秒的飞行。此时侧挖矿工先缓慢下移 0.6 个换手周期收镐回墙，原本在打盹前回墙的员工仍按停工流程处理。`FetchEquipment` 只用落地后且工人可行动的时间，速度取当前移速和 135 逻辑像素每秒的较大值。墙上或顶部矿工先沿 `MoveOnLoop` 走短路，地面共用 `WalkGround`。到达后用 0.32 秒俯身再抬起，前 36% 让图标留在地面，达到 `PickupGrasp` 后按 `Lift` 抬升，先清空 `Delivery` 再调用 `CollectEquipment`，让同步回调看到完成状态。下一步恢复原职业调度。
-- 拖起、受击会重置抬起进度，保留本人待取物件。换装不唤醒员工。GM 清除工具预订后，`Sync` 或下一步会撤回相应派送。执行 `MineRulesTests.EquipmentPickup` 与其中的 `CheckHatPickup`，核对两人同时收货、休息、摔晕、移车、缩放和复工。
+- `AdvanceEquipment` 在出洞和停工判断前推进 0.5 秒的飞行。此时侧挖矿工先缓慢下移 0.6 个换手周期收镐回墙，原本在打盹前回墙的员工仍按停工流程处理。`FetchEquipment` 只用落地后且工人可行动的时间，速度取当前移速和 135 逻辑像素每秒的较大值。墙上或顶部矿工先沿 `MoveOnLoop` 走短路，地面共用 `WalkGround`。到达后用 0.32 秒俯身再抬起，前 36% 让图标留在地面，达到 `PickupGrasp` 后按 `Lift` 抬升至身高的 56%（工具）、100%（帽子）或 43%（服装）。先清空 `Delivery` 再调用 `CollectEquipment`，让同步回调看到完成状态。下一步恢复原职业调度。带货搬运工换装后只在未满载时补取比车更近的矿，换小手套不会丢弃超量货物。
+- 拖起、受击会重置抬起进度，保留本人待取物件。换装不唤醒员工。GM 清除工具预订后，`Sync` 或下一步会撤回相应派送。执行 `MineRulesTests.EquipmentPickup` 与其中的 `CheckCosmeticPickup`，核对两人同时收货、休息、摔晕、移车、缩放和复工。
 
 ## 查看和长按拖放
 
-- `Inspect` 使用 `WorkerAt(point, inspect: true)` 查看已离开队列的员工，不进入 `Press`，保留矿点预订、在手库存及停工时钟。`WorkerInspected` 也在长按首次成立时发出，后续各次 `Hold` 包含松手补采，只发出位置 `WorkerDragged`。关窗后移动不会重开。
+- 左键短按经 `Press`、`Release` 和 `Tap`，依次优先唤醒打盹的工人、拾取前景散矿、查看工人装备、敲击背景矿脉。查看时保留矿点预订、在手库存及眩晕时钟。`WorkerInspected` 也在长按首次成立时发出，后续各次 `Hold` 包含松手补采，只发出位置 `WorkerDragged`。关窗后移动不会重开。
 
 - [场景输入](../mine-desktop-system/SKILL.md)将逻辑坐标交给 `Press`。按下时用 `WorkerAt` 锁定离身体中心最近的一名，按身高记录抓取偏移。侧攀、侧挖和回墙用 `BodyOrigin` 补偿。出场、眩晕或下落时不可拖，休息时可短按唤醒或长按提起。短按点醒时 `Tap` 只递增原目标的 `WakeRevision`，感叹号播放期间继续行走或攀爬。
-- `Hold` 到 `DragHoldTime`（0.3 秒）才中断任务。矿工与矿点用 `ReleaseVein` 清除双方引用及 `Swing`，保留耐久。[搬运工](../mine-haul-system/SKILL.md)解除预订并在原处放下全部货物。切到 `Drag` 后每帧跟随指针，`WorkTime` 只推进动作秒数。
+- `Hold` 到 `DragHoldTime`（0.3 秒）时，按下时的 `canDragAtPress` 和当前 `CanDrag` 都成立才中断任务。矿工与矿点用 `ReleaseVein` 清除双方引用及 `Swing`，保留耐久。[搬运工](../mine-haul-system/SKILL.md)解除预订并在原处按各自等级放下全部货物。切到 `Drag` 后每帧跟随指针，`WorkTime` 只推进动作秒数。
 - `Release` 补采松手位置。脚底高于 `Floor + 2 × WorkerHeight` 才从静止进入 `Fall`，两倍及以下直接恢复到底边。失焦等情况用 `CancelPress` 从最后位置放下，未拖起的候选不补发点击。`Layout` 在切屏时单独处理离地位置。
 - `Fall` 只推进竖直位移，用与散矿相同的重力加速度算出触地时刻。落地后进入 `FallStun`，复工前不选目标。落点在左右墙脚外侧时，`MoveMiner` 先水平走回 `WallInset` 范围再进入环路。检查 `DragMiner`、`DragPorter`、`ReleaseWorker` 与 [骨骼动作](../mine-motion-system/SKILL.md)。
 

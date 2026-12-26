@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
 
-/// <summary>矿车启动菜单、选档预览与存档操作。进入和离开矿场由场景入口负责。</summary>
+/// <summary>矿车启动菜单、制作人名单、选档预览与存档操作。进入和离开矿场由场景入口负责。</summary>
 public sealed partial class MineHud
 {
     #region 会话入口
@@ -75,6 +75,71 @@ public sealed partial class MineHud
         LastSaveResult = success;
         saveMessage.text = game.Text(success ? 1055 : 1056);
         saveMessage.color = success ? Pine : Coral;
+    }
+    #endregion
+
+    #region 制作人名单
+    private RectTransform credits;
+    private Image celebrationSwitch;
+    private MineFireworks celebrationFireworks;
+
+    /// <summary>只在当前局的制作人页面有效，离开页面即恢复工作。</summary>
+    internal bool Celebrating { get; private set; }
+
+    /// <summary>通知场景同步工人队伍、矿场暂停和音乐。</summary>
+    internal event System.Action<bool> CelebrationChanged;
+
+    /// <summary>首次点击页眉时创建制作人名单，只有进入矿场后才在署名下方提供庆祝开关。</summary>
+    private void OpenCredits()
+    {
+        if (credits == null)
+        {
+            credits = Panel("Credits", 336, game == null ? 154 : 206, 1176);
+            var row = Place(credits, "Producer", 16, 62, 304, 76);
+            Sheet(row);
+            Inset(row, 12, 10, 56, 56);
+            Icon(row, "miner", 16, 14, 48);
+            Label(row, 84, 8, 204, 22, 15, Copper, TextAnchor.MiddleLeft, TextHandler.Instance.MineText(1177));
+            Label(row, 84, 30, 204, 36, 24, Ink, TextAnchor.MiddleLeft, TextHandler.Instance.MineText(1178));
+            if (game != null)
+            {
+                var party = ActionBar(credits, "Celebration", 16, 146, 304, 44, KeyStyle.Ivory,
+                    () => SetCelebrating(!Celebrating));
+                Detail(party, Skin.Gem, 16, 10, 22, 22);
+                Label(party, 48, 4, 180, 34, 18, Ink, TextAnchor.MiddleLeft, game.Text(1220));
+                celebrationSwitch = Detail(party, Skin.Off, 242, 10, 46, 22);
+            }
+        }
+        Show(credits);
+    }
+
+    /// <summary>同步拨钮和本局表演状态，关闭时立即清走烟花，保留独立的成就提示。</summary>
+    internal void SetCelebrating(bool active)
+    {
+        if (Celebrating == active || active && (!celebrationSwitch || visible != credits)) return;
+        Celebrating = active;
+        celebrationSwitch.sprite = active ? Skin.On : Skin.Off;
+        if (!active && celebrationFireworks) celebrationFireworks.gameObject.SetActive(false);
+        CelebrationChanged?.Invoke(active);
+    }
+
+    /// <summary>全员到位后从底边轮流发射，保持在制作人面板和矿车后面。</summary>
+    internal void DrawCelebration(float beat)
+    {
+        if (!Celebrating) return;
+        float danceBeat = beat - MineView.GatherBeats;
+        bool show = game.Effects && danceBeat >= 0;
+        if (show && !celebrationFireworks)
+        {
+            var area = Dock("CelebrationFireworks", 0, 0, 0);
+            area.anchorMax = Vector2.one;
+            area.SetAsFirstSibling();
+            celebrationFireworks = area.gameObject.AddComponent<MineFireworks>();
+            celebrationFireworks.raycastTarget = false;
+        }
+        if (!celebrationFireworks) return;
+        if (celebrationFireworks.gameObject.activeSelf != show) celebrationFireworks.gameObject.SetActive(show);
+        if (show) celebrationFireworks.SampleDance(danceBeat, credits);
     }
     #endregion
 

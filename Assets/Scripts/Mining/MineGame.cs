@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>研究顺序决定存档下标，后续只在末尾增加。</summary>
-public enum Talent { Speed, Dig, Ore, Crew, Veins, Pick, Glove, Drop, Stun, RestChance, RestTime, Shop, Skin }
+public enum Talent { Speed, Dig, Ore, Crew, Veins, Pick, Glove, Drop, Stun, RestChance, RestTime, Shop, Skin, Outfit, Body }
 
 /// <summary>矿场经营规则。所有价格和效果均由 MineStepInfo 的目标等级行提供。</summary>
 public sealed partial class MineGame
@@ -12,7 +12,7 @@ public sealed partial class MineGame
     public const int UnlockLevel = 2;
     public const float MinSize = 0.5f, MaxSize = 1.5f;
     private readonly MineSaveBean data;
-    private readonly int[] maxLevels = new int[(int)Talent.Skin + 1];
+    private readonly int[] maxLevels = new int[(int)Talent.Body + 1];
     public event Action Changed;
     public event Action<AudioEnum> Sound;
     public event Action Purchased;
@@ -25,6 +25,7 @@ public sealed partial class MineGame
     {
         data = save;
         Array.Resize(ref data.levels, maxLevels.Length);
+        MigrateOutfits();
         for (int i = 0; i < maxLevels.Length; ++i)
         {
             while (Step((Talent)i, maxLevels[i] + 1) != null) maxLevels[i]++;
@@ -37,7 +38,9 @@ public sealed partial class MineGame
         data.porters = Mathf.Clamp(data.porters, 1, Capacity);
         RestoreEquipment(false, ref data.picks, ref data.minerOutfits);
         RestoreEquipment(true, ref data.gloves, ref data.porterOutfits);
-        RestoreHats();
+        RestoreCosmetics(GearSlot.Hat, ref data.hats);
+        RestoreCosmetics(GearSlot.Suit, ref data.suits);
+        RestoreCosmetics(GearSlot.Body, ref data.bodies);
         data.gold = Math.Max(0, data.gold);
         data.volume = float.IsFinite(data.volume) ? Mathf.Clamp01(data.volume) : 0.4f;
         data.sizeMultiplier = ClampSize(data.sizeMultiplier);
@@ -91,12 +94,13 @@ public sealed partial class MineGame
     #endregion
 
     #region 成长与配置
-    /// <summary>研究下标保持连续，成长表跳过招募组 9、10 和装备单价组 15、16。</summary>
+    /// <summary>研究下标保持连续，成长表跳过招募组 9、10，工具单价组 15、16 和帽服单价组 18、19。</summary>
     internal static int StepId(Talent t, int level)
     {
         int group = (int)t + 1;
         if (t >= Talent.Stun) group += 2;
         if (t >= Talent.Skin) group += 2;
+        if (t >= Talent.Outfit) group += 2;
         return group * 100 + level;
     }
 
@@ -130,8 +134,8 @@ public sealed partial class MineGame
     /// <summary>按当前语言读取界面文案。</summary>
     public string Text(int id, int index = 0) => TextHandler.Instance.MineText(id, index);
 
-    /// <summary>读取五种矿物名称。</summary>
-    public string OreName(int tier) => Text(1035 + tier);
+    /// <summary>按等级取矿名，一至五级和六至十级使用各自的连续文本编号。</summary>
+    public string OreName(int tier) => Text(tier <= 5 ? 1036 + (tier - 1) : 1166 + (tier - 6));
 
     /// <summary>一处矿点的满耐久。</summary>
     public int OreHp(int tier) => Step(Talent.Ore, tier).hp;
@@ -148,10 +152,10 @@ public sealed partial class MineGame
     /// <summary>研究树开窗和居中的入口。</summary>
     internal MineResearchLayout.Node ResearchStart { get; private set; }
 
-    /// <summary>每局复制一次已验证的研究图，保证界面和购买使用同一套关系，旧配置失效时保留可玩性。</summary>
+    /// <summary>补齐旧布局的新增分支和等级后再校验，每局复制一次研究图，界面和购买共用同一套关系。</summary>
     private void InitializeResearch(MineResearchLayout layout)
     {
-        var graph = layout ? layout.nodes : null;
+        var graph = layout ? layout.ExtendBranches(maxLevels) : null;
         if (layout && MineResearchLayout.Validate(graph, maxLevels, out _) is string error)
         {
             Debug.LogWarning($"研究树配置无效，使用初始布局。{error}", layout);
@@ -184,9 +188,10 @@ public sealed partial class MineGame
         level >= UnlockLevel && level <= MaxLevel(t) &&
         (level <= Level(t) || level == NextLevel(t) && MeetsPrerequisite(research[StepId(t, level)]));
 
-    /// <summary>跨项前置必须达到指定等级，未配置时只需按同项等级推进。</summary>
+    /// <summary>检查跨项前置。即使自定义布局另接前置，身体替换也须等到商店上架全部帽服。</summary>
     private bool MeetsPrerequisite(MineResearchLayout.Node node)
     {
+        if (node.talent == Talent.Body && !AllOutfitsUnlocked) return false;
         if (node.parentId == 0) return true;
         var parent = research[node.parentId];
         return Level(parent.talent) >= parent.level;

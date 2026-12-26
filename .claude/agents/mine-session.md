@@ -11,15 +11,17 @@ watched_files:
 
 # 矿场启动与会话
 
+局内 `BuildHud` 订阅制作人名单的 `CelebrationChanged`。开启时取消按压，暂停模拟，按音乐拍数刷新舞队和烟花。关闭、切页、切换显隐、重建 HUD 或停用入口时同步停止，保留原工作现场和显隐状态。
+
 先读 [mine-session-system](../skills/mine-session-system/SKILL.md)，从 [ScreenMine.cs](../../Assets/Scripts/Mining/ScreenMine.cs) 开始定位。
 
-维护 `ScreenMine` 绑定的 Worker 和正交相机、共用画布、输入与定时任务。将启动阶段和选档后的生产阶段分开，检查反复返回时是否残留对象或回调。工人长按只对当前矿场有效，核对失焦、挂起、停用及返回选档时的 `CancelPress`。
+维护 `ScreenMine` 绑定的 Worker、八款身体、九张头像和正交相机，以及共用画布、输入与定时任务。`Awake` 将 `bodyIcons` 传给 `MinePixels`，`Enter` 将 `workerPrefab` 和 `bodyPrefabs` 传给本局 `MineView`。将启动阶段和选档后的生产阶段分开，检查反复返回时是否残留对象或回调。工人的左键单击和长按只对当前矿场有效，核对失焦、挂起、停用及返回选档时的 `CancelPress`。
 
 「开始游戏」打开统一的三槽列表。点击空档由 `Enter` 调用 `Create` 复核并保存，点击可读档直接继续。删除经 [mine-hud](mine-hud.md) 确认后只在零号启动界面调用 `DeleteSlot`。取消、删除和进场失败都不应覆盖现有存档。局内保存和退出操作都从基地主页发起。保存并返回时卸载旧局后直接打开三槽列表。
 
 `Enter` 在新建或读档成功后调用 `MineResearchLayout.Load()`，把当前[研究树](mine-talent.md)传给本局 `MineGame`。换语言时沿用这份布局。
 
-`Enter` 和 `ReturnHome` 对称订阅及解绑 `WorkerInspected`、`WorkerDragged`，转发给当下的 HUD。调色经 `Changed` 标记待保存，沿用自动保存和离场提交。`BuildHud` 进场和换语言时将 `RequestEquipment` 绑定到当前世界。换语言继续派送，切档只恢复该档库存、已穿戴工具与帽子、调色权限和个人 RGB。
+`Enter` 和 `ReturnHome` 对称订阅及解绑 `WorkerInspected`、`WorkerDragged`，转发给当下的 HUD。调色经 `Changed` 标记待保存，沿用自动保存和离场提交。`BuildHud` 进场和换语言时将 `RequestEquipment` 绑定到当前世界。换语言继续派送，切档只恢复该档库存、已穿戴的身体、工具、帽子与服装、调色权限和个人 RGB。
 
 新建与读档都要安排全员出洞。核对 `WorkerLaunched` 和 `Collected` 的订阅与注销，确保基地弹动与最近入车的七块矿石只影响当前局。
 

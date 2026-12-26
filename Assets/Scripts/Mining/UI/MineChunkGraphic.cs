@@ -8,7 +8,7 @@ using UnityEngine.UI;
 internal sealed class MineChunkGraphic : MaskableGraphic
 {
     #region 图集与采样
-    private readonly Vector4[] uvs = new Vector4[5];
+    private readonly Vector4[] uvs = new Vector4[WorkerGear.OreTiers];
     private Texture atlas;
     private Mesh geometry;
     private Vector3[] vertices = System.Array.Empty<Vector3>();

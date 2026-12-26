@@ -21,7 +21,9 @@ internal sealed partial class MineWorld
     internal sealed class Worker
     {
         internal bool Porter;
-        internal int Index, Facing = -1, Cargo, Load;
+        internal int Index, Facing = -1;
+        // 按拾取顺序保存每块矿的等级，投递和被抓起时逐块取出。
+        internal readonly List<int> CargoTiers = new();
         internal float Swing, Phase, Throw;
         internal bool Waiting = true;
         internal float LaunchPosition, EntryTime;
@@ -34,6 +36,12 @@ internal sealed partial class MineWorld
         internal float PauseTime;
         // 仅短按点醒时递增，显示层据此区分手动唤醒和自然复工。
         internal int WakeRevision;
+
+        /// <summary>手套已装的矿块数，包含本趟拾取的所有等级。</summary>
+        internal int Load => CargoTiers.Count;
+
+        /// <summary>手持模型显示最后拾取的矿石等级，空手时隐藏。</summary>
+        internal int Cargo => Load == 0 ? 0 : CargoTiers[Load - 1];
 
         /// <summary>休息允许鼠标催工，眩晕只能等恢复。</summary>
         internal bool Resting => Pause == PauseKind.Rest;
@@ -49,6 +57,9 @@ internal sealed partial class MineWorld
 
         /// <summary>包括排队、空中团身、着地翻滚和起身，期间不接矿场任务。</summary>
         internal bool Entering => Waiting || Pose is WorkerPose.Eject or WorkerPose.Roll or WorkerPose.Rise;
+
+        /// <summary>入场、眩晕和下落时仍可查看装备，但不能抓起。</summary>
+        internal bool CanDrag => !Entering && !Stunned && !InAir;
     }
 
     /// <summary>顶部悬挂时脚底高度，距顶边的距离随工人等比变化。</summary>
@@ -147,17 +158,17 @@ internal sealed partial class MineWorld
     {
         private readonly MineWorld world;
         private readonly float launch, offset;
-        internal readonly bool Hat;
+        internal readonly GearSlot Slot;
         internal readonly int Id;
         internal float Flight, Pickup;
 
-        /// <summary>记录发射时的相对车位和带方向的距离，飞行和拾取进度均从零开始。</summary>
-        internal EquipmentDrop(MineWorld world, bool hat, int id, float offset)
+        /// <summary>记录装备部位、发射时的相对车位和带方向的距离，飞行和拾取进度均从零开始。</summary>
+        internal EquipmentDrop(MineWorld world, GearSlot slot, int id, float offset)
         {
             this.world = world;
             launch = world.CartPosition;
             this.offset = offset;
-            Hat = hat;
+            Slot = slot;
             Id = id;
         }
 
@@ -183,7 +194,7 @@ internal sealed partial class MineWorld
             }
         }
 
-        /// <summary>图标中心从车斗沿抛物线飞到地面，弧顶给计数器留空，员工到达后再提至手边或头顶。</summary>
+        /// <summary>装备从车斗抛向地面，员工到达后将工具、帽子、服装分别提至手边、头顶和胸前。</summary>
         internal Vector2 Position
         {
             get
@@ -197,19 +208,24 @@ internal sealed partial class MineWorld
                     return new Vector2(Mathf.Lerp(world.CartAt(launch), TargetX, Flight),
                         Mathf.Lerp(start, ground, Flight) + arc * Flight * (1f - Flight));
                 }
-                float height = Floor + world.WorkerHeight * (Hat ? 1f : 0.56f);
+                float height = Floor + world.WorkerHeight * (Slot switch
+                {
+                    GearSlot.Hat => 1f,
+                    GearSlot.Suit => 0.43f,
+                    _ => 0.56f
+                });
                 return new Vector2(TargetX, Mathf.SmoothStep(ground, height, Lift));
             }
         }
     }
 
-    /// <summary>只在预占成功后中断采集或投掷。保留旧装备、已装货物、出洞动作与停工时钟。</summary>
-    internal bool RequestEquipment(Worker w, bool hat, int id)
+    /// <summary>按装备部位预占成功后才中断采集或投掷。保留旧穿戴、已装货物、出洞动作与停工时钟。</summary>
+    internal bool RequestEquipment(Worker w, GearSlot slot, int id)
     {
         if (w == null || !Workers.Contains(w) || w.Delivery != null ||
-            !game.ReserveEquipment(w.Porter, w.Index, hat, id)) return false;
+            !game.ReserveEquipment(w.Porter, w.Index, slot, id)) return false;
 
-        w.Delivery = new EquipmentDrop(this, hat, id, EquipmentOffset(w));
+        w.Delivery = new EquipmentDrop(this, slot, id, EquipmentOffset(w));
         ReleaseVein(w);
         ReleaseReservation(w);
         w.Throw = 0;
@@ -288,29 +304,22 @@ internal sealed partial class MineWorld
     }
     #endregion
 
-    #region 长按与拖放
+    #region 左键点击与长按拖放
     internal const float DragHoldTime = 0.3f;
     internal event System.Action<Worker, Vector2> WorkerInspected;
     internal event System.Action<Vector2> WorkerDragged;
     private Worker pressedWorker;
+    private bool canDragAtPress;
     private (Worker sleeper, Chunk chunk, Vein vein) pendingTap;
     private Vector2 pressPoint, grabOffset;
 
     /// <summary>按下已锁定员工，包含等待长按和正在拖动两种阶段。</summary>
     internal bool HasPress => pressedWorker != null;
 
-    /// <summary>可右键查看的工人和可点击的矿物均需拦截桌面穿透。</summary>
-    internal bool HitTest(Vector2 point) => WorkerAt(point, inspect: true) != null || PickMineral(point) != default;
+    /// <summary>可见工人和可点击的矿物均需拦截桌面穿透。</summary>
+    internal bool HitTest(Vector2 point) => WorkerAt(point) != null || PickMineral(point) != default;
 
-    /// <summary>右键仅查看工人。保留当前工作、预订、休息和眩晕状态。</summary>
-    internal void Inspect(Vector2 point)
-    {
-        if (HasPress) return;
-        var w = WorkerAt(point, inspect: true);
-        if (w != null) WorkerInspected?.Invoke(w, BodyOrigin(w) + Vector2.up * (WorkerHeight * 0.5f));
-    }
-
-    /// <summary>按下时锁定最近的员工和身体上的抓取点，未按到人时立即执行采矿或拾取。</summary>
+    /// <summary>左键按下时锁定工人、抓取资格和短按目标，未按到人时立即采矿或拾取。</summary>
     internal void Press(Vector2 point)
     {
         if (HasPress) return;
@@ -322,10 +331,11 @@ internal sealed partial class MineWorld
         }
         pressPoint = point;
         pendingTap = TapAt(point);
+        canDragAtPress = pressedWorker.CanDrag;
         grabOffset = (point - BodyOrigin(pressedWorker)) / WorkerHeight;
     }
 
-    /// <summary>长按成立才中断工作并打开一次装备页，待取装备留在原落点。后续只更新脚底位置。</summary>
+    /// <summary>按下和长按成立时均可抓取才中断工作并打开一次装备页。后续只更新位置。</summary>
     internal void Hold(Vector2 point, float elapsed)
     {
         var w = pressedWorker;
@@ -334,8 +344,7 @@ internal sealed partial class MineWorld
         if (started)
         {
             if (elapsed < DragHoldTime) return;
-            pendingTap = default;
-            if (w.Stunned)
+            if (!canDragAtPress || !w.CanDrag)
             {
                 CancelPress();
                 return;
@@ -354,14 +363,16 @@ internal sealed partial class MineWorld
         else WorkerDragged?.Invoke(center);
     }
 
-    /// <summary>松手帧也检查长按时长和最后位置。只有短按才处理原按下点的唤醒、拾取或敲击。</summary>
+    /// <summary>松手帧补采拖动，只有短按才处理原目标的唤醒、拾取或查看装备。</summary>
     internal void Release(Vector2 point, float elapsed)
     {
         Hold(point, elapsed);
         if (!HasPress) return;
+        var worker = pressedWorker;
+        bool dragged = worker.Pose == WorkerPose.Drag;
         var tap = pendingTap;
         CancelPress();
-        if (tap != default) Tap(tap, pressPoint);
+        if (!dragged) Tap(tap, pressPoint, worker);
     }
 
     /// <summary>失焦时丢弃待判定的短按，已拖起的员工与正常松手一样从最后位置落地。</summary>
@@ -381,14 +392,14 @@ internal sealed partial class MineWorld
         }
     }
 
-    /// <summary>按可见身体就近命中。查看允许选中已出洞的工人，抓取仍排除入场、眩晕和下落。</summary>
-    private Worker WorkerAt(Vector2 point, bool restingOnly = false, bool inspect = false)
+    /// <summary>按可见身体就近命中，查找唤醒目标时只考虑打盹的工人。</summary>
+    private Worker WorkerAt(Vector2 point, bool restingOnly = false)
     {
         Worker nearest = null;
         float best = float.PositiveInfinity;
         foreach (var w in Workers)
         {
-            if (w.Waiting || !inspect && (w.Entering || w.Stunned || w.InAir) || restingOnly && !w.Resting) continue;
+            if (w.Waiting || restingOnly && !w.Resting) continue;
             Vector2 d = point - BodyOrigin(w);
             float half = w.Pose is WorkerPose.CeilingMine or WorkerPose.CeilingClimb ? 0.41f : 0.36f;
             if (Mathf.Abs(d.x) > WorkerHeight * half || d.y < 0 || d.y > WorkerHeight * 1.04f) continue;
@@ -685,18 +696,18 @@ internal sealed partial class MineWorld
     #endregion
 
     #region 搬运
-    /// <summary>按可见散矿的实际距离预订，重叠时先取前景，有货时只在附近补同级矿。</summary>
+    /// <summary>预订最近的可用散矿，重叠时先取前景。</summary>
     private void Reserve(Worker w)
     {
         w.Reserved = FindAvailable(w);
         if (w.Reserved != null) w.Reserved.Owner = w;
     }
 
-    /// <summary>从脚下分区向两边扩展，空手全局寻矿，带货仅补严格小于 42 像素的同级矿。</summary>
+    /// <summary>从脚下向两侧查找，空手全场寻矿，带货只取比当前矿车更近的矿，不限矿级。</summary>
     internal Chunk FindAvailable(Worker w)
     {
         if (placedCount == Airborne.Count) return null;
-        float nearest = w.Load == 0 ? float.MaxValue : 42f;
+        float nearest = w.Load == 0 ? float.MaxValue : Mathf.Abs(CartX - w.Position.x);
         if (surfaceRevision == GroundRevision && surface.Count <= VisibleDepth)
             return ClosestIn(surface, w, ref nearest, false);
 
@@ -723,7 +734,7 @@ internal sealed partial class MineWorld
         for (int i = visible.Count - 1; i >= 0; --i)
         {
             var c = visible[i];
-            if (c.Owner != null || c.Fading || w.Load > 0 && c.Tier != w.Cargo) continue;
+            if (c.Owner != null || c.Fading) continue;
             float distance = Mathf.Abs(w.Position.x - c.TargetX);
             if (distance > nearest || distance == nearest && !preferEqual) continue;
             nearest = distance;
@@ -733,23 +744,24 @@ internal sealed partial class MineWorld
         return result;
     }
 
-    /// <summary>按本人手套容量补货。换小手套后保留已装货物，满载即解除补货预订并回车。</summary>
+    /// <summary>逐块装货，满载或没有比车更近的矿时返程。换手套和移车后复核预订，保留已装货物。</summary>
     private void MovePorter(Worker w, float speed, float dt)
     {
         int capacity = game.EquipmentValue(true, w.Index);
-        if (w.Load >= capacity && w.Reserved != null) ReleaseReservation(w);
+        float distance = CartX - w.Position.x;
+        if (w.Reserved != null && (w.Load >= capacity ||
+            w.Load > 0 && Mathf.Abs(w.Reserved.TargetX - w.Position.x) >= Mathf.Abs(distance)))
+            ReleaseReservation(w);
         if (w.Reserved == null && w.Load < capacity && w.Throw <= 0) Reserve(w);
-        if (w.Reserved != null && Mathf.Abs(w.Position.x - w.Reserved.Position.x) <= ChunkWidth * 0.5f)
+        if (w.Reserved != null && Mathf.Abs(w.Position.x - w.Reserved.TargetX) <= ChunkWidth * 0.5f)
         {
-            ++w.Load;
-            w.Cargo = w.Reserved.Tier;
+            w.CargoTiers.Add(w.Reserved.Tier);
             RemoveChunk(w.Reserved);
             w.Pose = WorkerPose.Carry;
             if (TryRest(w)) return;
             if (w.Load < capacity) Reserve(w);
         }
 
-        float distance = CartX - w.Position.x;
         if (w.Load > 0 && w.Reserved == null && Mathf.Abs(distance) <= 110f)
         {
             w.Facing = distance >= 0f ? 1 : -1;
@@ -780,7 +792,7 @@ internal sealed partial class MineWorld
     private Vector2 CargoOrigin(Worker w) =>
         BodyOrigin(w) + new Vector2(w.Facing * WorkerHeight * 0.32f, WorkerHeight * 0.65f);
 
-    /// <summary>在抓起前的位置放下全部货物，多块矿在手边散开，落点避开矿车通道。</summary>
+    /// <summary>在抓起前的位置按各自矿级放下全部货物，落点在手边散开并避开矿车通道。</summary>
     private void DropCargo(Worker w)
     {
         var from = CargoOrigin(w);
@@ -791,12 +803,12 @@ internal sealed partial class MineWorld
             if (Mathf.Abs(x - CartX) <= CartGap)
                 x = x < CartX ? CartX - CartGap - 0.01f : CartX + CartGap + 0.01f;
             float offset = Mathf.Clamp(CompactX(x), ChunkMargin, FreeWidth - ChunkMargin);
-            DropChunk(from, w.Cargo, offset, 0);
+            DropChunk(from, w.CargoTiers[i], offset, 0);
         }
-        w.Load = w.Cargo = 0;
+        w.CargoTiers.Clear();
     }
 
-    /// <summary>从面向矿车的一侧抛出手中各块矿石，给同一趟货物不同的弧高。</summary>
+    /// <summary>按拾取顺序和原矿级向矿车逐块抛出，给同一趟货物不同的弧高。</summary>
     private void Throw(Worker w, float dt)
     {
         w.Pose = WorkerPose.Throw;
@@ -805,9 +817,8 @@ internal sealed partial class MineWorld
         if (w.Throw < ThrowTime) return;
         var from = CargoOrigin(w);
         for (int i = 0; i < w.Load; ++i)
-            Launch(from, w.Cargo, Travel.Flying, TossDuration, 4f * (40f + i * 12f));
-        w.Load = 0;
-        w.Cargo = 0;
+            Launch(from, w.CargoTiers[i], Travel.Flying, TossDuration, 4f * (40f + i * 12f));
+        w.CargoTiers.Clear();
         w.Throw = 0;
     }
     #endregion

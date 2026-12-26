@@ -141,15 +141,20 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         return onCart;
     }
 
-    /// <summary>点击矿车或菜单角标都能打开管理面板或收起任意子页面。</summary>
-    private void ToggleMenu() => Show(visible == null ? menu : null);
+    /// <summary>点击车身或菜单角标时播放收货弹动，并打开菜单或收起当前页面。</summary>
+    private void ToggleMenu()
+    {
+        PulseCart(false);
+        Show(visible == null ? menu : null);
+    }
 
     /// <summary>关闭当前面板，保留计数器的展开状态与矿车。</summary>
     public void Close() => Show(null);
 
-    /// <summary>立即释放旧页和射线，切页保留保存反馈，关窗时恢复基地操作提示。</summary>
+    /// <summary>离开制作人页时收起庆祝。立即释放旧页和射线，切页保留保存反馈，关窗恢复基地操作提示。</summary>
     private void Show(RectTransform panel)
     {
+        if (Celebrating && panel != credits) SetCelebrating(false);
         if (slots != null && visible == slots) SlotReads.Cancel();
         if (visible != null)
         {
@@ -354,10 +359,10 @@ public sealed partial class MineHud : MonoBehaviour, IBeginDragHandler, IDragHan
         coins.color = Color.Lerp(Gold, coinIncome ? Light : Peach, beat);
     }
 
-    /// <summary>出洞时拉伸车身并短暂淡化计数器，矿块入车时下压。连发从当前形变继续。</summary>
+    /// <summary>点击基地或矿块入车时下压车身，出洞时拉伸并短暂淡化计数器。连发从当前形变继续。</summary>
     internal void PulseCart(bool departing)
     {
-        if (game == null) return;
+        if (cart == null || (departing && counters == null)) return;
         pulseTime = 0f;
         pulseStart = cart.rectTransform.localScale.y - 1f;
         pulsePeak = departing ? 0.075f : -0.12f;

@@ -53,6 +53,8 @@ AudioManager   - 音频资源管理器（持有 3 条 AudioSource、AudioListene
 
 ### 桌面矿场的本地合成音效
 
+另有本地音乐 `MineCelebration`（1000001）。矿场用 `PrepareMineMusic` 从 Resources 读入并先填充框架音乐缓存，`PlayMineMusic` 负责乘表内倍率，`PlayMusicForLoop(long, float)` 直接应用传入值。详见 [矿场音频](../mine-audio-system/SKILL.md)。
+
 [MineAudio.cs](../../../Assets/Scripts/Mining/MineAudio.cs) 用游戏层 partial 接入。AudioInfo 的 1～5 与 `Assets/Scripts/Enums/AudioEnum.cs` 中 MineHit、MineBreak、MineCoin、MineClick、MineBuy 一致。启动调用 `PrepareMine` 将合成短音放入框架音效缓存并复用场景 AudioListener，这五项无需 Addressables 文件。调用 `AudioHandler.PlaySound(AudioEnum)` 仍走表内缩放与同 id 限频。硬币互碰和晶石碎裂的多次接触均在单段音频内完成，见 [mine-audio-system](../mine-audio-system/SKILL.md)。矿场独立设置存于 MineSaveBean，由 `SetMineVolume` 写入通道，避免重复乘音量。
 
 - **真实源**：`Assets/Data/Excel/excel_audio_info*.xlsx`（工作表导出为 `Assets/Resources/JsonText/AudioInfo.txt`）。改配置必须改 Excel（见 CLAUDE.md「Excel 是唯一真实源」），仅改 JSON 下次导出会被覆盖。

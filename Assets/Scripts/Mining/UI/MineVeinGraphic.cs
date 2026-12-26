@@ -15,7 +15,7 @@ internal sealed class MineVeinGraphic : MaskableGraphic
         internal int Side, Tier, Hp, FullHp;
     }
 
-    private readonly Vector4[] slices = new Vector4[5];
+    private readonly Vector4[] slices = new Vector4[WorkerGear.OreTiers];
     private SampledVein[] samples = System.Array.Empty<SampledVein>();
     private MeshFilter filter;
     private Mesh geometry;
@@ -47,6 +47,9 @@ internal sealed class MineVeinGraphic : MaskableGraphic
         properties.SetTexture("_MainTex", pixels.Vein(1).texture);
         renderer.SetPropertyBlock(properties);
     }
+
+    /// <summary>表演时工人模型层保持显示，单独收起同层的矿面。</summary>
+    internal void SetVeinsVisible(bool visible) => filter.gameObject.SetActive(visible);
 
     /// <summary>人数变化时将矿面移到最后一名工人身后。矿点版本不变时跳过网格和耐久条更新。</summary>
     internal void Sample(MineWorld world, MineGame game)

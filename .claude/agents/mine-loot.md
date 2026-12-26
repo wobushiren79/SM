@@ -14,7 +14,7 @@ watched_files:
 
 先读 [mine-loot-system](../skills/mine-loot-system/SKILL.md)，从 [MineWorld.cs](../../Assets/Scripts/Mining/MineWorld.cs) 开始定位。
 
-矿脉破碎与拖起搬运工时掉矿共用 `DropChunk`。手持矿从原手部位置下落，重新落稳时才登记完整的 60 秒寿命。预订解除不重置寿命，核对 `DragPorter`。右键查看、调整个人 RGB 和更换手套都不会让手中矿掉落。购买的装备库存随档保存，与本局散矿分开。基地抛出的工具和帽子由 [mine-workers](mine-workers.md) 的 `Worker.Delivery` 记录，不能手捡出售，也不计入 `StockCount`。
+矿脉破碎与拖起搬运工时掉矿共用 `DropChunk`。手持矿从原手部位置下落，重新落稳时才登记完整的 60 秒寿命。预订解除不重置寿命，核对 `DragPorter`。左键单击工人查看装备、调整个人 RGB 和更换手套都不会让手中矿掉落。购买的装备库存随档保存，与本局散矿分开。基地抛出的工具、帽子、服装和身体由 [mine-workers](mine-workers.md) 的 `Worker.Delivery` 记录，不能手捡出售，也不计入 `StockCount`。
 
 从可见矿面掉下的每块矿都有独立的连续落点，同批、跨批均可重叠。默认边长 19.2 也作为可见性与寻矿分区的宽度。`FrontAt` 按需刷新单列前景并回收本列被遮住的无主对象。`GroundHit` 只查鼠标所在列与相邻列，保持整场倒序和图元优先。`Surface` 将变动列写回绘制列表，搬运和点击提前刷新过的列也要合并。用 `CheckGroundSearch` 对照全扫。保存不影响局内库存，重开时忽略旧档矿块，未入车部分不补钱。
 
@@ -22,7 +22,9 @@ watched_files:
 
 点击下落、弹跳或落稳的矿块时，沿用原对象从当前位置抛向实时车斗。立即归还落点或释放搬运预订，抵达后只结算一次。快速隐藏时停用手动拾取，已起飞的矿块继续入车。`CartTiers` 按车斗位置记录矿级，手动与自动投递共用一套先入先出规则。用 `CompactStock` 和 `DenseStock` 核对密集库存的移车、缩放和前景补位，用 `RestartEmpty` 核对重开时余额不变、库存清空。
 
-[MineChunkGraphic](../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 分别绘制地面和空中两张网格。地面按 `GroundRevision` 更新，移车、切屏和调节倍率还会推进 `GroundLayoutRevision`，使原坐标失效。纯淡出帧只改顶点颜色，空中逐帧采样。每块矿保留自己的坐标、矿级和绘制顺序，点击和搬运预订仍由矿场逐块处理。
+制作人名单的庆祝会隐藏地面与空中散矿，暂停飞行、淡出和入车结算，关掉开关或离开名单后从原进度继续。
+
+[MineChunkGraphic](../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 分别绘制地面和空中两张网格。地面按 `GroundRevision` 更新，移车、切屏和调节倍率还会推进 `GroundLayoutRevision`，使原坐标失效。纯淡出帧只改顶点颜色，空中逐帧采样。十级矿块均按 `WorkerGear.OreTiers` 缓存切片，每块矿保留自己的坐标、矿级和绘制顺序，点击和搬运预订仍由矿场逐块处理。
 
 搬运与投掷归 [mine-haul](mine-haul.md)，网格绘制归 [mine-view](mine-view.md)，进度保存归 [mine-save](mine-save.md)。
 

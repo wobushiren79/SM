@@ -8,7 +8,7 @@ public sealed partial class MineHud
     #region 研究面板
     private const int NodeWidth = MineResearchPath.Width, NodeHeight = MineResearchPath.Height;
     internal static readonly string[] TalentIcons =
-        { "speed", "dig", "ore", "crew", "veins", "pick", "glove", "drop", "shield", "focus", "recovery", "coin", "miner" };
+        { "speed", "dig", "ore", "crew", "veins", "pick", "glove", "drop", "shield", "focus", "recovery", "coin", "miner", "hat", "body" };
     private readonly Dictionary<(Talent, int), ResearchNode> researchNodes = new();
     private readonly List<ResearchNode> pricedNodes = new(TalentIcons.Length);
     private ResearchNode previewed;
@@ -16,7 +16,8 @@ public sealed partial class MineHud
     private MineResearchMap researchMap;
     private MineResearchEffects researchEffects;
     private RectTransform graph, connections;
-    private Text popupTitle, popupRank, targetSlot, description, researchCost, researchLabel;
+    private Text overviewBalance;
+    private Text popupTitle, popupRank, oreProgress, targetSlot, description, researchCost, researchLabel;
     private Image popupIcon, researchCoin, researchPriceSlot;
 
     /// <summary>已揭示的节点复用图元，避免入账刷新时重复生成。</summary>
@@ -32,8 +33,7 @@ public sealed partial class MineHud
         public Color borderColor, wireColor;
         public float hintStart = float.NegativeInfinity;
         public bool wasVisible;
-        public Image border, face, icon, slot, coin;
-        public Text title, detail, rank;
+        public Image border, face, icon, rank;
         public MineResearchPress press;
     }
 
@@ -42,8 +42,11 @@ public sealed partial class MineHud
     {
         const int width = 696, height = 326;
         tree = Panel("Research", 724, 398, 1004);
-        Label(tree, 132, 7, 204, 21, 14, Gold, TextAnchor.MiddleCenter, game.Text(1105));
-        Label(tree, 132, 26, 204, 19, 13, Light, TextAnchor.MiddleCenter, game.Text(1035));
+        var hint = Label(tree, 132, 7, 204, 21, 14, Gold, TextAnchor.MiddleCenter, game.Text(1105));
+        var navigation = Label(tree, 132, 26, 204, 19, 13, Light, TextAnchor.MiddleCenter, game.Text(1035));
+        var balance = Inset(tree, 160, 11, 144, 30).rectTransform;
+        Icon(balance, "coin", 10, 7, 16);
+        overviewBalance = Label(balance, 32, 0, 100, 30, 16, Gold, TextAnchor.MiddleRight);
         Inset(tree, 10, 54, width + 8, height + 8);
         var area = Block(tree, 14, 58, width, height, Night);
         area.raycastTarget = true;
@@ -60,16 +63,34 @@ public sealed partial class MineHud
         overlay.pivot = Vector2.one * 0.5f;
         researchEffects = overlay.gameObject.AddComponent<MineResearchEffects>();
         researchEffects.raycastTarget = false;
-        var minus = ZoomButton(434, -1);
-        var plus = ZoomButton(528, 1);
-        Inset(tree, 468, 11, 58, 30);
-        var zoom = Label(tree, 468, 11, 58, 30, 15, Light, TextAnchor.MiddleCenter);
-        researchMap.Initialize(graph, researchEffects, zoom, minus, plus, BuildResearchPopup(area.rectTransform), ShowResearchPopup);
-        var center = ActionBar(tree, "Center", 570, 11, 94, 32, KeyStyle.Ivory, researchMap.Center);
+        var minus = ZoomButton(390, -1);
+        var plus = ZoomButton(484, 1);
+        Inset(tree, 424, 11, 58, 30);
+        var zoom = Label(tree, 424, 11, 58, 30, 15, Light, TextAnchor.MiddleCenter);
+        var center = ActionBar(tree, "Center", 528, 11, 94, 32, KeyStyle.Ivory, researchMap.Center);
         Label(center, 4, 1, 86, 28, 15, Ink, TextAnchor.MiddleCenter, game.Text(1074));
+        var overview = ActionBar(tree, "Overview", 630, 11, 34, 32, KeyStyle.Ivory, researchMap.ToggleOverview);
+        var fit = Place(overview, "Fit", 0, 0, 34, 32);
+        for (int x = 0; x < 2; ++x)
+        for (int y = 0; y < 2; ++y)
+        {
+            Block(fit, 8 + 11 * x, 6 + 15 * y, 7, 3, Ink);
+            Block(fit, 8 + 15 * x, 6 + 11 * y, 3, 7, Ink);
+        }
+        var back = Icon(overview, "back", 9, 7, 16);
+        researchMap.Initialize(graph, researchEffects, zoom, minus, plus, BuildResearchPopup(area.rectTransform),
+            ShowResearchPopup, full =>
+            {
+                fit.gameObject.SetActive(!full);
+                back.enabled = full;
+                hint.enabled = navigation.enabled = !full;
+                balance.gameObject.SetActive(full);
+                if (full) overviewBalance.text = Amount(game.Gold);
+                if (previewed != null) Preview(previewed);
+            });
     }
 
-    /// <summary>全树共用不拦截射线的浅色详情卡，顶部独立显示报价，下方保留两行说明和矿点、购买状态。</summary>
+    /// <summary>共用不拦截射线的详情卡，顶部为两位等级与九位报价留宽，下方保留两行说明和矿点、购买状态。</summary>
     private RectTransform BuildResearchPopup(RectTransform area)
     {
         var popup = Place(area, "ResearchPopup", 0, 0, 336, 104);
@@ -77,15 +98,16 @@ public sealed partial class MineHud
         popup.gameObject.SetActive(false);
         Sheet(popup);
         popupIcon = Icon(popup, TalentIcons[0], 12, 7, 32);
-        popupTitle = Label(popup, 52, 8, 130, 28, 17, Ink);
-        popupRank = Label(popup, 184, 8, 42, 28, 15, Muted);
-        researchPriceSlot = Inset(popup, 230, 8, 98, 28);
-        researchCoin = Icon(popup, "coin", 238, 14, 16);
-        researchCost = Label(popup, 256, 8, 64, 28, 16, Gold, TextAnchor.MiddleRight);
+        popupTitle = Label(popup, 50, 8, 110, 28, 17, Ink);
+        popupRank = Label(popup, 162, 8, 46, 28, 15, Muted, TextAnchor.MiddleCenter);
+        researchPriceSlot = Inset(popup, 212, 8, 116, 28);
+        researchCoin = Icon(popup, "coin", 218, 14, 16);
+        researchCost = Label(popup, 236, 8, 86, 28, 16, Gold, TextAnchor.MiddleRight);
         Block(popup, 14, 39, 308, 1, Rule);
-        description = Label(popup, 14, 40, 308, 36, 15, Ink);
-        targetSlot = Label(popup, 14, 76, 160, 20, 14, Muted);
-        researchLabel = Label(popup, 174, 76, 148, 20, 14, Pine, TextAnchor.MiddleRight);
+        description = Label(popup, 14, 40, 308, 36, 14, Ink);
+        oreProgress = Label(popup, 14, 76, 50, 20, 14, Pine);
+        targetSlot = Label(popup, 68, 76, 124, 20, 14, Muted);
+        researchLabel = Label(popup, 192, 76, 130, 20, 14, Pine, TextAnchor.MiddleRight);
         return popup;
     }
 
@@ -107,11 +129,13 @@ public sealed partial class MineHud
         public readonly Vector2[] points;
         private readonly Image[] segments;
         public readonly float length;
+        private readonly bool fromStart;
 
         /// <summary>沿前置到目标的方向创建连线并累计实际长度。</summary>
-        public ResearchWire(RectTransform path, Vector2[] points)
+        public ResearchWire(RectTransform path, Vector2[] points, bool fromStart)
         {
             this.points = points;
+            this.fromStart = fromStart;
             segments = new Image[points.Length - 1];
             for (int i = 0; i < segments.Length; i++)
             {
@@ -135,6 +159,8 @@ public sealed partial class MineHud
         /// <summary>按路径顺序展开新分支，静态刷新只改变颜色。</summary>
         public void Draw(Color tint, float progress = 1f)
         {
+            // 起点的多条连接共用横线，避免最后绘制的分支改变整条线的颜色。
+            if (fromStart) tint = new Color32(86, 184, 161, 255);
             for (int i = 0; i < segments.Length; ++i)
             {
                 var line = segments[i];
@@ -164,15 +190,20 @@ public sealed partial class MineHud
     {
         if (from == 0) return null;
         var points = MineResearchPath.Build(game.ResearchNode(from).point, point, game.researchCenters);
-        return points.Length < 2 ? null : new ResearchWire(path, points);
+        return points.Length < 2 ? null : new ResearchWire(path, points, from == game.ResearchStart.Id);
     }
 
-    /// <summary>装备研究直接展示该级商品，卡片与弹窗读取同一张模型缩略图。</summary>
-    private Sprite ResearchIcon(Talent talent, int level) => talent is Talent.Pick or Talent.Glove
-        ? pixels.ToolIcon(talent == Talent.Glove, level)
-        : pixels.Icon(TalentIcons[(int)talent]);
+    /// <summary>编辑器、圆标和详情共用矿块、工具、套装帽子或首款身体图标，其他研究使用分支图标。</summary>
+    internal static Sprite ResearchIcon(MinePixels pixels, Talent talent, int level) => talent switch
+    {
+        Talent.Ore => pixels.Chunk(level),
+        Talent.Pick or Talent.Glove => pixels.ToolIcon(talent == Talent.Glove, level),
+        Talent.Outfit => pixels.HatIcon(false, level),
+        Talent.Body => pixels.BodyIcon(false, 1),
+        _ => pixels.Icon(TalentIcons[(int)talent])
+    };
 
-    /// <summary>搪瓷卡片的深色槽显示价格或进度。根节点判定同卡点击，交互只弹动图标，保留外框解锁动画。</summary>
+    /// <summary>圆标只保留图标和等级签。固定命中层接收按压，交互只弹动图标，解锁时外框整体回弹。</summary>
     private ResearchNode CreateNode(Talent talent, int level)
     {
         var layout = game.ResearchNode(MineGame.StepId(talent, level));
@@ -182,17 +213,37 @@ public sealed partial class MineHud
         var border = Block(graph, 0, 0, NodeWidth, NodeHeight, Steel);
         border.rectTransform.pivot = Vector2.one * 0.5f;
         border.rectTransform.anchoredPosition = point;
-        var card = ActionBar(border.rectTransform, $"{talent}_{level}", 2, 2, NodeWidth - 4, NodeHeight - 4, KeyStyle.Ivory,
-            () => Research(talent, level), out var control, false);
-        var press = control.gameObject.AddComponent<MineResearchPress>();
+        border.sprite = researchEffects.Disc;
+        bool showRank = game.MaxLevel(talent) > MineGame.UnlockLevel;
+        var hit = Place(border.rectTransform, $"{talent}_{level}", 0, 0, NodeWidth, NodeHeight + MineResearchPath.RankOverhang);
+        var target = Paint(hit, Color.clear);
+        target.raycastTarget = true;
+        target.raycastPadding = new Vector4(0, 0, -2, -1);
+        var face = Paint(Place(hit, "Face", 3, 3, NodeWidth - 6, NodeHeight - 6), Color.white);
+        face.sprite = researchEffects.Disc;
+        var control = hit.gameObject.AddComponent<MineHudButton>();
+        Bind(control, face, () => Research(talent, level), false);
+        var press = hit.gameObject.AddComponent<MineResearchPress>();
         press.map = researchMap;
         press.key = (talent, level);
-        var icon = Paint(Place(card, TalentIcons[(int)talent], 8, 9, 32, 32), Color.white);
-        icon.sprite = ResearchIcon(talent, level);
+        press.hasRank = showRank;
+        var icon = Paint(Place(face.rectTransform, TalentIcons[(int)talent], 8, showRank ? 6 : 8, 32, 32), Color.white);
+        icon.sprite = ResearchIcon(pixels, talent, level);
         control.UseIcon(icon.rectTransform);
-        var title = Label(card, 46, 3, 86, 22, 15, Ink, TextAnchor.MiddleLeft, TalentName(talent));
-        bool showRank = game.MaxLevel(talent) > MineGame.UnlockLevel;
-        var slot = Inset(card, 66, 25, 88, 22);
+        Image rank = null;
+        if (showRank)
+        {
+            const int w = MineResearchPath.RankWidth, h = MineResearchPath.RankHeight;
+            const int x = (NodeWidth - w) / 2, y = NodeHeight + MineResearchPath.RankOverhang - h;
+            var rim = Block(hit, x - 2, y - 2, w + 4, h + 4, Night);
+            rim.sprite = researchEffects.Pill;
+            rim.rectTransform.pivot = new Vector2(0.5f, 0);
+            rim.rectTransform.anchoredPosition = new Vector2(NodeWidth / 2f, -y - h - 2);
+            rank = Block(rim.rectTransform, 2, 2, w, h, Color.white);
+            rank.sprite = researchEffects.Pill;
+            var label = Label(rank.rectTransform, 0, -2, w, h + 4, 14, Night, TextAnchor.MiddleCenter, level.ToString());
+            label.fontStyle = FontStyle.Bold;
+        }
         researchMap.Include(point, border.rectTransform);
         return new ResearchNode
         {
@@ -205,22 +256,18 @@ public sealed partial class MineHud
             branchWire = Connect(branch, layout.parentId, point),
             group = border.gameObject.AddComponent<CanvasGroup>(),
             border = border,
-            face = (Image)control.targetGraphic,
-            slot = slot,
+            face = face,
             icon = icon,
-            title = title,
-            rank = Label(card, 44, 25, 20, 22, 15, Ink, TextAnchor.MiddleCenter,
-                showRank ? level.ToString() : ""),
-            coin = Icon(card, "coin", 71, 28, 16),
-            detail = Label(card, 74, 25, 72, 22, 14, Gold, TextAnchor.MiddleRight)
+            rank = rank
         };
     }
     #endregion
 
     #region 研究状态和购买
-    /// <summary>按需创建可见等级，数字紧靠金币右对齐，进度或状态单独居中。隐藏前置暂不绘制连线。</summary>
+    /// <summary>按需创建可见等级，按进度切换圆标状态。隐藏前置暂不绘制连线。</summary>
     private void RefreshTree()
     {
+        if (researchMap.Overview) overviewBalance.text = Amount(game.Gold);
         pricedNodes.Clear();
         researchEffects.BeginTree(game);
         for (int i = 0; i < TalentIcons.Length; i++)
@@ -253,32 +300,19 @@ public sealed partial class MineHud
                 long cost = node.cost = current ? game.Cost(talent) : 0;
                 if (!done && cost > 0) pricedNodes.Add(node);
                 node.press.canBuy = !done && cost > 0 && cost <= game.Gold;
-                if (node != arriving) FillNode(node);
+                if (node != arriving) StyleNode(node);
                 researchEffects.Include(node);
             }
         }
         researchEffects.transform.SetAsLastSibling();
-        if (previewed != null) Preview(previewed);
+        researchMap.RefreshOverview();
+        if (previewed != null) ShowResearchPopup(previewed.press);
     }
 
-    /// <summary>切换价格、进度或状态。成交资格即时更新，卡片上的文字与颜色等流光到达再一起变化。</summary>
-    private void FillNode(ResearchNode node)
-    {
-        bool ore = node.talent == Talent.Ore;
-        bool redundant = !node.done && game.Redundant(node.talent);
-        node.coin.enabled = !ore && !node.done && !redundant;
-        var detail = node.detail.rectTransform;
-        float left = node.coin.enabled ? 89 : 74;
-        if (detail.offsetMin.x != left) detail.offsetMin = new Vector2(left, detail.offsetMin.y);
-        node.detail.alignment = node.coin.enabled ? TextAnchor.MiddleRight : TextAnchor.MiddleCenter;
-        node.detail.text = ore ? $"{game.OreCountAtLeast(node.level)} / {game.OreSlots}" :
-            redundant ? game.Text(1081) : node.done ? game.Text(1073) : Amount(node.cost);
-        StyleNode(node);
-    }
-
-    /// <summary>仅在报价门槛两侧切换时换肤。新够钱的卡片错峰亮一次，不改变按下时的资格。</summary>
+    /// <summary>仅在报价门槛两侧切换时换肤。新够钱的圆标错峰亮一次，不改变按下时的资格。</summary>
     private void RefreshResearchPrices()
     {
+        if (researchMap.Overview) overviewBalance.text = Amount(game.Gold);
         int hints = 0;
         foreach (var node in pricedNodes)
         {
@@ -293,32 +327,44 @@ public sealed partial class MineHud
         }
     }
 
-    /// <summary>已研究用薄荷绿，可买用金边，缺钱或暂不可买的节点整体置灰，报价和矿点进度仍可读。</summary>
+    /// <summary>已研究用薄荷绿，可买用金边，缺钱或暂不可买的节点用灰蓝边框和灰度图标。</summary>
     private void StyleNode(ResearchNode node)
     {
         bool ready = node.press.canBuy, dim = !node.done && !ready;
-        node.borderColor = node.done ? new Color32(59, 216, 148, 255) : ready ? MineResearchEffects.Amber : Steel;
-        node.wireColor = node.done ? new Color32(81, 203, 155, 255) :
-            ready ? new Color32(75, 124, 125, 255) : new Color32(86, 89, 110, 255);
-        node.face.color = node.done ? new Color32(205, 255, 245, 255) :
-            dim ? new Color32(160, 169, 196, 255) : Color.white;
-        node.slot.color = node.done ? new Color32(125, 255, 180, 255) : Color.white;
-        node.title.color = node.rank.color = node.done ? new Color32(17, 70, 54, 255) : Ink;
-        node.detail.color = node.done ? Mint : ready ? Gold : node.cost > 0 ? new Color32(255, 172, 169, 255) : Light;
+        node.press.hasMark = !node.done;
+        node.borderColor = node.done ? MineResearchEffects.Completed : ready ? MineResearchEffects.Amber :
+            new Color32(120, 146, 169, 255);
+        node.wireColor = node.done ? new Color32(86, 184, 161, 255) :
+            ready ? new Color32(214, 162, 79, 255) : new Color32(81, 104, 128, 255);
+        node.face.color = node.done ? new Color32(27, 84, 84, 255) :
+            dim ? new Color32(45, 63, 87, 255) : new Color32(83, 61, 49, 255);
+        if (node.rank) node.rank.color = node.borderColor;
         node.icon.overrideSprite = dim ? researchEffects.Gray(node.icon.sprite) : null;
-        node.coin.overrideSprite = dim && node.coin.enabled ? researchEffects.Gray(node.coin.sprite) : null;
         if (revealed.Contains(node)) return;
         if (node != purchased) node.border.color = node.borderColor;
         node.wire?.Draw(node.wireColor);
         node.branchWire?.Draw(node.wireColor);
     }
 
-    /// <summary>悬停单独绘制四角，不覆盖购买资格和完成状态。</summary>
+    /// <summary>按可见前置回溯同项和跨项路径，合流处只高亮一次。</summary>
     private void ShowResearchPopup(MineResearchPress card)
     {
         previewed = card == null ? null : researchNodes[card.key];
         researchEffects.Hover(previewed);
-        if (previewed != null) Preview(previewed);
+        if (previewed == null) return;
+        Trace(MineGame.StepId(previewed.talent, previewed.level));
+        Preview(previewed);
+
+        /// <summary>旧档可能已完成某节点而未购买新前置，只沿已显示的圆标继续。</summary>
+        void Trace(int id)
+        {
+            if (id == 0) return;
+            var layout = game.ResearchNode(id);
+            if (!researchNodes.TryGetValue((layout.talent, layout.level), out var ancestor) ||
+                !ancestor.border.gameObject.activeSelf || !researchEffects.Trace(ancestor)) return;
+            Trace(layout.Previous);
+            Trace(layout.parentId);
+        }
     }
 
     /// <summary>预览悬停等级的变化、单次价格及下一处矿点。成交后仍展示当前等级，无报价时收起整个价格槽。</summary>
@@ -328,10 +374,11 @@ public sealed partial class MineHud
         int level = node.level;
         bool current = level == game.NextLevel(talent);
         bool redundant = current && game.Redundant(talent);
-        popupIcon.sprite = ResearchIcon(talent, level);
+        popupIcon.sprite = ResearchIcon(pixels, talent, level);
         popupTitle.text = TalentName(talent);
         int limit = game.MaxLevel(talent);
         popupRank.text = limit > MineGame.UnlockLevel ? $"{level} / {limit}" : "";
+        oreProgress.text = talent == Talent.Ore ? $"{game.OreCountAtLeast(level)} / {game.OreSlots}" : "";
         if (current && talent == Talent.Ore)
         {
             tokens.Clear();
@@ -359,9 +406,9 @@ public sealed partial class MineHud
     {
         bool shortfall = node.cost > game.Gold;
         researchCost.color = shortfall ? Peach : Gold;
-        researchLabel.text = redundant ? game.Text(1081) : node.done ? game.Text(1073) :
+        researchLabel.text = researchMap.Overview ? game.Text(1074) : redundant ? game.Text(1081) : node.done ? game.Text(1073) :
             node.cost > 0 ? game.Text(shortfall ? 1015 : 1106) : "";
-        researchLabel.color = shortfall ? Coral : Pine;
+        researchLabel.color = shortfall && !researchMap.Overview ? Coral : Pine;
     }
 
     /// <summary>一次有效单击直接购买对应节点，逐点矿级每次只升级一处。</summary>
@@ -390,7 +437,7 @@ public sealed partial class MineHud
             min = Vector2.Min(min, point);
             max = Vector2.Max(max, point);
         }
-        Vector2 padding = new Vector2(NodeWidth / 2, NodeHeight / 2);
+        Vector2 padding = Vector2.one * MineResearchPath.Margin;
         Vector2 focus = revealed.Count > 0 ? revealed[0].border.rectTransform.anchoredPosition : min;
         float distance = Mathf.Max(purchased.wire?.length ?? 0f,
             purchased.branch && purchased.branch.gameObject.activeSelf ? purchased.branchWire?.length ?? 0f : 0f);
@@ -404,6 +451,8 @@ public sealed partial class MineHud
     {
         Talent.Shop => 1108,
         Talent.Skin => 1130,
+        Talent.Outfit => 1179,
+        Talent.Body => 1198,
         < Talent.Stun => 1017 + (int)talent,
         _ => 1075 + (int)talent - (int)Talent.Stun
     };
@@ -411,14 +460,21 @@ public sealed partial class MineHud
     /// <summary>根据研究枚举读取对应的本地化标题。</summary>
     private string TalentName(Talent talent) => game.Text(TalentNameId(talent));
 
-    /// <summary>装备研究预览将上架的单件属性，其他成长项比较前后两级效果。</summary>
+    /// <summary>身体预览上架数量，套装预览帽服名称，工具预览单件属性，其他成长项比较前后两级效果。</summary>
     private string EffectText(Talent talent, int level)
     {
         if (talent == Talent.Shop) return game.Text(1109);
         if (talent == Talent.Skin) return game.Text(1131);
-        int before = game.Value(talent, level - 1);
+        if (talent == Talent.Body) return WithValue(1199, MineGame.BodyCount);
         int after = game.Value(talent, level);
         tokens.Clear();
+        if (talent == Talent.Outfit)
+        {
+            tokens[TextReplaceEnum.Name] = StyleName(GearSlot.Hat, after);
+            tokens[TextReplaceEnum.Value] = StyleName(GearSlot.Suit, after);
+            return TextHandler.Instance.GetTextReplace(game.Text(1180), tokens);
+        }
+        int before = game.Value(talent, level - 1);
         if (talent >= Talent.Stun)
         {
             bool percent = talent == Talent.RestChance;
@@ -444,13 +500,13 @@ public sealed partial class MineHud
     private readonly List<ResearchNode> revealed = new(5);
     private float travel;
 
-    /// <summary>先沿前置线路送入流光，再让成交卡回弹、盖章，向外展开新的分支。</summary>
+    /// <summary>先沿前置线路送入流光，再让成交圆标回弹、亮起，向上展开新的分支。</summary>
     private void DrawUnlock(float progress)
     {
         float age = progress * (travel + MineResearchEffects.Celebration) - travel;
         if (arriving != null && age >= 0f)
         {
-            FillNode(arriving);
+            StyleNode(arriving);
             arriving = null;
         }
         float pulse = age < 0f ? 0f : age < 0.09f ? Mathf.SmoothStep(-0.02f, 0.055f, age / 0.09f) :

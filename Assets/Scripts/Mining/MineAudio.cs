@@ -1,21 +1,33 @@
 using UnityEngine;
 
-/// <summary>复用场景监听器和框架音效通道，缓存短促的像素音效。</summary>
+/// <summary>复用场景监听器与框架音频缓存，合成短音效，按需载入本地音乐。</summary>
 public partial class AudioManager
 {
     #region 合成音效
     private const int MineRate = 24000;
     private const int SamplesPerMs = MineRate / 1000;
 
-    /// <summary>注册本地合成的音频，命中框架缓存后不需要加载外部文件。</summary>
+    /// <summary>只为音效枚举合成短音，音乐在首次开启庆祝时加载。</summary>
     public void PrepareMine(AudioListener listener)
     {
         _audioListener = listener;
         foreach (AudioEnum sound in System.Enum.GetValues(typeof(AudioEnum)))
         {
+            if (AudioInfoCfg.GetItemData((long)sound)?.audio_type != (int)AuidoTypeEnum.Sound) continue;
             string key = $"{PathSound}/{sound}";
             if (!dicSoundData.ContainsKey(key)) dicSoundData[key] = Synthesize(sound);
         }
+    }
+
+    /// <summary>按框架音乐键缓存随游戏打包的片段，让循环与停止都在开关当帧生效。</summary>
+    internal bool PrepareMineMusic(string name)
+    {
+        string key = $"{PathMusic}/{name}";
+        if (dicMusicData.TryGetValue(key, out var cached) && cached) return true;
+        var clip = LoadResourcesUtil.SyncLoadData<AudioClip>(name);
+        if (!clip) return false;
+        dicMusicData[key] = clip;
+        return true;
     }
 
     /// <summary>一件事对应一段单声道采样，硬币碰撞与碎片弹落均在段内错开，保留框架限频。</summary>
@@ -150,6 +162,7 @@ public partial class AudioHandler
 {
     #region 矿场声音
     private bool mineSilent;
+    private float musicScale = 1f;
 
     /// <summary>静音或零音量时跳过播放调度，有声时沿用框架的逐音效限频和配置倍率。</summary>
     public void PlaySound(AudioEnum sound)
@@ -158,13 +171,26 @@ public partial class AudioHandler
         PlaySound((long)sound, Vector3.zero, 1f, manager.audioSourceForSound);
     }
 
-    /// <summary>同时更新播放开关与正在发声的矿场通道，静音时保留调节值。</summary>
+    /// <summary>循环本局庆祝曲，复用框架音乐通道和档内音量。静音时由场景时钟单独驱动舞步。</summary>
+    internal AudioSource PlayMineMusic(AudioEnum music)
+    {
+        if (mineSilent) return null;
+        var info = AudioInfoCfg.GetItemData((long)music);
+        if (info?.audio_type != (int)AuidoTypeEnum.Music || !manager.PrepareMineMusic(info.name_res)) return null;
+        musicScale = info.volume_scale > 0f ? info.volume_scale : 1f;
+        PlayMusicForLoop((long)music, manager.audioSourceForSound.volume * musicScale);
+        return manager.audioSourceForMusic;
+    }
+
+    /// <summary>同时更新播放开关与音效、音乐通道，静音时保留调节值。</summary>
     public void SetMineVolume(float volume, bool muted)
     {
         mineSilent = muted || volume <= 0f;
         var source = manager.audioSourceForSound;
         source.volume = volume;
         source.mute = muted;
+        manager.audioSourceForMusic.volume = volume * musicScale;
+        manager.audioSourceForMusic.mute = muted;
     }
     #endregion
 }

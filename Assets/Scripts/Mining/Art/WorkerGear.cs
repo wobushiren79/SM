@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>工人的职业帽、商店外观和手持道具。由顶点色选择色材，保留 Worker 的棚拍光与墨线。</summary>
-internal static class WorkerGear
+internal static partial class WorkerGear
 {
     #region 模型缓存
     internal enum Kind { Pick, Glove, Ore, Rope }
@@ -11,7 +11,8 @@ internal static class WorkerGear
     private const int Metal = 0, Leather = 1, Trim = 2;
     private const int Crown = 0, Band = 1, Badge = 2;
     private const float OutlineWidth = 0.013f;
-    internal const int ToolTiers = 5;
+    internal const int OreTiers = 10;
+    internal const int ToolTiers = OreTiers;
     internal const int IconSize = 64;
     private static readonly Mesh[,] Models = new Mesh[(int)Kind.Rope + 1, ToolTiers];
     private static readonly Material[][] Palettes = new Material[ToolTiers][];
@@ -19,8 +20,16 @@ internal static class WorkerGear
     private static readonly Color32 TrimColor = new(255, 217, 115, 255);
     private static readonly Color32[] Colors = new Color32[ToolTiers]
     {
-        new(132, 155, 185, 255), new(242, 126, 65, 255), new(255, 196, 44, 255),
-        new(41, 222, 155, 255), new(184, 105, 255, 255)
+        new(132, 155, 185, 255), // 煤矿
+        new(242, 126, 65, 255),  // 铜矿
+        new(224, 227, 234, 255), // 银矿
+        new(255, 196, 44, 255),  // 金矿
+        new(176, 243, 255, 255), // 钻石矿
+        new(255, 143, 9, 255),   // 琥珀
+        new(41, 222, 155, 255),  // 翡翠
+        new(255, 48, 84, 255),   // 宝石
+        new(184, 105, 255, 255), // 紫金，金色饰件沿用 TrimColor
+        new(72, 63, 184, 255)    // 星辉
     };
 
     private static int users;
@@ -62,7 +71,7 @@ internal static class WorkerGear
         return color;
     }
 
-    /// <summary>每个工具等级和帽型各用一份共享材质，由三个顶点色通道选取对应的颜色与光泽。</summary>
+    /// <summary>每个工具等级和外观款式各用一份共享材质，三个顶点色通道选择颜色与光泽。</summary>
     private static Material[] Palette(Shader shader, Color ink, Color metal, Color leather, Color trim)
     {
         Material material = new(shader)
@@ -92,18 +101,11 @@ internal static class WorkerGear
     internal static void Release()
     {
         if (--users != 0) return;
-        foreach (var hat in Hats)
-        {
-            if (hat.Materials == null) continue;
-            foreach (var material in hat.Materials) Dispose(material);
-            Dispose(hat.Model);
-            hat.Materials = null;
-            hat.Model = null;
-            hat.Surface = null;
-        }
+        foreach (var hat in Hats) hat.Release();
+        foreach (var suit in Suits) suit.Release();
         if (!singleSlot)
         {
-            // 三槽回退时工具辅色由五档共用。
+            // 三槽回退时工具辅色由全部档位共用。
             Dispose(Palettes[0][Leather]);
             Dispose(Palettes[0][Trim]);
         }
@@ -194,7 +196,7 @@ internal static class WorkerGear
 
     #region 帽型与配色
     /// <summary>以同一套轮廓、分色与光泽生成佩戴模型和货架投影，仅实际穿戴后缓存场景资源。</summary>
-    private sealed class Hat
+    private sealed class Wearable
     {
         internal readonly string Name;
         internal readonly Color32 Main, Accent, Detail;
@@ -204,8 +206,8 @@ internal static class WorkerGear
         internal Material[] Materials;
         internal Vector3[] Surface;
 
-        /// <summary>三种颜色依次对应帽身、辅色、饰件，默认采用布料光泽。</summary>
-        internal Hat(string name, int main, int accent, int detail, System.Action<Builder> build, float sheen = 0.015f)
+        /// <summary>三种颜色依次对应主体、辅色、饰件，默认采用布料光泽。</summary>
+        internal Wearable(string name, int main, int accent, int detail, System.Action<Builder> build, float sheen = 0.015f)
         {
             Name = name;
             Main = Rgb(main);
@@ -217,10 +219,44 @@ internal static class WorkerGear
 
         /// <summary>从十六进制 RGB 取不透明颜色。</summary>
         private static Color32 Rgb(int value) => new((byte)(value >> 16), (byte)(value >> 8), (byte)value, 255);
+
+        /// <summary>首次穿戴时缓存网格和材质。帽子保留接地点，服装沿用工人骨架。</summary>
+        internal void Prepare(SkinnedMeshRenderer body = null)
+        {
+            if (Model) return;
+            var builder = new Builder();
+            Build(builder);
+            if (!body) Surface = builder.SurfacePoints();
+            Model = builder.Finish(Name, body);
+            var template = Palettes[0][Metal];
+            Materials = singleSlot
+                ? Palette(template.shader, template.GetColor("_InkColor"), Paint(Main, Sheen),
+                    Paint(Accent, 0.025f), Paint(Detail, 0.09f))
+                : new[] { Tint(template, Main, Sheen), Tint(template, Accent, 0.025f), Tint(template, Detail, 0.09f) };
+        }
+
+        /// <summary>用同一份表层几何与配色绘制预览，无需创建材质或绑定骨架。</summary>
+        internal Color32[] Pixels(Quaternion view)
+        {
+            var builder = new Builder(preview: true);
+            Build(builder);
+            return builder.DrawIcon(view, Main, Accent, Detail);
+        }
+
+        /// <summary>最后一名工人离场时释放本款外观的临时资源。</summary>
+        internal void Release()
+        {
+            if (Materials == null) return;
+            foreach (var material in Materials) Dispose(material);
+            Dispose(Model);
+            Materials = null;
+            Model = null;
+            Surface = null;
+        }
     }
 
     // 前两项为默认职业帽，其余按外观编号排列，两职共享。
-    private static readonly Hat[] Hats = new Hat[MineGame.HatCount + 2]
+    private static readonly Wearable[] Hats = new Wearable[MineGame.HatCount + 2]
     {
         new("Helmet", 0xFFC42C, 0x1C2D4A, 0xFFFBCC, b => b.Helmet(), 0.08f),
         new("Cap", 0x23ADC9, 0x1C2D4A, 0xFFFBCC, b => b.Cap()),
@@ -233,7 +269,14 @@ internal static class WorkerGear
         new("CloudLamb", 0xFFF0E5, 0xD38354, 0x542D46, b => b.Lamb()),
         new("StarWitch", 0x7447D2, 0x312559, 0xFFDB50, b => b.Witch()),
         new("RubyWings", 0xD71B4D, 0xFFF6D9, 0xFFBE33, b => b.Wings(), 0.075f),
-        new("HoneyCrown", 0xFFB425, 0x97295C, 0x4CFAEB, b => b.Royal(), 0.09f)
+        new("HoneyCrown", 0xFFB425, 0x97295C, 0x4CFAEB, b => b.Royal(), 0.09f),
+        new("ToffeePup", 0xEB923E, 0xFFF2D5, 0x63302B, b => b.ToffeePup()),
+        new("BambooPanda", 0xFFF8E8, 0x49CE75, 0x292938, b => b.BambooPanda()),
+        new("RedPanda", 0xE56A32, 0xFFE9C5, 0x492A30, b => b.RedPanda()),
+        new("Penguin", 0x202F50, 0xFFFDF0, 0xFFAC32, b => b.Penguin()),
+        new("Seal", 0xE5F4FC, 0x258CE9, 0x536882, b => b.Seal()),
+        new("WebMask", 0xF33D33, 0x211D24, 0xFFFEFF, b => b.WebMask(), 0.004f),
+        new("NightCowl", 0x27262C, 0xFFFEFF, 0xFFDBAD, b => b.NightCowl(), 0.003f)
     };
 
     /// <summary>外观从 1 起算，未选或无效时回到对应的职业帽。</summary>
@@ -244,18 +287,7 @@ internal static class WorkerGear
     internal static Transform EquipHat(Transform parent, Transform item, int index)
     {
         var hat = Hats[index];
-        if (!hat.Model)
-        {
-            var builder = new Builder();
-            hat.Build(builder);
-            hat.Surface = builder.SurfacePoints();
-            hat.Model = builder.Finish(hat.Name);
-            var template = Palettes[0][Metal];
-            hat.Materials = singleSlot
-                ? Palette(template.shader, template.GetColor("_InkColor"), Paint(hat.Main, hat.Sheen),
-                    Paint(hat.Accent, 0.025f), Paint(hat.Detail, 0.09f))
-                : new[] { Tint(template, hat.Main, hat.Sheen), Tint(template, hat.Accent, 0.025f), Tint(template, hat.Detail, 0.09f) };
-        }
+        hat.Prepare();
         return Attach(parent, item, hat.Name, hat.Model, hat.Materials);
     }
 
@@ -272,17 +304,11 @@ internal static class WorkerGear
     }
 
     /// <summary>从正面略偏侧上方展示帽子，既能看清表情和纹样，也能看出帽檐的厚度。</summary>
-    internal static Color32[] HatPixels(int index)
-    {
-        var hat = Hats[index];
-        var builder = new Builder(preview: true);
-        hat.Build(builder);
-        return builder.DrawIcon(Quaternion.Euler(-8, 166, 0), hat.Main, hat.Accent, hat.Detail);
-    }
+    internal static Color32[] HatPixels(int index) => Hats[index].Pixels(Quaternion.Euler(-8, 166, 0));
     #endregion
 
     /// <summary>以不同截面的切角环构造连续曲面，每个道具合并为一个网格。</summary>
-    private sealed class Builder
+    private sealed partial class Builder
     {
         #region 装备造型
         /// <summary>以 Head 为原点的矿工安全帽，带弧形帽脊、深色灯带和朝向负 Z 的头灯。</summary>
@@ -316,7 +342,7 @@ internal static class WorkerGear
                 new(0, -0.029f, 0.112f), new(0, 0.032f, 0.107f));
         }
 
-        /// <summary>木柄钢镐、铜锄镐、金月镐、翡翠分叉镐和紫晶冠镐。镐喙向局部正 X。</summary>
+        /// <summary>按矿种打造十档矿镐。镐喙向局部正 X，五至十级共用同一个落镐点。</summary>
         internal void Pick(int tier)
         {
             Rod(Leather, 0, -0.205f, 0.72f, 0.052f);
@@ -355,12 +381,53 @@ internal static class WorkerGear
                     Loft(Metal, eye, 0, 1, new(0, 0, 0.14f), new(0, 0.13f, 0.105f), new(0, 0.32f, 0.009f));
                     Rod(Trim, 0, 0.46f, 0.59f, 0.106f);
                     break;
+                case 6: // 琥珀斧镐
+                    Loft(Metal, eye, -90, 0.62f, new(0.02f, -0.425f, 0.222f), new(0, -0.32f, 0.192f),
+                        new(0, -0.17f, 0.082f), new(0, 0, 0.132f), new(-0.046f, 0.26f, 0.09f),
+                        new(0.164f, 0.475f, 0.012f));
+                    Rod(Trim, 0, 0.52f, 0.81f, 0.112f);
+                    break;
+                case 7: // 翡翠三叉镐
+                    Loft(Metal, eye, -90, 0.94f, new(0, -0.44f, 0.012f), new(0, -0.24f, 0.1f),
+                        new(0, 0, 0.128f), new(0.026f, 0.31f, 0.092f), new(0.164f, 0.475f, 0.012f));
+                    for (int s = -1; s <= 1; s += 2)
+                        Loft(Metal, eye, 90 + s * 35, 0.85f, new(0, 0, 0.065f),
+                            new(0, 0.22f, 0.08f), new(-s * 0.07f, 0.42f, 0.01f));
+                    Rod(Trim, 0, 0.43f, 0.51f, 0.095f);
+                    break;
+                case 8: // 宝石锤镐
+                    Loft(Metal, eye, -90, 0.93f, new(0, -0.43f, 0.118f), new(0, -0.38f, 0.177f),
+                        new(0, -0.15f, 0.177f), new(0, -0.11f, 0.112f), new(0, 0.22f, 0.121f),
+                        new(0.164f, 0.475f, 0.012f));
+                    Loft(Trim, eye, -90, 0.94f, new(0, -0.33f, 0.187f), new(0, -0.26f, 0.187f));
+                    Rod(Trim, 0, 0.49f, 0.82f, 0.132f);
+                    break;
+                case 9: // 紫金翼镐
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        Loft(Metal, eye, -90 * s, 0.75f, new(0, 0, 0.096f), new(-s * 0.07f, 0.32f, 0.126f),
+                            new(s * 0.164f, 0.475f, 0.012f));
+                        Loft(Metal, eye, -42 * s, 0.77f, new(0, 0, 0.102f), new(0, 0.18f, 0.089f),
+                            new(0, 0.362f, 0.01f));
+                    }
+                    Loft(Trim, eye, 0, 0.96f, new(0, -0.21f, 0.062f), new(0, 0, 0.142f),
+                        new(0, 0.187f, 0.012f));
+                    break;
+                case 10: // 星辉镐
+                    Loft(Metal, eye, -90, 0.83f, new(-0.184f, -0.46f, 0.01f), new(0.026f, -0.29f, 0.119f),
+                        new(0, 0, 0.168f), new(-0.026f, 0.29f, 0.119f), new(0.164f, 0.475f, 0.012f));
+                    Loft(Metal, Vector3.zero, 0, 1, new(0, 0.31f, 0.086f), new(0, 0.52f, 0.076f));
+                    Rod(Trim, 0, 0.3f, 0.37f, 0.102f);
+                    // 两面的星形扣覆盖镐眼，代替普通铆钉。
+                    for (int side = -1; side <= 1; side += 2)
+                        Star(eye + Vector3.forward * (side * 0.137f), 0.275f, 0.052f);
+                    return;
             }
             // 贯穿镐头的铆钉。
             Rod(Trim, 0, 0.62f, 0.70f, 0.055f, 2.75f);
         }
 
-        /// <summary>皮手套、翻边铜手套、金属护指、宝石护腕与水晶重甲手套。</summary>
+        /// <summary>十档手套沿用手掌与拇指握点，以护腕、护指和晶饰区分档位。</summary>
         internal void Glove(int tier)
         {
             Loft(tier <= 2 ? Leather : Metal, Vector3.zero, 0, 1,
@@ -370,7 +437,8 @@ internal static class WorkerGear
             for (int i = -1; i <= 1; ++i)
                 Rod(tier >= 3 ? Trim : Leather, i * 0.086f, 0.051f, i == 0 ? 0.157f : 0.14f, 0.057f, 1.74f);
 
-            Rod(Metal, 0, -0.147f, -0.08f, 0.146f);
+            // 六至十级护腕直接包住手掌根部。
+            if (tier <= 5) Rod(Metal, 0, -0.147f, -0.08f, 0.146f);
             switch (tier)
             {
                 case 1:
@@ -395,7 +463,48 @@ internal static class WorkerGear
                         Loft(Metal, new Vector3(0.122f, -0.085f, 0.091f * i), -145 + 9 * i, 0.72f,
                             new(0, 0, 0.088f), new(0, 0.087f, 0.079f), new(0, 0.21f, 0.011f));
                     break;
+                case 6: // 琥珀双箍
+                    Rod(Metal, 0, -0.236f, -0.067f, 0.173f);
+                    Loft(Trim, Vector3.zero, 0, 1, new(0, -0.234f, 0.19f), new(0, -0.192f, 0.19f));
+                    Loft(Trim, Vector3.zero, 0, 1, new(0, -0.108f, 0.19f), new(0, -0.061f, 0.19f));
+                    for (int i = -1; i <= 1; ++i)
+                        Puff(Metal, new(0.092f * i, 0.075f, 0.095f), 0.044f, 0.052f, 0.041f);
+                    break;
+                case 7: // 翡翠鳍甲
+                    Rod(Trim, 0, -0.2f, -0.083f, 0.159f);
+                    for (int s = -1; s <= 1; s += 2)
+                        Loft(Metal, new Vector3(s * 0.124f, -0.047f, 0), -s * 151, 1.28f,
+                            new(0, -0.039f, 0.052f), new(0, 0.116f, 0.096f), new(s * 0.046f, 0.245f, 0.01f));
+                    break;
+                case 8: // 宝石重腕
+                    Loft(Metal, Vector3.zero, 0, 1, new(0, -0.253f, 0.144f), new(0, -0.216f, 0.196f),
+                        new(0, -0.11f, 0.196f), new(0, -0.056f, 0.15f));
+                    Rod(Trim, 0, -0.188f, -0.143f, 0.204f);
+                    Puff(Leather, new(0.127f, -0.15f, 0.128f), 0.095f, 0.09f, 0.084f);
+                    Puff(Metal, new(0.161f, -0.15f, 0.163f), 0.064f, 0.064f, 0.06f);
+                    break;
+                case 9: // 紫金棱甲
+                    Rod(Trim, 0, -0.205f, -0.066f, 0.174f);
+                    for (int i = -1; i <= 1; ++i)
+                        Loft(Metal, new Vector3(i * 0.095f, -0.044f, 0.117f), 180 + i * 23, 0.84f,
+                            new(0, -0.052f, 0.008f), new(0, 0.079f, 0.09f), new(0, i == 0 ? 0.259f : 0.21f, 0.009f));
+                    break;
+                case 10: // 星辉护臂
+                    Loft(Metal, Vector3.zero, 0, 1, new(0, -0.25f, 0.208f), new(0, -0.19f, 0.176f),
+                        new(0, -0.056f, 0.151f));
+                    Rod(Trim, 0, -0.266f, -0.222f, 0.216f);
+                    Star(new Vector3(0.108f, -0.082f, 0.131f), 0.183f, 0.056f, 39);
+                    break;
             }
+        }
+
+        /// <summary>以四枚金色尖瓣构成立体星芒，用于星辉镐的中心和手套腕甲。</summary>
+        private void Star(Vector3 center, float radius, float depth, float yaw = 0)
+        {
+            Quaternion turn = Quaternion.AngleAxis(yaw, Vector3.up);
+            for (int i = 0; i < 4; ++i)
+                Loft(Trim, center, turn * Quaternion.AngleAxis(i * 90, Vector3.forward), depth / (0.36f * radius), 4,
+                    new(0, 0, 0.36f * radius), new(0, radius, 0.008f));
         }
 
         /// <summary>一端是握柄，另一端是固定在屏幕边缘的带箍楔扣。</summary>
@@ -649,6 +758,232 @@ internal static class WorkerGear
                     new(0, 0.054f, r), new(0, 0.113f, r), new(0, 0.166f, r * 0.56f));
             }
         }
+
+        /// <summary>焦糖犬。宽垂耳围住奶油色口鼻，一副带反光的飞行镜推至帽顶。</summary>
+        internal void ToffeePup()
+        {
+            Bonnet();
+            Puff(Badge, new(0, 0.801f, -0.215f), 0.129f, 0.037f, 0.052f);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Loft(Badge, new(0.437f * s, 0.656f, -0.056f), 19 * s, 1.28f,
+                    new(0, -0.355f, 0.067f), new(0, -0.284f, 0.149f), new(0, -0.147f, 0.135f),
+                    new(0, 0.037f, 0.09f), new(0, 0.082f, 0.048f));
+                var lens = new Vector3(s * 0.181f, 0.799f, -0.201f);
+                var tilt = Quaternion.Euler(-58, -s * 16, 0);
+                Loft(Band, lens, tilt, 0.82f, 10, new(0, -0.074f, 0.148f), new(0, 0.055f, 0.163f));
+                Loft(Badge, lens, tilt, 0.82f, 10, new(0, 0.05f, 0.126f), new(0, 0.079f, 0.116f));
+                Puff(Band, lens + tilt * new Vector3(0.049f, 0.082f, 0.029f), 0.05f, 0.021f, 0.02f, 27);
+                Eye(new(0.178f * s, 0.591f, -0.437f), Band);
+                Puff(Band, new(0.074f * s, 0.498f, -0.483f), 0.139f, 0.096f, 0.112f);
+            }
+            Puff(Badge, new(0, 0.551f, -0.587f), 0.086f, 0.062f, 0.061f);
+            Puff(Band, new(0.021f, 0.576f, -0.638f), 0.027f, 0.013f, 0.012f);
+        }
+
+        /// <summary>熊猫。圆耳和外低内高的黑眼圈围住奶白额头，耳边斜插两片竹叶。</summary>
+        internal void BambooPanda()
+        {
+            Bonnet();
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Bobble(Badge, new(0.367f * s, 0.774f, -0.052f), 0.181f, 0.181f, 0.139f);
+                Bobble(Badge, new(0.205f * s, 0.571f, -0.417f), 0.114f, 0.151f, 0.082f, 35 * s);
+                Bobble(Crown, new(0.177f * s, 0.593f, -0.488f), 0.034f, 0.04f, 0.022f);
+                Bobble(Crown, new(0.056f * s, 0.479f, -0.497f), 0.094f, 0.066f, 0.055f);
+            }
+            Puff(Badge, new(0, 0.532f, -0.544f), 0.065f, 0.039f, 0.042f);
+            Vector3 sprig = new(-0.244f, 0.753f, -0.251f);
+            Loft(Band, sprig, 28, 0.57f, new(0, 0, 0.024f), new(-0.018f, 0.124f, 0.065f), new(0.018f, 0.269f, 0.006f));
+            Loft(Band, sprig, -56, 0.64f, new(0, 0, 0.027f), new(0.024f, 0.15f, 0.061f), new(0, 0.275f, 0.006f));
+        }
+
+        /// <summary>小熊猫。赤棕毛尖下露出白耳缘、弯眉和层叠的颊毛，深色泪纹沿眼尾向下。</summary>
+        internal void RedPanda()
+        {
+            Bonnet();
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Vector3 ear = new(0.321f * s, 0.709f, -0.058f);
+                Loft(Band, ear, -31 * s, 0.73f, new(0, -0.074f, 0.154f), new(0, 0.06f, 0.18f),
+                    new(0, 0.223f, 0.116f), new(0, 0.286f, 0.038f));
+                Loft(Badge, ear + Vector3.back * 0.091f, -31 * s, 0.57f,
+                    new(0, -0.01f, 0.099f), new(0, 0.096f, 0.117f), new(0, 0.231f, 0.029f));
+                Bobble(Band, new(0.394f * s, 0.505f, -0.225f), 0.156f, 0.1f, 0.171f, 22 * s);
+                Loft(Band, new(0.302f * s, 0.47f, -0.29f), -73 * s, 1.06f,
+                    new(0, -0.06f, 0.077f), new(0, 0.102f, 0.102f), new(0, 0.269f, 0.013f));
+                Bobble(Badge, new(0.228f * s, 0.511f, -0.422f), 0.057f, 0.101f, 0.056f, 34 * s);
+                Bobble(Band, new(0.188f * s, 0.692f, -0.364f), 0.102f, 0.048f, 0.07f, -15 * s);
+                Eye(new(0.19f * s, 0.577f, -0.458f), Band, 0.068f);
+                Bobble(Band, new(0.066f * s, 0.477f, -0.491f), 0.115f, 0.078f, 0.081f);
+            }
+            Puff(Badge, new(0, 0.528f, -0.562f), 0.072f, 0.045f, 0.04f);
+        }
+
+        /// <summary>企鹅。两瓣白脸拼出心形，橙黄的短喙分上下两片，帽顶留一簇向后翘的绒毛。</summary>
+        internal void Penguin()
+        {
+            Bonnet();
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Bobble(Band, new(0.144f * s, 0.546f, -0.39f), 0.194f, 0.175f, 0.143f, -18 * s);
+                Bobble(Crown, new(0.189f * s, 0.577f, -0.521f), 0.048f, 0.065f, 0.031f);
+                Puff(Band, new(0.189f * s + 0.009f, 0.602f, -0.548f), 0.015f, 0.018f, 0.01f);
+                Loft(Crown, new(0.054f * s, 0.792f, 0), Quaternion.Euler(29, 0, -30 * s), 0.87f, 8,
+                    new(0, -0.02f, 0.072f), new(0, 0.07f, 0.074f), new(0.04f * s, s > 0 ? 0.24f : 0.177f, 0.012f));
+            }
+            Loft(Badge, new(0, 0.521f, -0.479f), Quaternion.Euler(-92, 0, 0), 0.51f, 8,
+                new(0, 0, 0.116f), new(0, 0.082f, 0.128f), new(0, 0.191f, 0.03f));
+            Bobble(Badge, new(0, 0.465f, -0.545f), 0.093f, 0.04f, 0.088f);
+        }
+
+        /// <summary>海豹。冰灰绒帽顶着歪戴的水手帽，双鼓腮、短须和斑点延伸到帽侧。</summary>
+        internal void Seal()
+        {
+            Bonnet();
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Bobble(Badge, new(0.408f * s, 0.6f, -0.212f), 0.046f, 0.045f, 0.05f);
+                Bobble(Badge, new(0.475f * s, 0.522f, -0.109f), 0.028f, 0.029f, 0.035f);
+                Eye(new(0.208f * s, 0.596f, -0.422f), Crown, 0.063f);
+                Bobble(Crown, new(0.081f * s, 0.485f, -0.5f), 0.121f, 0.088f, 0.089f);
+                for (int i = 0; i < 2; ++i)
+                    Loft(Badge, new(0.138f * s, 0.493f - 0.04f * i, -0.569f), (-78 - 24 * i) * s, 1,
+                        new(0, 0, 0.014f), new(0, 0.195f, 0.009f));
+            }
+            Bobble(Badge, new(0, 0.539f, -0.569f), 0.075f, 0.046f, 0.05f);
+            Vector3 cap = new(0.137f, 0.806f, -0.037f);
+            Quaternion tilt = Quaternion.Euler(-8, 0, -15);
+            Loft(Band, cap, tilt, 1, 12, new(0, -0.041f, 0.203f), new(0, 0.069f, 0.216f));
+            Loft(Crown, cap, tilt, 1, 12, new(0, 0.05f, 0.221f), new(0, 0.139f, 0.269f),
+                new(0, 0.179f, 0.228f), new(0, 0.209f, 0.09f));
+            Bobble(Band, cap + tilt * Vector3.up * 0.213f, 0.063f, 0.037f, 0.063f);
+        }
+
+        // 面罩以头骨为原点，图案先在单位球面排版，再与头套一起按三个轴缩放。
+        private static readonly Vector3 HoodCenter = new(0, 0.422f, 0);
+        private static readonly Vector3 HoodRadii = new(0.659f, 0.629f, 0.594f);
+
+        /// <summary>贴头的圆形布罩。两款分别采用圆弧和较平的颧骨、下颌轮廓。</summary>
+        private void HeroHood(bool square)
+        {
+            var rings = new Vector3[17];
+            for (int i = 0; i < rings.Length; ++i)
+            {
+                float y = Mathf.Sin((i - 8) * Mathf.PI / 16) * 0.999f;
+                float radius = Mathf.Sqrt(1 - y * y);
+                if (square) radius = Mathf.Pow(radius, 0.74f);
+                rings[i] = new Vector3(0, y * HoodRadii.y, radius * HoodRadii.x);
+            }
+            Loft(Crown, HoodCenter, Quaternion.identity, HoodRadii.z / HoodRadii.x, 24, rings);
+        }
+
+        /// <summary>镜片和下巴按横坐标、下沿、上沿给出截面，外层贴合布罩，内层收进帽体。</summary>
+        private void HoodPatch(int slot, int side, bool square, float lift, params Vector3[] profile)
+        {
+            int first = vertices.Count;
+            const int sides = 10;
+            Loft(slot, Vector3.zero, Quaternion.identity, 1, sides, profile);
+            for (int i = 0; i < profile.Length; ++i)
+            {
+                var section = profile[i];
+                for (int corner = 0; corner < sides; ++corner)
+                {
+                    float t = Mathf.Min(corner, sides - 1 - corner) * 0.25f;
+                    float y = Mathf.Lerp(section.y, section.z, side > 0 ? t : 1 - t);
+                    float r2 = square ? Mathf.Pow(1 - y * y, 0.74f) : 1 - y * y;
+                    float z = Mathf.Sqrt(Mathf.Max(0, r2 - section.x * section.x)) + lift;
+                    if (corner < sides / 2) z -= 0.086f;
+                    var p = new Vector3(side * section.x, y, -z);
+                    int index = first + i * sides + corner;
+                    vertices[index] = HoodCenter + Vector3.Scale(p, HoodRadii);
+                    if (!preview) vertices[index + profile.Length * sides] = vertices[index];
+                }
+            }
+        }
+
+        /// <summary>蛛蛛侠。红色全头罩，鼻梁处向四周织出黑色蛛网，外角上挑的白镜片嵌在宽黑眼框中。</summary>
+        internal void WebMask()
+        {
+            HeroHood(false);
+            const int spokes = 10;
+            const float step = 2 * Mathf.PI / spokes;
+            var points = new Vector3[21];
+            for (int i = 0; i < spokes; ++i)
+            {
+                for (int j = 0; j < points.Length; ++j)
+                    points[j] = WebPoint((i + 0.5f) * step, j * Mathf.PI / 20);
+                WebThread(points);
+            }
+            points = new Vector3[spokes * 4 + 1];
+            for (int i = 1; i <= 7; ++i)
+            {
+                float angle = i * Mathf.PI / 8;
+                for (int j = 0; j < points.Length; ++j)
+                {
+                    float arc = Mathf.Sin(j % 4 * Mathf.PI / 4);
+                    points[j] = WebPoint((j * 0.25f + 0.5f) * step, angle - 0.114f * Mathf.Sin(angle) * arc);
+                }
+                WebThread(points);
+            }
+            for (int s = -1; s <= 1; s += 2)
+            {
+                HoodPatch(Band, s, false, 0.049f, new(0.075f, -0.207f, -0.157f), new(0.191f, -0.298f, -0.04f),
+                    new(0.36f, -0.394f, 0.14f), new(0.54f, -0.418f, 0.306f), new(0.721f, -0.37f, 0.475f),
+                    new(0.829f, -0.227f, 0.339f), new(0.883f, -0.028f, 0.144f));
+                HoodPatch(Badge, s, false, 0.071f, new(0.159f, -0.186f, -0.154f), new(0.245f, -0.249f, -0.065f),
+                    new(0.377f, -0.311f, 0.062f), new(0.536f, -0.337f, 0.198f), new(0.702f, -0.291f, 0.346f),
+                    new(0.788f, -0.158f, 0.223f), new(0.813f, -0.023f, 0.111f));
+            }
+        }
+
+        /// <summary>以鼻梁为极点，沿球面绕到后脑。经线和弧线共用同一组交点。</summary>
+        private static Vector3 WebPoint(float azimuth, float angle)
+        {
+            float r = Mathf.Sin(angle);
+            return Quaternion.AngleAxis(-10, Vector3.right) *
+                new Vector3(r * Mathf.Sin(azimuth), r * Mathf.Cos(azimuth), -Mathf.Cos(angle));
+        }
+
+        /// <summary>沿球面切线铺一层网纹，每段只需两个三角面，底下的头罩统一提供外轮廓。</summary>
+        private void WebThread(Vector3[] points)
+        {
+            var faces = indices[indices.Length == 1 ? 0 : Band];
+            var mask = SurfaceMask(Band);
+            for (int i = 0; i < points.Length; ++i)
+            {
+                Vector3 tangent = points[Mathf.Min(i + 1, points.Length - 1)] - points[Mathf.Max(0, i - 1)];
+                Vector3 across = Vector3.Cross(tangent, points[i]).normalized * 0.021f;
+                Vector3 center = points[i] * 1.014f;
+                int index = vertices.Count;
+                vertices.Add(HoodCenter + Vector3.Scale(center + across, HoodRadii));
+                vertices.Add(HoodCenter + Vector3.Scale(center - across, HoodRadii));
+                masks.Add(mask);
+                masks.Add(mask);
+                if (i == 0) continue;
+                Triangle(faces, index - 2, index, index + 1);
+                Triangle(faces, index - 2, index + 1, index - 1);
+            }
+        }
+
+        /// <summary>百特曼。哑黑短尖耳头罩，白色斜眼下方留出暖色下巴和一道短嘴线。</summary>
+        internal void NightCowl()
+        {
+            HeroHood(true);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Loft(Crown, new(s * 0.46f, 0.717f, 0.002f), -7 * s, 0.88f, new(0, -0.057f, 0.166f),
+                    new(0, 0.103f, 0.137f), new(0, 0.454f, 0.01f));
+                HoodPatch(Band, s, true, 0.021f, new(0.127f, -0.355f, -0.205f), new(0.222f, -0.338f, -0.167f),
+                    new(0.414f, -0.329f, -0.065f), new(0.617f, -0.336f, 0.05f),
+                    new(0.734f, -0.358f, 0.119f), new(0.786f, -0.227f, 0.108f));
+                HoodPatch(Badge, s, true, 0.026f, new(0, -0.948f, -0.598f), new(0.108f, -0.941f, -0.532f),
+                    new(0.264f, -0.915f, -0.54f), new(0.414f, -0.864f, -0.562f),
+                    new(0.556f, -0.783f, -0.596f), new(0.652f, -0.658f, -0.633f));
+                HoodPatch(Crown, s, true, 0.049f, new(0, -0.753f, -0.716f), new(0.071f, -0.759f, -0.726f),
+                    new(0.117f, -0.765f, -0.758f));
+            }
+        }
         #endregion
 
         #region 网格构造
@@ -679,16 +1014,21 @@ internal static class WorkerGear
             Loft(slot, origin, Quaternion.AngleAxis(angle, Vector3.forward), depth * depthScale, 6, rings);
         }
 
-        /// <summary>各截面给出横向偏移、轴向距离、半径。界面投影与场景网格共用表层，只有场景需要反向壳。</summary>
-        private void Loft(int slot, Vector3 origin, Quaternion rotation, float depth, int sides, params Vector3[] rings)
+        /// <summary>单槽和图标按通道分色，回退材质只用红通道，避免触发工人的体宽及面部处理。</summary>
+        private Color32 SurfaceMask(int slot)
         {
-            // Worker 回退路径的绿、蓝通道表示体宽和面部，不能直接写入装备分色。
-            Color32 mask = (indices.Length == 1 ? slot : Metal) switch
+            return (indices.Length == 1 ? slot : Metal) switch
             {
                 Leather => new Color32(0, 255, 0, 255),
                 Trim => new Color32(0, 0, 255, 255),
                 _ => new Color32(255, 0, 0, 255)
             };
+        }
+
+        /// <summary>各截面给出横向偏移、轴向距离、半径。界面投影与场景网格共用表层，只有场景需要反向壳。</summary>
+        private void Loft(int slot, Vector3 origin, Quaternion rotation, float depth, int sides, params Vector3[] rings)
+        {
+            Color32 mask = SurfaceMask(slot);
             int first = vertices.Count;
             foreach (Vector3 ring in rings)
             {
@@ -742,15 +1082,18 @@ internal static class WorkerGear
         /// <summary>仅帽子按款式保留一份不含反壳、索引和分色的接地取样点。</summary>
         internal Vector3[] SurfacePoints()
         {
-            var points = new Vector3[vertices.Count / 2];
+            int count = 0;
+            foreach (var mask in masks)
+                if (mask.a != 0) ++count;
+            var points = new Vector3[count];
             int j = 0;
             for (int i = 0; i < vertices.Count; ++i)
                 if (masks[i].a != 0) points[j++] = vertices[i];
             return points;
         }
 
-        /// <summary>正常路径只提交一个子网格，回退时按三种色材分别提交。上传后释放 CPU 端副本。</summary>
-        internal Mesh Finish(string name)
+        /// <summary>正常路径只提交一个子网格，回退时按三种色材分别提交。服装先写入蒙皮，再释放 CPU 副本。</summary>
+        internal Mesh Finish(string name, SkinnedMeshRenderer body = null)
         {
             Mesh mesh = new() { name = name, hideFlags = HideFlags.HideAndDontSave };
             mesh.SetVertices(vertices);
@@ -760,6 +1103,7 @@ internal static class WorkerGear
                 mesh.SetTriangles(indices[i], i, false);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            if (body) BindSuit(mesh, body);
             mesh.UploadMeshData(true);
             return mesh;
         }

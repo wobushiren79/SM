@@ -22,17 +22,18 @@ watched_files:
 4. `Collect` 将原矿块改成 `Flying`。下落或弹跳时直接归还 `Incoming`，已落稳则经 `Lift` 脱离地面分区并释放搬运预订，再加入 `Airborne`。两条路径都清空 `Landing`，保留原等级与库存索引。
 5. 从点击时的位置重置起点和计时。根据距离将飞行时间限制在 0.36～0.85 秒，按顶边余量和两端高度反推弧高系数。默认地面近投峰顶为 64，大倍率时降低弧高，确保从计数板下方入车，见 `ClearCounters`。`MoveChunks` 逐步追踪实时 `Basket`，仅将抵达的 `Flying` 矿块交给 `RecordDeliveries`。`CartTiers` 按[车斗固定位置](../mine-cart-system/SKILL.md)排列，满载后只替换最早入车的矿块。车斗里最近七块均已售出，不计入 `StockCount`，同一步仍合并入账一次。矿场可见且开启特效时，核对 `MineView.ShowCoin` 显示合计金额，飘字跟随实时车位。快速隐藏期间入账照常，恢复时应显示最新车斗且不补播飘字。
 6. `Chunks.Count` 只统计活跃对象，含在途的 `Airborne`。`placedCount` 统计全部地面与空中库存，`StockCount` 另加员工手持矿块。`CountStock` 在测试中独立清点所有非空分区的完整记录、空中列表和手持货物。
-7. 存档队列读取 `CartPosition` 和经营进度，不遍历或清空本局库存。每次构造 `MineWorld` 都从零矿石库存开始。装备库存单独随档保存。右键打开个人页、调节 RGB 与手套降档均保留手中矿，长按实际抓起才执行 `DropCargo`。地面、预订、手持和所有飞行中的矿块都不跨局恢复，旧档中的矿块也不计价。
+7. 存档队列读取 `CartPosition` 和经营进度，不遍历或清空本局库存。每次构造 `MineWorld` 都从零矿石库存开始。装备库存单独随档保存。左键单击工人打开个人页、调节 RGB 与手套降档均保留手中矿，长按实际抓起才执行 `DropCargo`。地面、预订、手持和所有飞行中的矿块都不跨局恢复，旧档中的矿块也不计价。
 
 ## 区分装备派送
 
-基地抛出的工具和帽子由 [Worker.Delivery](../mine-workers-system/SKILL.md) 独立记录，既不进入 `Airborne` 或地面分区，也不参与落矿受击、鼠标回收、淡出或入车。装备保留发射时的车位，车身压住落点时才临时避让到车道边界。检查 `MineRulesTests.EquipmentPickup` 中的空中点击和库存守恒。
+基地抛出的工具、帽子、服装和身体由 [Worker.Delivery](../mine-workers-system/SKILL.md) 独立记录，既不进入 `Airborne` 或地面分区，也不参与落矿受击、鼠标回收、淡出或入车。装备保留发射时的车位，车身压住落点时才临时避让到车道边界。检查 `MineRulesTests.EquipmentPickup` 中的空中点击和库存守恒。
 
 ## 地面寿命与淡出
 
 - `Strike` 和 `DropCargo` 共用 `DropChunk`。前者传入随机落点与初速，后者按原手持矿级逐块从静止下落。抓起前的手持库存转为空中库存，`StockCount` 不变。拖起和自由下落中的搬运工不参与地面帽顶碰撞。
 
 - `Land` 与测试布矿调用 `AddGround`，按模拟时钟 `groundTime` 登记落稳后 60 秒的 `FadeAt`。下落、弹跳、手持、回抛或投递不参与到期清理。移车、遮挡与重排不会重置时间。
+- 制作人庆祝期间 `ScreenMine` 暂停调用 `MineWorld.Advance`，`MineView` 隐藏散矿和派送图标。检查退出后 `groundTime`、在途进度和预订从原状态继续，未售库存不因表演减少。
 - `Advance` 在本步搬运派单前按全场及单列最近期限调用 `UpdateGround`、`UpdateColumn`。到期后未预订矿开始 1 秒线性淡出。首帧透明度仍为 1，点击和自动接单必须判断 `Fading`。背层露出时恢复剩余时间。淡完后按原顺序批量移除、修正索引，不触发收货、金币或音效。
 - 锁定中的矿块保留原落点和完整外观，允许按原规则人工抢收。被砸晕时 `ReleaseReservation` 释放预订，若已超时，从解锁时刻开始完整淡出。解除预订前已取走的矿块继续正常交付。
 
@@ -62,7 +63,7 @@ watched_files:
 - 执行 `BounceBeforePickup`、`ScatterSides`、`FreeDropLayout`、`RestartEmpty`、`DenseStock`、`CompactStock`、`GroundExpiry`、`ReservedExpiry`、`HiddenExpiry` 和 `IdleHour` 所在的编辑态回归。验证两次弹跳衰减、跳中切屏和点击、重叠与非等距落点、重开无矿且不补钱、点击一块仅售一块、到期保护、淡出期间禁止拾取、缩放与含过期数量的库存守恒。索引应满足 `c.Landing.Items[c.Slot].Active == c`。
 - 编辑器内用 `PlaceGroundForTest(tier, x)` 按画布横坐标布置散矿，批量布置后调用 `Surface()` 激活前景。此方法仅在 `UNITY_EDITOR` 中可用。
 - `FreeDropLayout` 中的 `CheckGroundSearch` 对照全前景倒序扫描，核对三种倍率、切屏、车道两侧、悬停、实际拾取对象和布局版本。`CheckDropVisibility` 另查子步先刷新后，解锁和等长前景替换仍能正确合并。
-- [MineChunkGraphicTests.Run()](../../../Assets/Editor/MineChunkGraphicTests.cs) 在编辑态核对五级矿块的切片、重叠顺序、缩放、旋转、清空和复用。
+- [MineChunkGraphicTests.Run()](../../../Assets/Editor/MineChunkGraphicTests.cs) 在编辑态核对一至十级矿块的切片、重叠顺序、缩放、旋转、清空和复用。
 - 确认飞向矿车的货物不能手动出售，落地或空中拾取后原预订立即可用。
 
 配套流程见 [mine-ore-system](../mine-ore-system/SKILL.md)、[mine-haul-system](../mine-haul-system/SKILL.md)、[mine-view-system](../mine-view-system/SKILL.md)、[mine-save-system](../mine-save-system/SKILL.md)。按 [项目规范](../../../CLAUDE.md) 核对关注文件和用户手动 Play 项目。

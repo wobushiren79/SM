@@ -25,10 +25,13 @@ watched_files:
 
 4. `ScreenMine.OnPick` 先排除 HUD，矿场可见时才允许 `MineWorld.Press` 锁定工人。已拖起工人时，`OnRelease` 即使指针在车身上也要交给矿场。核对两种拖动不会互相触发。搬运工脱手的矿按 `CartGap` 避开车道，不计收入。
 5. 局内 `ToggleMine` 与 `Menu` 共用 18×18 的 `BadgeSize`，左下角分别位于 `(center + 38, 0)` 和 `(center + 38, 54)`。拖动眼睛取消点击。单击眼睛或右键两个角标、车身不透明处，都经 `VisibilityRequested` 切换显隐。
+6. 矿场隐藏时，从制作人名单开启庆祝可临时显示舞队。离开名单后应恢复原来的显隐状态。点击眼睛或右键车身时，先结束庆祝，再按原状态切换一次。
 
 布局按画布逻辑单位计算。宽度为 W 时，车斗坐标为 `(64 + (W - 128) × cartPosition, 36)`。设置中的尺寸倍率仅用于工人和矿物，保留 `CartPosition`、车斗和菜单位置。矿车静止时宽 112、高 72，左右各保留 8。`SetCart` 将矿车底边中心放在地面，角标单独定位。`FollowCart` 分别约束计数器与跟车面板，含商店。菜单结构见 [mine-hud-system](../mine-hud-system/SKILL.md)。
 
-[个人装备页](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 在右键或拖起工人时打开。它与商店共用 `visible`，定位按工人位置和画布边界计算。将矿车移到屏幕另一端，检查装备页没有被移到车位。未研究和已研究肤色调节时，分别在 760×560 四角检查 `PlaceEquipment` 的开窗回弹与限位。从已解锁的管理页进入商店后再检查跟车和命中。矿车靠边时连买同款帽子，检查复购价和库存留在卡片内，按钮不偏移。
+[个人装备页](../../../Assets/Scripts/Mining/UI/MineHudEquipment.cs) 在左键单击未打盹的工人或长按拖起工人时打开。它与商店共用 `visible`，定位按工人位置和画布边界计算。将矿车移到屏幕另一端，检查装备页没有被移到车位。未研究和已研究肤色调节时，分别在 760×560 四角检查 `PlaceEquipment` 的开窗回弹与限位。原始身体满库存时，帽子和服装含默认款各十八格，身体含原始款共九格。与十档工具和 RGB 同时展开时，检查两排帽子、两排服装、一排身体的末格均可点击。换成 AI 身体后帽服区隐藏，提示行显示，核对画布四角缩短后的面板边界与命中范围一致。
+
+从管理页进入商店，切换矿镐、手套、帽子、服装和解锁后的身体页，检查高度变化后面板仍跟车且页签可点击。两类工具均解锁十级时，九行商品面板高 403，底边距 150。商店宽 728。帽服页每排最多六件，面板随一至三排商品分别高 198、298、398，底边距仍为 150。在第七、十三款上架时检查新增一排后整张面板仍可命中，满架时第三排五件居中。研究身体替换后，第五页按四列两行居中排列八款身体，面板高 298，底边距 150。成就册宽 720，在画布两端复查跟车限位。矿车靠边时连买同款帽子、服装或身体，检查含千分位的九位数复购价和库存留在 112×96 卡片内，按钮不偏移。
 
 派送成功时 `SelectEquipment` 收起个人页并复用 `PulseCart(true)`。`EquipmentDrop` 锁定发射时的相对车位，落点被拖动的车身覆盖时暂让到车旁，移开恢复。取装由指定员工完成，不产生收款。
 
@@ -37,6 +40,7 @@ watched_files:
 - 面板围绕中心短暂弹出，`FollowCart` 从静止左边距加上轴心偏移定位。角标的三条横杠在 0.16 秒内折成关闭符号，18×18 的射线区域不变。快速开关或拖到最左、最右时核对角标及面板命中。
 - `Readout` 以箭头中心为轴，收起需 0.12 秒，展开需 0.22 秒，中途反向从当前缩放继续。箭头根始终固定，`CountersExpanded` 在点击时立即切换，切换语言时直接恢复目标状态。
 
+- 左键点击车身或菜单角标时，`ToggleMenu` 调用 `PulseCart(false)`，开关菜单都播放一次收货弹动。选档前没有计数器也能下压回弹。点击不调用 `ReceiveOre`，不刷新矿堆、不入账。拖动、右键和点击眼睛不触发菜单弹动。
 - 矿场可见时，`WorkerLaunched` 经 `ScreenMine.LaunchWorker` 调用 `PulseCart(true)` 拉伸车身，`Collected` 经 `ReceiveOre` 调用 `PulseCart(false)` 下压车身。`ReceiveOre` 每个有收入的子步只刷新一次矿堆并弹动一次。过期消失没有收货、飘字或车身反馈。
 - `MoveChunks` 汇集本步抵达的手动回抛和搬运投递。`RecordDeliveries` 按抵达时间、`Airborne` 原序号依次写入 `CartTiers`。下标对应七个固定位置，零表示空位。`nextCartSlot` 先指向下一个空位，满载后指向最早入车的矿块。同级替换也前进一格，其余矿块不动。隐藏时 `SetMineHidden` 只清空车斗图案，入车和结算照常，出洞与收货不再触发弹动。恢复时读取当前 `CartTiers`。`BuildHud` 换语言时保留显隐，返回选档时清空车斗。
 - `AdvanceCart(dt)` 在每帧命中测试前更新。低帧率下复查拖动松手、面板跟随与点选帧率按钮，调帧不应触发移车。车底固定，0.08 秒到主形变，0.18 秒反弹，0.28 秒复原。连发从当前缩放继续，保持车斗坐标、角标、箭头和弹窗位置不变。
@@ -48,8 +52,8 @@ watched_files:
 | 来源 | 处理方式 |
 | --- | --- |
 | `ScreenMine.MoveCart` | 启动阶段仅保留下一次新建的位置。统一列表中空档以当前车位新建，继续游戏读取档内车位，取消或确认删除不移车。游戏中调用 `world.MoveCart` 并标记待存档。调整分辨率时 `Resize` 将相同归一化位置应用到新尺寸。 |
-| [MineWorld](../../../Assets/Scripts/Mining/MineWorld.cs) | `MoveCart` 和 `Layout` 更新 `CartX`，与 HUD 使用同一换算。`MoveCart` 给矿车左右各留 84 像素间隙，`GroundX` 在车位跨过某块矿时将它平移 168 像素，移回后复位。移动后仅标记新旧车位分界列刷新，`FrontAt` 在跨车位的分区左右两侧分别取前景。移车或调整倍率后，紧凑存储的隐藏矿块仍保留独立落点、前后顺序和淡出进度，搬运预订继续有效。已抛出的矿块飞向实时车位，抵达后入账。 |
-| [MineWorldWorkers](../../../Assets/Scripts/Mining/MineWorldWorkers.cs) | `Camp` 根据左右空位安排待机位置，`MovePorter` 依据当前车位跟随、转向和抛投。走回待命点和追车期间按剩余距离确定朝向，帧尾子步很短时也要保持方向。 |
+| [MineWorld](../../../Assets/Scripts/Mining/MineWorld.cs) | `MoveCart` 和 `Layout` 更新 `CartX`，与 HUD 使用同一换算。`MoveCart` 给矿车左右各留 84 像素间隙，`GroundX` 在车位跨过某块矿时将它平移 168 像素，移回后复位。移动后仅标记新旧车位分界列刷新，`FrontAt` 在跨车位的分区左右两侧分别取前景。移车或调整倍率后，紧凑存储的隐藏矿块仍保留独立落点、前后顺序和淡出进度，移车操作本身保留预订。已抛出的矿块飞向实时车位，抵达后入账。 |
+| [MineWorldWorkers](../../../Assets/Scripts/Mining/MineWorldWorkers.cs) | `Camp` 根据左右空位安排待机位置，`MovePorter` 依据当前车位跟随、转向和抛投。空手全场寻矿，带货时逐步复核补货目标。若目标距工人不再严格小于工人到 `CartX` 的距离，就释放预订，另找更近的矿或返程。走回待命点和追车期间按剩余距离确定朝向，帧尾子步很短时也要保持方向。 |
 | [MineView](../../../Assets/Scripts/Mining/UI/MineView.cs) | 地面和空中各用一张 [MineChunkGraphic](../../../Assets/Scripts/Mining/UI/MineChunkGraphic.cs) 网格。移车递增 `GroundRevision` 与 `GroundLayoutRevision`，下一次绘制只重算分界列的前景，但要按当前车位重算所有地面顶点，未变的矿级复用 UV。空中层逐帧采样 `Airborne`。两层都不拦截射线。 |
 | `MineView.CoinX` | 入账飘字上浮期间按实时车位更新横坐标。拖过屏幕中线时，飘字应移到矿车空位较宽的一侧，避开入口和计数器。 |
 | [MineSaveBean](../../../Assets/Scripts/Bean/Game/MineSaveBean.cs) | `MineSaveQueue.Queue` 从 `world.CartPosition` 读取车位，未绑定矿场时沿用进度的 `cartPosition`。未售矿块只保留在当前矿场。提交快照后继续拖车，下一次保存应捕获新车位，已提交的快照保持不变。读档恢复该槽的位置，旧档缺字段时默认靠右。 |

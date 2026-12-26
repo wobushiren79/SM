@@ -1,6 +1,6 @@
 ---
 name: mine-audio
-description: 处理矿场敲击、破碎、收款、按钮和购买五种合成音效、音量应用与资源缓存。
+description: 处理矿场五种合成音效、制作人庆祝曲、音量应用与资源缓存。
 tools: Read, Write, Edit, Glob, Grep, Bash
 skill: mine-audio-system
 watched_files:
@@ -8,9 +8,12 @@ watched_files:
   - Assets/Scripts/Enums/AudioEnum.cs
   - Assets/Data/Excel/excel_audio_info[音频信息_FrameWork].xlsx
   - Assets/Resources/JsonText/AudioInfo.txt
+  - Assets/Resources/MineCelebration.wav
 ---
 
-# 矿场合成音效
+# 矿场音效与音乐
+
+制作人庆祝曲为 `AudioEnum.MineCelebration`（1000001）。`PrepareMine` 仅合成音效，`PrepareMineMusic` 首次开启时加载本地 WAV 并填入框架音乐缓存。核对 120 BPM、32 秒循环、静音和关窗停止。
 
 先读 [mine-audio-system](../skills/mine-audio-system/SKILL.md)，从 [MineAudio.cs](../../Assets/Scripts/Mining/MineAudio.cs) 开始定位。
 

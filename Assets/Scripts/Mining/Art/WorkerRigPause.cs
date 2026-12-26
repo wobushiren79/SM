@@ -31,7 +31,7 @@ public sealed partial class WorkerRig
             if (active) mark.sprite = dizzy ? star : snore;
         }
         if (!active) return true;
-        pauseFace.SetTexture(ExpressionMap, dizzy ? spirals : eyelids);
+        pauseFace.SetTexture(ExpressionMap, wholeModel ? body.sharedMaterial.GetTexture(ExpressionMap) : dizzy ? spirals : eyelids);
         expressionFrame = -1;
         return true;
     }
@@ -59,7 +59,8 @@ public sealed partial class WorkerRig
     private Vector3 MarkAnchor(float scale)
     {
         Vector3 anchor = head.TransformPoint(0, 0.41f, -0.02f);
-        if (hatStyle > 0)
+        if (wholeModel) anchor.y += 0.13f * scale;
+        else if (hatStyle > 0)
             anchor.y = Mathf.Max(anchor.y, WorkerGear.HatEdge(hatIndex, head, true) - 0.44f * scale);
         anchor.z = transform.position.z - scale;
         return anchor;
@@ -90,7 +91,7 @@ public sealed partial class WorkerRig
         if (frame != expressionFrame)
         {
             expressionFrame = frame;
-            pauseFace.SetFloat(Expression, frame);
+            pauseFace.SetFloat(Expression, wholeModel ? (dizzy ? 8 : 4) + frame : frame);
             body.SetPropertyBlock(pauseFace);
         }
 
@@ -148,12 +149,13 @@ public sealed partial class WorkerRig
     {
         float relax = Mathf.SmoothStep(0, 1, elapsed / 0.3f);
         float sway = Mathf.Sin(elapsed * 3.3f) * relax;
-        Body(0.765f - (0.14f - 0.03f * breath) * relax, 0.034f + 0.067f * sway,
+        float lift = wholeModel ? 1 - relax : 0;
+        Body(0.765f + lift * WholeModelLift - (0.14f - 0.03f * breath) * relax, 0.034f + 0.067f * sway,
             18 + 5 * sway, 37 - (55 - 6 * breath) * relax, -2 + 6 * sway, 17 + 32 * relax);
         near.Arm(116 - 123 * relax, 163 - 137 * relax + 5 * sway, 24, 15);
         near.Leg(60 - 40 * relax + 20 * sway, -23 - 25 * relax + 11 * sway, -9);
         far.Leg(69 - 16 * relax + 14 * sway, -37 - 24 * relax + 19 * sway, -14);
-        HoldPick(near.grip.position, 35 + 98 * relax + 6 * sway);
+        HoldPick(near.grip.position, 35 + lift * WholeModelSwing + 98 * relax + 6 * sway);
     }
 
     /// <summary>双脚着地后屈膝缓冲并回弹，双臂从头侧甩落，再随上身左右踉跄保持平衡。</summary>
@@ -205,10 +207,14 @@ public sealed partial class WorkerRig
     /// <summary>首次显示状态时建立三个可复用的标记。所有工人共用两套四帧表情与三种像素图案。</summary>
     private void CreatePauseMarks()
     {
-        if (++pauseUsers == 1)
+        // 任意一种模型都可能先进入停工。只有普通工人需要生成旧式单色表情。
+        if (!wholeModel && !eyelids)
         {
             eyelids = MakeFace(false);
             spirals = MakeFace(true);
+        }
+        if (++pauseUsers == 1)
+        {
             markMaterial = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave };
             snore = MakeMark(new Color32(91, 208, 255, 255),
                 "#########", "#WWWWWWW#", "#+++++WW#", "####+W+##", "...#W+#..",
@@ -311,8 +317,9 @@ public sealed partial class WorkerRig
         Release(star);
         Release(exclamation);
         Release(markMaterial);
-        Release(eyelids);
-        Release(spirals);
+        if (eyelids) Release(eyelids);
+        if (spirals) Release(spirals);
+        eyelids = spirals = null;
     }
 
     /// <summary>编辑态预览结束立即回收，运行时延后到帧末销毁。</summary>

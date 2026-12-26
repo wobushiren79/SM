@@ -12,9 +12,9 @@ watched_files:
 
 先读 [mine-workers-system](../skills/mine-workers-system/SKILL.md)，从 [MineWorldWorkers.cs](../../Assets/Scripts/Mining/MineWorldWorkers.cs) 开始定位。
 
-`Inspect` 右键查看不打断工作。开始拖动和查看都发出 `WorkerInspected`，后续 `WorkerDragged` 附带身体中心，松手补采后窗口原地保留。矿工在落镐时按本人的 `EquipmentValue` 扣耐久。
+左键单击工人查看装备，保留当前工作。单击打盹的工人只唤醒。开始拖动和查看都发出 `WorkerInspected`，后续 `WorkerDragged` 附带身体中心，松手补采后窗口原地保留。矿工在落镐时按本人的 `EquipmentValue` 扣耐久。
 
-检查换装时沿 `RequestEquipment → AdvanceEquipment → FetchEquipment` 跟踪本人 `Delivery`。预占成功才释放工作目标。装备从发射时的车斗抛到地上，矿工经 `MoveOnLoop` 沿边回到底部，两职共用 `WalkGround` 走到落点。抬起后才由 `CollectEquipment` 换装，旧件重新可用。用 `MineRulesTests.EquipmentPickup` 检查途中拖车、缩放、停工和预设覆盖。
+检查换装时沿 `RequestEquipment → AdvanceEquipment → FetchEquipment` 跟踪本人 `Delivery`。`GearSlot.Tool`、`Hat`、`Suit` 分别派送工具、帽子和服装。每人同时只接收一件，预占成功才释放工作目标。装备从发射时的车斗抛到地上，矿工经 `MoveOnLoop` 沿边回到底部，两职共用 `WalkGround` 走到落点。抬起后才由 `CollectEquipment` 换装，旧件重新可用。搬运工取装备时保留每块矿的等级，换装后按实穿手套容量和当前车距决定是否继续拾取。用 `MineRulesTests.EquipmentPickup` 检查途中拖车、缩放、停工和预设覆盖。
 
 检查 `Press → Hold → Release`。短按点醒时 `WakeRevision` 仅通知骨架显示感叹号，工人照常接单。抓起时 `ReleaseVein` 解除矿点和矿工的双向绑定并清空蓄力。拖动与下落期间不接单。松手看脚底离地高度，超过两倍当前身高才进入 `Fall`，触地后按[眩晕时钟](mine-pause.md)恢复。贴边落地时先沿地面走回寻路范围。
 

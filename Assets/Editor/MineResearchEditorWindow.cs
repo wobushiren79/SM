@@ -36,14 +36,15 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
         gesture = Gesture.None;
         beforeDrag = null;
         saveChangesMessage = "研究树有未保存的修改。是否保存到项目配置？";
-        pixels = new MinePixels();
+        var portrait = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/LoadResources/Characters/BodyIcons/DeepSeek.png");
+        pixels = new MinePixels(new Sprite[] { null, portrait });
         ReadProject(draft == null || draft.Count == 0);
     }
 
     /// <summary>释放编辑器独占的临时像素图集。</summary>
     private void OnDisable() => pixels?.Dispose();
 
-    /// <summary>读取已导出的成长表和中文标题，不初始化或改写游戏的配置缓存。</summary>
+    /// <summary>读取成长表和中文标题，重新载入时与游戏共用分支续排规则，不写入项目资源。</summary>
     private void ReadProject(bool reload)
     {
         try
@@ -70,10 +71,11 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
                 draft = MineResearchLayout.Defaults(limits);
                 if (asset)
                 {
-                    // 表增删等级时保留其余节点的设计，新等级使用默认位置，失效连线交给校验提示。
+                    // 已有分支从最高级向上延伸，新分支沿用默认布局。
+                    var expanded = asset.ExtendBranches(limits);
                     foreach (var node in draft)
                     {
-                        var prior = asset.nodes.Find(n => n != null && n.Id == node.Id);
+                        var prior = expanded.Find(n => n != null && n.Id == node.Id);
                         if (prior == null) continue;
                         node.point = prior.point;
                         node.parentId = prior.parentId;
@@ -83,7 +85,8 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
                 undo.Clear();
                 redo.Clear();
                 selected = (MineResearchLayout.Start(draft) ?? draft[0]).Id;
-                CenterOn(draft.Find(n => n.Id == selected));
+                fitPending = true;
+                scroll = Vector2.zero;
             }
             Changed();
         }
@@ -191,34 +194,16 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
         });
     }
 
-    /// <summary>按前置深度从左到右排列，每一列尽量沿用原先的上下顺序。</summary>
+    /// <summary>按前置深度向上排列，每项研究独占一列，保留草稿中的全部连接。</summary>
     private void Arrange()
     {
-        var depth = new Dictionary<int, int> { [0] = -1 };
-        while (depth.Count <= draft.Count)
+        var arranged = Copy(draft);
+        if (!MineResearchLayout.Arrange(arranged))
         {
-            int count = depth.Count;
-            foreach (var node in draft)
-                if (depth.TryGetValue(node.Previous, out int previous) && depth.TryGetValue(node.parentId, out int parent))
-                    depth[node.Id] = Mathf.Max(previous, parent) + 1;
-            if (depth.Count == count)
-            {
-                ShowNotification(new GUIContent("请先修复缺失或循环的连线"));
-                return;
-            }
+            ShowNotification(new GUIContent("请先修复缺失或循环的连线"));
+            return;
         }
-        Edit(() =>
-        {
-            foreach (var column in draft.GroupBy(n => depth[n.Id]))
-            {
-                int y = (column.Count() - 1) * 42;
-                foreach (var node in column.OrderByDescending(n => n.point.y))
-                {
-                    node.point = new Vector2Int(column.Key * 208, y);
-                    y -= 84;
-                }
-            }
-        });
+        Edit(() => draft = arranged);
         Fit();
     }
     #endregion
@@ -234,6 +219,11 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
             return;
         }
         canvas = new Rect(0, 30, position.width - 260, position.height - 57);
+        if (fitPending && canvas.width > 40 && canvas.height > 40)
+        {
+            fitPending = false;
+            Fit();
+        }
         // 在动态详情面板之前分配控制号，切换选中节点时仍能收到同一次拖动的松开事件。
         int canvasId = GUIUtility.GetControlID(FocusType.Passive);
         Shortcuts(Event.current);
@@ -246,8 +236,8 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
         DrawCanvas(canvasId);
         var status = new Rect(0, position.height - 27, position.width, 27);
         EditorGUI.DrawRect(status, error == null ? Background : new Color(0.44f, 0.17f, 0.16f));
-        var message = error ?? (gesture == Gesture.Link ? "松开到目标卡片，替换它的跨项前置。Esc 取消" :
-            $"共 {draft.Count} 个节点   ·   {draft.Count(n => n.IsStart)} 个入口       拖卡片移动   /   Shift 拖整支   /   从 + 拖线   /   滚轮缩放   /   拖空白平移   /   F 定位");
+        var message = error ?? (gesture == Gesture.Link ? "松开到目标圆标，替换它的跨项前置。Esc 取消" :
+            $"共 {draft.Count} 个节点   ·   {draft.Count(n => n.IsStart)} 个入口       拖圆标移动   /   Shift 拖整支   /   从 + 拖线   /   滚轮缩放   /   拖空白平移   /   F 定位");
         GUI.Label(new Rect(10, status.y + 3, position.width - 100, 21), message, EditorStyles.whiteLabel);
         if (error != null && index.TryGetValue(problem, out var bad) &&
             GUI.Button(new Rect(position.width - 88, status.y + 3, 80, 21), "定位问题")) CenterOn(bad);
@@ -279,7 +269,7 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
                 Fit();
             }
             GUILayout.Space(8);
-            if (GUILayout.Button(new GUIContent("自动排版", "按研究前置从左往右排，可撤销"), GUILayout.Height(23))) Arrange();
+            if (GUILayout.Button(new GUIContent("自动排版", "从下往上排，同项独占一列，可撤销"), GUILayout.Height(23))) Arrange();
             snap = GUILayout.Toggle(snap, "网格吸附", GUILayout.Width(80), GUILayout.Height(23));
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("看全图", GUILayout.Height(23))) Fit();
@@ -320,17 +310,17 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
             using (new EditorGUILayout.VerticalScope(EditorStyles.inspectorDefaultMargins))
             {
                 GUILayout.Label("研究顺序", EditorStyles.boldLabel);
-                Row("连接或更换前置", "从前置卡片的「+」拖到要解锁的卡片，也可在右侧选择「跨项前置」。");
-                Row("Delete", "选中目标卡片后断开绿线。蓝线表示同一研究的上一级，必须逐级解锁。");
-                Row("设为唯一入口", "选中二级卡片后点击右侧同名按钮，其他入口会接在它后面。");
+                Row("连接或更换前置", "从前置圆标右上角的「+」拖到要解锁的圆标，也可在右侧选择「跨项前置」。");
+                Row("Delete", "选中目标圆标后断开绿线。蓝线表示同一研究的上一级，必须逐级解锁。");
+                Row("设为唯一入口", "选中二级圆标后点击右侧同名按钮，其他入口会接在它后面。");
                 Row("Esc", "取消正在进行的移动或连线。");
 
                 EditorGUILayout.Space(6);
                 GUILayout.Label("位置与排版", EditorStyles.boldLabel);
-                Row("拖动卡片", "移动单个节点，也可在右侧输入 X、Y 坐标。");
-                Row("Shift + 拖动卡片", "一起移动该节点和它的所有后续节点。");
+                Row("拖动圆标", "移动单个节点，也可在右侧输入 X、Y 坐标。");
+                Row("Shift + 拖动圆标", "一起移动该节点和它的所有后续节点。");
                 Row("网格吸附", "勾选后按网格移动，取消勾选可自由微调。");
-                Row("自动排版", "按前置顺序从左向右排列，保留连线。");
+                Row("自动排版", "同一研究独占一列，按前置顺序向上排列，保留连线。");
 
                 EditorGUILayout.Space(6);
                 GUILayout.Label("画布与定位", EditorStyles.boldLabel);
@@ -359,7 +349,7 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
         }
     }
 
-    /// <summary>按研究名、级别或编号查找节点。输入坐标、换前置或跳转到相邻卡片。</summary>
+    /// <summary>按研究名、级别或编号查找节点。输入坐标、换前置或跳转到相邻圆标。</summary>
     private void Inspector(Node node)
     {
         search = EditorGUILayout.TextField(search, EditorStyles.toolbarSearchField);
@@ -419,7 +409,7 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
         }
         if (!any) EditorGUILayout.LabelField("暂无后续");
         EditorGUILayout.Space(12);
-        EditorGUILayout.HelpBox("蓝线连接同项的相邻等级，绿线表示跨项前置。两项条件都满足后才能研究。\n\n从卡片的 + 拖到目标卡片可换前置。选中目标后按 Delete 可断开跨项连线。", MessageType.None);
+        EditorGUILayout.HelpBox("蓝线连接同项的相邻等级，绿线表示跨项前置。两项条件都满足后才能研究。\n\n悬停查看名称和编号。从右上角的 + 拖到目标圆标可换前置。选中目标后按 Delete 可断开跨项连线。", MessageType.None);
         if (EditorApplication.isPlayingOrWillChangePlaymode)
             EditorGUILayout.HelpBox("请在退出运行模式后保存。", MessageType.Info);
     }
@@ -436,7 +426,7 @@ public sealed partial class MineResearchEditorWindow : EditorWindow
         menu.ShowAsContext();
     }
 
-    /// <summary>用统一的中文研究名和等级标识一张卡片。</summary>
+    /// <summary>用统一的中文研究名和等级标识一个圆标。</summary>
     private string Label(Node node) => $"{names[node.talent]} {node.level} 级";
     #endregion
 }

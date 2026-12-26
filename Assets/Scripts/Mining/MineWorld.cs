@@ -506,7 +506,7 @@ internal sealed partial class MineWorld
         return target != default;
     }
 
-    /// <summary>一次只选择一个短按目标，休息工人优先于矿块和矿脉。</summary>
+    /// <summary>按下时先锁定打盹的工人，否则记录命中的矿块或矿脉。</summary>
     private (Worker sleeper, Chunk chunk, Vein vein) TapAt(Vector2 point)
     {
         var sleeper = WorkerAt(point, true);
@@ -515,15 +515,22 @@ internal sealed partial class MineWorld
         return (null, chunk, vein);
     }
 
-    /// <summary>短按只作用于原目标。工人仍在打盹才唤醒并提示，移动中的矿块只要仍可取就响应。</summary>
-    private void Tap((Worker sleeper, Chunk chunk, Vein vein) target, Vector2 point)
+    /// <summary>短按打盹的工人只唤醒。其余按前景散矿、工人装备、背景矿脉的顺序响应一次。</summary>
+    private void Tap((Worker sleeper, Chunk chunk, Vein vein) target, Vector2 point, Worker worker = null)
     {
-        if (target.sleeper is { Resting: true } sleeper)
+        if (target.sleeper != null || worker is { Resting: true })
         {
+            var sleeper = target.sleeper ?? worker;
+            if (!sleeper.Resting) return;
             Resume(sleeper);
             ++sleeper.WakeRevision;
         }
-        else if (target.chunk is { Index: >= 0, Fading: false, State: not Travel.Flying }) Collect(target.chunk);
+        else if (target.chunk != null)
+        {
+            if (target.chunk is { Index: >= 0, Fading: false, State: not Travel.Flying }) Collect(target.chunk);
+        }
+        else if (worker != null)
+            WorkerInspected?.Invoke(worker, BodyOrigin(worker) + Vector2.up * (WorkerHeight * 0.5f));
         else if (target.vein != null && target.vein.Contains(point)) Strike(target.vein, 1);
     }
 

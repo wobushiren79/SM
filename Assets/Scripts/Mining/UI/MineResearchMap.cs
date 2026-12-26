@@ -8,7 +8,7 @@ using UnityEngine.UI;
 public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IScrollHandler
 {
     #region 视口
-    private const float MinZoom = 0.65f, MaxZoom = 1.5f;
+    private const float MinZoom = 0.5f, MaxZoom = 1.5f;
     private readonly List<(Vector2, RectTransform)> nodes = new();
     private RectTransform viewport, graph, popup;
     private MineResearchEffects effects;
@@ -18,14 +18,19 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     private Button minus, plus;
     private float zoom = 1f;
     private int? pointer;
-    private Vector2 previous;
+    private Vector2 previous, savedOffset;
+    private float savedScale;
+    private System.Action<bool> overviewChanged;
+
+    /// <summary>全图中点按只定位，不会消耗金币。</summary>
+    internal bool Overview { get; private set; }
 
     /// <summary>仅在有效的左键拖动期间捕获指针。</summary>
     internal bool Dragging => pointer.HasValue;
 
     /// <summary>图层原点位于视口中心。缩放按钮以此为锚点。</summary>
     internal void Initialize(RectTransform content, MineResearchEffects overlay, Text label, Button decrease, Button increase,
-        RectTransform details, System.Action<MineResearchPress> preview)
+        RectTransform details, System.Action<MineResearchPress> preview, System.Action<bool> changeOverview)
     {
         viewport = (RectTransform)transform;
         graph = content;
@@ -36,25 +41,54 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         popup = details;
         popupGroup = popup.gameObject.AddComponent<CanvasGroup>();
         hoverChanged = preview;
+        overviewChanged = changeOverview;
         Center();
     }
 
     /// <summary>记录节点中心与显隐对象，平移范围随可见分支变化。</summary>
     internal void Include(Vector2 center, RectTransform card) => nodes.Add((center, card));
 
-    /// <summary>手动居中立即接管视口，节点解锁动画继续播放。</summary>
+    /// <summary>让起点落在视口下方正中，给上方的连续等级留出空间。</summary>
     internal void Center()
     {
         CancelPress();
+        following = Overview = false;
+        overviewChanged(false);
+        SetView(1f, Vector2.down * (viewport.sizeDelta.y * 0.5f - MineResearchPath.Margin));
+    }
+
+    /// <summary>进入全图前保存原视角，返回时按原倍率和位置恢复。</summary>
+    internal void ToggleOverview()
+    {
+        CancelPress();
         following = false;
-        SetView(1f, Vector2.zero);
+        Overview = !Overview;
+        overviewChanged(Overview);
+        if (!Overview)
+        {
+            SetView(savedScale, savedOffset);
+            return;
+        }
+        savedScale = zoom;
+        savedOffset = graph.anchoredPosition;
+        RefreshOverview();
+    }
+
+    /// <summary>只适配已揭示分支，隐藏的研究不占空间也不透露位置。</summary>
+    internal void RefreshOverview()
+    {
+        if (!Overview) return;
+        Bounds(out var min, out var max);
+        var size = max - min + Vector2.one * (2 * MineResearchPath.Margin);
+        float fit = Mathf.Min(1f, Mathf.Min(viewport.sizeDelta.x / size.x, viewport.sizeDelta.y / size.y));
+        SetView(fit, -(min + max) * (0.5f * fit));
     }
 
     /// <summary>固定鼠标下的图坐标，滚轮和加减按钮共用相同的缩放上下限。</summary>
     internal void Zoom(float direction, Vector2 anchor)
     {
         CancelPress();
-        if (Dragging) return;
+        if (Dragging || Overview) return;
         following = false;
         float scale = Mathf.Clamp(zoom + direction * 0.1f, MinZoom, MaxZoom);
         if (Mathf.Approximately(scale, zoom)) return;
@@ -67,25 +101,32 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         zoom = scale;
         graph.localScale = new Vector3(zoom, zoom, 1);
         zoomLabel.text = $"{Mathf.RoundToInt(zoom * 100f)}%";
-        minus.interactable = zoom > MinZoom;
-        plus.interactable = zoom < MaxZoom;
+        minus.interactable = !Overview && zoom > MinZoom;
+        plus.interactable = !Overview && zoom < MaxZoom;
         Pan(offset);
         if (Hovered != null && !Dragging) PlacePopup();
     }
 
-    /// <summary>按可见图的外接矩形限位，允许连续拖动穿过相距超过一屏的分支之间的空白。</summary>
-    private void Pan(Vector2 offset)
+    /// <summary>全图与拖动共用已揭示圆标中心的包围盒。</summary>
+    private void Bounds(out Vector2 min, out Vector2 max)
     {
-        Vector2 edge = viewport.sizeDelta * 0.5f - new Vector2(36, 18);
-        Vector2 min = Vector2.zero, max = Vector2.zero;
+        min = max = Vector2.zero;
         foreach (var (center, card) in nodes)
         {
             if (!card.gameObject.activeSelf) continue;
             min = Vector2.Min(min, center);
             max = Vector2.Max(max, center);
         }
+    }
+
+    /// <summary>按可见图的外接矩形限位，允许拖动穿过相距超过一屏的分支之间的空白。</summary>
+    private void Pan(Vector2 offset)
+    {
+        Vector2 edge = viewport.sizeDelta * 0.5f - Vector2.one * MineResearchPath.Margin * zoom;
+        Bounds(out var min, out var max);
         graph.anchoredPosition = Vector2.Max(-edge - max * zoom, Vector2.Min(edge - min * zoom, offset));
-        effects.SetView(new Rect((-viewport.sizeDelta * 0.5f - graph.anchoredPosition) / zoom, viewport.sizeDelta / zoom));
+        effects.SetView(new Rect((-viewport.sizeDelta * 0.5f - graph.anchoredPosition) / zoom, viewport.sizeDelta / zoom),
+            zoom, Overview);
     }
     #endregion
 
@@ -93,13 +134,13 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     private System.Action<MineResearchPress> hoverChanged;
     private bool canBuyOnPress;
 
-    /// <summary>当前指针下的卡片。拖动时只记录目标，松手后再恢复详情。</summary>
+    /// <summary>当前指针下的圆标。拖动时只记录目标，松手后再恢复详情。</summary>
     internal MineResearchPress Hovered { get; private set; }
 
-    /// <summary>正在按住的卡片。同一时间只跟踪一处。</summary>
+    /// <summary>正在按住的圆标。同一时间只跟踪一处。</summary>
     internal MineResearchPress Pressed { get; private set; }
 
-    /// <summary>指针在同一卡片内移动时不重复排版或更新文字。</summary>
+    /// <summary>指针在同一圆标内移动时不重复排版或更新文字。</summary>
     internal void Hover(MineResearchPress card)
     {
         if (Hovered == card) return;
@@ -107,7 +148,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         if (!Dragging) RefreshHover();
     }
 
-    /// <summary>移出或拖动时隐藏弹窗，并同步恢复原卡片的边框。</summary>
+    /// <summary>移出或拖动时隐藏弹窗，并同步恢复原圆标的边框。</summary>
     private void RefreshHover()
     {
         bool show = Hovered != null && !Dragging;
@@ -117,7 +158,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         popup.gameObject.SetActive(show);
     }
 
-    /// <summary>仅在流光抵达前让购买卡的详情让出连线，移到其它卡片仍即时预览。</summary>
+    /// <summary>仅在流光抵达前让购买圆标的详情让出连线，移到其它圆标仍即时预览。</summary>
     internal void CoverPopup(MineResearchPress card)
     {
         if (covered == card) return;
@@ -125,14 +166,16 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         popupGroup.alpha = covered != null && covered == Hovered ? 0f : 1f;
     }
 
-    /// <summary>弹窗与图层同级，取卡片上下空间较大的一侧，贴近裁剪边界时向内收。</summary>
+    /// <summary>弹窗与图层同级，优先贴在圆标侧边以免挡住上下等级，空间不足时再放到上方或下方。</summary>
     private void PlacePopup()
     {
         var border = (RectTransform)Hovered.transform.parent;
         var point = graph.anchoredPosition + border.anchoredPosition * zoom;
         var limit = (viewport.sizeDelta - popup.sizeDelta) * 0.5f - Vector2.one * 4f;
-        float offset = (border.sizeDelta.y * zoom + popup.sizeDelta.y) * 0.5f + 10f;
-        point.y += point.y > 0 ? -offset : offset;
+        float gap = MineResearchPath.Radius * zoom + 12f;
+        float side = point.x + (point.x > 0 ? -1 : 1) * (gap + popup.sizeDelta.x * 0.5f);
+        if (Mathf.Abs(side) <= limit.x) point.x = side;
+        else point.y += (point.y > 0 ? -1 : 1) * (gap + popup.sizeDelta.y * 0.5f);
         popup.anchoredPosition = new Vector2(Mathf.Round(Mathf.Clamp(point.x, -limit.x, limit.x)),
             Mathf.Round(Mathf.Clamp(point.y, -limit.y, limit.y)));
     }
@@ -145,13 +188,18 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         canBuyOnPress = card.canBuy;
     }
 
-    /// <summary>按下和同卡松手时都可购买才提交一次，迟到或重复的点击无效。</summary>
+    /// <summary>按下和在同一圆标松手时都可购买才提交一次，迟到或重复的点击无效。</summary>
     internal bool TakeClick(MineResearchPress card)
     {
         if (Pressed != card) return false;
         bool buy = canBuyOnPress && card.canBuy;
         CancelPress();
-        return buy;
+        if (!Overview) return buy;
+        Overview = false;
+        Hover(null);
+        overviewChanged(false);
+        SetView(1f, -((RectTransform)card.transform.parent).anchoredPosition);
+        return false;
     }
 
     /// <summary>丢弃此次按压，保留指针下的详情。</summary>
@@ -171,18 +219,20 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     {
         Vector2 size = max - min;
         startScale = zoom;
-        endScale = Mathf.Max(MinZoom, Mathf.Min(zoom, Mathf.Min(viewport.sizeDelta.x / size.x, viewport.sizeDelta.y / size.y)));
+        // 向下取整到显示的百分比，留出屏幕边距，避免两侧恰好贴边时浮点误差触发单点回退。
+        float fit = Mathf.Min((viewport.sizeDelta.x - 12) / size.x, (viewport.sizeDelta.y - 12) / size.y);
+        endScale = Mathf.Clamp(Mathf.Floor(fit * 100f) / 100f, MinZoom, zoom);
         startOffset = graph.anchoredPosition;
         Vector2 edge = viewport.sizeDelta * 0.5f;
         Vector2 lower = -edge - min * endScale, upper = edge - max * endScale;
         if (lower.x > upper.x || lower.y > upper.y)
         {
-            Vector2 half = new Vector2(MineResearchPath.Width, MineResearchPath.Height) * 0.5f;
+            Vector2 half = Vector2.one * MineResearchPath.Margin;
             lower = -edge - (focus - half) * endScale;
             upper = edge - (focus + half) * endScale;
         }
-        endOffset = new Vector2(Mathf.Clamp(startOffset.x, lower.x, upper.x),
-            Mathf.Clamp(startOffset.y, lower.y, upper.y));
+        var anchored = startOffset * (endScale / startScale);
+        endOffset = new Vector2(Mathf.Clamp(anchored.x, lower.x, upper.x), Mathf.Clamp(anchored.y, lower.y, upper.y));
         following = hasNewNodes && !Dragging && (startOffset != endOffset || startScale != endScale);
         drawUnlock = draw;
         revealDuration = duration;
@@ -222,7 +272,7 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
         if (progress >= 1f) drawUnlock = null;
     }
 
-    /// <summary>立即恢复卡片和连线的最终状态，保留当前平移和缩放以便继续操作。</summary>
+    /// <summary>立即恢复圆标和连线的最终状态，保留当前平移和缩放以便继续操作。</summary>
     internal void FinishReveal()
     {
         revealCancel?.Cancel();
@@ -237,6 +287,11 @@ public sealed class MineResearchMap : MonoBehaviour, IBeginDragHandler, IDragHan
     {
         if (Dragging || data.button != PointerEventData.InputButton.Left) return;
         CancelPress();
+        if (Overview)
+        {
+            data.eligibleForClick = false;
+            return;
+        }
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(viewport, data.pressPosition,
             data.pressEventCamera, out previous)) return;
         following = false;

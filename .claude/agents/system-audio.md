@@ -20,6 +20,8 @@ watched_files:
 
 ### 音频管理
 
+屏幕矿工的 `MineCelebration` 是本地循环曲，游戏层按需预填框架的音乐缓存，再用档内音量和配置倍率播放。对应入口见 [mine-audio](mine-audio.md)。
+
 桌面版由 [MineAudio.cs](../../Assets/Scripts/Mining/MineAudio.cs) 的两个 partial 扩展提供合成音效。场景入口先用 `AudioManager.PrepareMine` 绑定相机上的现有监听器，并把五种合成短音按 `PathSound/{AudioEnum}` 放进缓存。播放继续经过框架按 id 独立计算的 100 毫秒限频与 AudioInfo 音量缩放，矿场的音量和静音存入 MineSaveBean。硬币互碰和晶石碎裂在各自的单个片段内合成，详见 [mine-audio](mine-audio.md)。
 - **AudioHandler** - 音频逻辑处理单例 [FrameWork/Scripts/Component/Handler/AudioHandler.cs](../../Assets/FrameWork/Scripts/Component/Handler/AudioHandler.cs)
 - **AudioManager** - 音频资源与播放管理 [FrameWork/Scripts/Component/Manager/AudioManager.cs](../../Assets/FrameWork/Scripts/Component/Manager/AudioManager.cs)

@@ -64,43 +64,139 @@ public sealed class MineResearchLayout : ScriptableObject
                 Talent.Stun => Talent.Glove,
                 Talent.RestChance => Talent.Pick,
                 Talent.RestTime => Talent.Veins,
-                Talent.Skin => Talent.Shop,
+                Talent.Skin or Talent.Outfit => Talent.Shop,
+                Talent.Body => Talent.Outfit,
                 _ => null
             };
             for (int level = MineGame.UnlockLevel; level <= limits[i]; level++)
             {
-                int step = level - 1;
                 graph.Add(new Node
                 {
                     talent = talent, level = level,
                     parentId = level == MineGame.UnlockLevel && parent.HasValue
-                        ? MineGame.StepId(parent.Value, MineGame.UnlockLevel) : 0,
-                    point = talent switch
-                    {
-                        Talent.Speed => new Vector2Int(0, 84 * (step - 1)),
-                        Talent.Dig => new Vector2Int(-194 * step, 0),
-                        Talent.Crew => new Vector2Int(194 * step, 0),
-                        Talent.Pick => new Vector2Int(-194, 84 * step),
-                        Talent.Veins => new Vector2Int(194, 84 * step),
-                        Talent.Ore => new Vector2Int(-194, -84 * step),
-                        Talent.Shop => new Vector2Int(0, -84 * step),
-                        Talent.Skin => new Vector2Int(0, -84 * (step + 1)),
-                        Talent.Glove => new Vector2Int(194, -84 * step),
-                        Talent.Drop => new Vector2Int(-194 * (step + 1), -84),
-                        Talent.Stun => new Vector2Int(194 * (step + 1), -84),
-                        Talent.RestChance => new Vector2Int(-194 * (step + 1), 84),
-                        Talent.RestTime => new Vector2Int(194 * (step + 1), 84),
-                        _ => throw new ArgumentOutOfRangeException(nameof(talent))
-                    }
+                        ? MineGame.StepId(parent.Value, talent == Talent.Body ? limits[(int)Talent.Outfit] : MineGame.UnlockLevel) : 0
                 });
             }
         }
+        Arrange(graph);
         return graph;
+    }
+
+    // 从左到右保持相依的分支相邻，向上逐级延伸。间距取编辑器吸附网格的整数倍。
+    private static readonly Talent[] Columns =
+    {
+        Talent.Body, Talent.Outfit, Talent.Skin, Talent.Shop, Talent.Drop, Talent.Ore, Talent.Stun, Talent.Glove,
+        Talent.Speed, Talent.Dig, Talent.Pick, Talent.RestChance, Talent.Crew, Talent.Veins, Talent.RestTime
+    };
+    internal const int ColumnStep = 132, LevelStep = 84;
+
+    /// <summary>旧图续排套装、迁移英雄前置，再从末套接出身体替换。保留手调坐标，只修改副本。</summary>
+    internal List<Node> ExtendBranches(int[] limits)
+    {
+        if (nodes == null) return null;
+        var tips = new Node[limits.Length];
+        int left = int.MaxValue;
+        foreach (var node in nodes)
+        {
+            if (node == null || (uint)node.talent >= limits.Length) continue;
+            left = Math.Min(left, node.point.x);
+            int i = (int)node.talent;
+            if (tips[i] == null || tips[i].level < node.level) tips[i] = node;
+        }
+
+        List<Node> expanded = null;
+        for (int i = 0; i < tips.Length; ++i)
+        {
+            var tip = tips[i];
+            if (tip == null && (Talent)i == Talent.Outfit && limits[i] >= MineGame.UnlockLevel &&
+                tips[(int)Talent.Shop] is { } shop)
+            {
+                tip = new Node
+                {
+                    talent = Talent.Outfit, level = MineGame.UnlockLevel, parentId = shop.Id,
+                    point = new Vector2Int(left - ColumnStep, shop.point.y + LevelStep)
+                };
+                expanded ??= new List<Node>(nodes);
+                expanded.Add(tip);
+            }
+            if (tip == null || tip.level < MineGame.UnlockLevel || tip.level >= limits[i]) continue;
+            expanded ??= new List<Node>(nodes);
+            for (int level = tip.level + 1; level <= limits[i]; ++level)
+                expanded.Add(new Node
+                {
+                    talent = tip.talent, level = level,
+                    point = tip.point + Vector2Int.up * ((level - tip.level) * LevelStep)
+                });
+        }
+        int outfit = (int)Talent.Outfit;
+        if (expanded != null && outfit < limits.Length && limits[outfit] >= 17 && tips[outfit]?.level is 13 or 14)
+            MoveHeroLinks(expanded, tips[outfit].level);
+        int body = (int)Talent.Body;
+        if (body < limits.Length && limits[body] >= MineGame.UnlockLevel && tips[body] == null)
+        {
+            int last = MineGame.StepId(Talent.Outfit, limits[outfit]);
+            var parent = (expanded ?? nodes).Find(n => n?.Id == last);
+            if (parent != null)
+            {
+                expanded ??= new List<Node>(nodes);
+                expanded.Add(new Node
+                {
+                    talent = Talent.Body, level = MineGame.UnlockLevel, parentId = last,
+                    point = new Vector2Int(Math.Min(left, parent.point.x) - ColumnStep, parent.point.y + LevelStep)
+                });
+            }
+        }
+        return expanded ?? nodes;
+    }
+
+    /// <summary>十三、十四级旧图的最后两级均为英雄。保留手调坐标，将指向英雄和英雄自身要求的前置移到新等级。</summary>
+    private static void MoveHeroLinks(List<Node> graph, int oldMax)
+    {
+        int previous = MineGame.StepId(Talent.Outfit, oldMax);
+        int delta = 17 - oldMax;
+        for (int i = 0; i < graph.Count; ++i)
+        {
+            var node = graph[i];
+            if (node == null) continue;
+            if (node.parentId == previous || node.parentId == previous - 1)
+            {
+                graph[i] = node = node.Copy();
+                node.parentId += delta;
+            }
+            if (node.talent != Talent.Outfit || node.parentId == 0 ||
+                (node.level != oldMax && node.level != oldMax - 1)) continue;
+            var hero = graph.Find(n => n?.Id == node.Id + delta);
+            hero.parentId = node.parentId;
+            graph[i] = node.Copy();
+            graph[i].parentId = 0;
+        }
+    }
+
+    /// <summary>同一研究独占一列，层高取两个前置中较深的一项。前置缺失或循环时保留原坐标。</summary>
+    internal static bool Arrange(List<Node> graph)
+    {
+        var depth = new Dictionary<int, int> { [0] = -1 };
+        while (depth.Count <= graph.Count)
+        {
+            int count = depth.Count;
+            foreach (var node in graph)
+                if (depth.TryGetValue(node.Previous, out int previous) && depth.TryGetValue(node.parentId, out int parent))
+                    depth[node.Id] = Math.Max(previous, parent) + 1;
+            if (depth.Count == count) return false;
+        }
+        int origin = Array.IndexOf(Columns, Talent.Speed);
+        foreach (var node in graph)
+        {
+            int column = Array.IndexOf(Columns, node.talent);
+            if (column < 0) throw new ArgumentOutOfRangeException(nameof(node.talent));
+            node.point = new Vector2Int((column - origin) * ColumnStep, depth[node.Id] * LevelStep);
+        }
+        return true;
     }
     #endregion
 
     #region 合法性
-    /// <summary>检查成长表覆盖、跨项连线、逐级依赖环和卡片间距，返回第一个需要定位的节点。</summary>
+    /// <summary>检查成长表覆盖、跨项连线、逐级依赖环和圆标间距，返回第一个需要定位的节点。</summary>
     internal static string Validate(List<Node> graph, int[] limits, out int problem)
     {
         problem = 0;
@@ -142,7 +238,7 @@ public sealed class MineResearchLayout : ScriptableObject
             for (int j = 0; j < i; j++)
             {
                 var d = graph[i].point - graph[j].point;
-                if (Math.Abs(d.x) < MineResearchPath.Width + 8 && Math.Abs(d.y) < MineResearchPath.Height + 8)
+                if (Math.Abs(d.x) < MineResearchPath.Width + 8 && Math.Abs(d.y) < MineResearchPath.Height + MineResearchPath.RankOverhang + 8)
                     return $"节点 {problem} 与 {graph[j].Id} 太近，请留出 8 像素间距";
             }
         }

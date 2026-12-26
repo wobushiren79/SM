@@ -20,8 +20,8 @@ watched_files:
 
 1. `Sync` 根据 `Talent.Veins` 填充矿点，开局三处、读档、扩容和击碎重生都调用 `Place`。每块等概率抽取左、顶、右之一，`Side` 分别为 -1、0、1。再独立抽取沿边位置 `Along`，切屏和缩放沿用。
 2. `Place` 每次只抽一次边和位置，允许任意多块同边、交叠或原地重生。`Anchor` 在顶部两端各留 94，左右墙在底边与顶边分别留 226、130，避开基地和拐角。
-3. `ScreenMine.OnPick` 调用 `Press`。未按到工人就立即执行 `Pointer`，按到工人则由 `TapAt` 记住短按目标，松手才执行 `Tap`。休息员工优先，`PickMineral` 再检查下落、弹跳和地面矿，跳过飞往车斗或正在淡出的矿。`GroundHit` 从右向左倒序检查鼠标列及左右各一列的 `FrontAt`。矿块未命中时，排除远离左右墙和顶部的空白区域，再从 `Veins` 尾部向前判断 `Contains`，首个命中即结束。`Strike` 在耐久耗尽时先释放双方预订，再逐块抽取可重叠的[散矿落点](../mine-loot-system/SKILL.md)并刷新原矿点。检查员工出洞期间手动点击仍能破矿、回抛与重生。
-4. 升级矿物时按剩余耐久比例向上取整。已掉落的矿块保留原等级和售价，地面背层再次露出时从 `GroundItem.Tier` 恢复，入车时 `RecordDeliveries` 将 `Chunk.Tier` 写入车斗的下一个位置。矿点升级不改变已入车矿块的位置或矿级。伤害、耐久、售价与矿点数取自成长表。`MoveMiner` 每次落镐按 `EquipmentValue(false, w.Index)` 结算。研究、购买和发货都保留原镐伤，`CollectEquipment` 拾取矿镐后才切换等级。帽子不影响伤害，手动敲击固定一点。右键查看工人和拖动 RGB 滑杆都不调用 `Strike`。
+3. `ScreenMine.OnPick` 调用 `Press`。未按到工人就立即执行 `Pointer`，按到工人则由 `TapAt` 记住短按目标，松手才执行 `Tap`。单击工人时，前景散矿可优先拾取，背景矿脉不会受击。休息员工优先，`PickMineral` 再检查下落、弹跳和地面矿，跳过飞往车斗或正在淡出的矿。`GroundHit` 从右向左倒序检查鼠标列及左右各一列的 `FrontAt`。矿块未命中时，排除远离左右墙和顶部的空白区域，再从 `Veins` 尾部向前判断 `Contains`，首个命中即结束。`Strike` 在耐久耗尽时先释放双方预订，再逐块抽取可重叠的[散矿落点](../mine-loot-system/SKILL.md)并刷新原矿点。检查员工出洞期间手动点击仍能破矿、回抛与重生。
+4. 升级矿物时按剩余耐久比例向上取整。已掉落的矿块保留原等级和售价，地面背层再次露出时从 `GroundItem.Tier` 恢复，入车时 `RecordDeliveries` 将 `Chunk.Tier` 写入车斗的下一个位置。矿点升级不改变已入车矿块的位置或矿级。伤害、耐久、售价与矿点数取自成长表。301～310 依次对应煤矿、铜矿、银矿、金矿、钻石矿、琥珀、翡翠、宝石、紫金、星辉，十级耐久 3200，单块售价 165000。矿面与散矿的 UV 均按 `WorkerGear.OreTiers` 缓存。`MoveMiner` 每次落镐按 `EquipmentValue(false, w.Index)` 结算。研究、购买和发货都保留原镐伤，`CollectEquipment` 拾取矿镐后才切换等级。更换帽子、服装或身体不影响伤害，手动敲击固定一点。左键查看工人和拖动 RGB 滑杆都不调用 `Strike`。
 
 ## 矿点序号和矿级
 
@@ -33,6 +33,8 @@ watched_files:
 ## 贴边冒出与命中
 
 快速隐藏时 `MineView.SetHidden` 关闭矿脉画面，`ScreenMine` 同时跳过矿场点选和桌面命中。恢复时按当前冒出深度重画。
+
+制作人名单开启庆祝时，`ScreenMine` 跳过矿场命中和 `MineWorld.Advance`。核对耐久条暂时隐藏，关闭庆祝后原矿点的耐久、预订和冒出进度延续。
 
 - `MineVeinGraphic.Sample` 在判断 `VeinRevision` 前按工人总数调整网格 Z，给排队的员工也留出间距。矿面相对工人的前后位置与矿脉伸入屏幕的长度 `Vein.Depth` 独立。只招募时不用重建矿面几何或修改点击区域。
 - `Place` 和受击时用 `AnimateVein` 登记活动矿点，连续敲击只入列一次。`AdvanceVeins` 只推进活动列表，包含最后一次复位。矿级、位置和动画变化递增 `VeinRevision`，[批量显示](../mine-view-system/SKILL.md) 沿用原矿点序号和重叠顺序。

@@ -14,7 +14,7 @@ public static class MineWorkerTests
     #region 编辑态入口
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
 
-    /// <summary>先独立验证模型图标，再用实际预制体检查模型预算、同位遮挡、分组动画、换装与 RGB 肤色及两条装备绘制路径。</summary>
+    /// <summary>先独立验证模型图标，再用实际预制体轮换所有帽服，检查顶级工具预算、同位遮挡、分组动画、肤色及装备绘制。</summary>
     public static string Run()
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("请在编辑态验证工人");
@@ -39,18 +39,19 @@ public static class MineWorkerTests
                 var model = Object.Instantiate(source, root.transform, false);
                 model.transform.localScale = Vector3.one * (49.6f / (100f * WorkerRig.Height));
                 workers[i] = model.AddComponent<WorkerRig>();
-                workers[i].Pose(WorkerPose.Idle, 1, 0, i < 10 ? 5 : -5, 0);
+                workers[i].Pose(WorkerPose.Idle, 1, 0, i < 10 ? WorkerGear.ToolTiers : -WorkerGear.ToolTiers, 0);
             }
             int triangles = CheckModels(root, source);
             CheckSampling(workers[0], 0);
             CheckSampling(workers[11], 11);
             CheckWallRest(workers[2]);
+            CheckCeilingTransfer(workers[4]);
             CheckCeilingRopes(workers[4]);
-            CheckDragPoses(workers[3], 5);
-            CheckDragPoses(workers[12], -5);
-            CheckPickupPose(workers[6], 5, 0);
-            CheckPickupPose(workers[15], -5, 0);
-            CheckPickupPose(workers[15], -5, 3);
+            CheckDragPoses(workers[3], WorkerGear.ToolTiers);
+            CheckDragPoses(workers[12], -WorkerGear.ToolTiers);
+            CheckPickupPose(workers[6], WorkerGear.ToolTiers, 0);
+            CheckPickupPose(workers[15], -WorkerGear.ToolTiers, 0);
+            CheckPickupPose(workers[15], -WorkerGear.ToolTiers, WorkerGear.OreTiers);
             string gpu = "设备不支持实例化";
             if (SystemInfo.supportsInstancing)
             {
@@ -60,8 +61,9 @@ public static class MineWorkerTests
             }
             CheckDepth(workers);
             CheckHats(workers);
+            CheckSuits(workers);
             CheckAnimationGroups(source, root.transform);
-            return $"十种工具、两顶职业帽及十款外观图标轮廓独立，图集已释放。外观跨职业共享、翻滚接地、俯身拾取及职业帽恢复正常。满编待机 {triangles} 面、90 个单槽模型。三种尺寸同位分层正常。60 帧稳定采样 30 次，独立与分组骨骼一致，动画图已释放。个人换装与 RGB 肤色、脚步、转向、落镐、顶边双绳、双墙休息、点醒感叹号、离手、挣扎、下落和摔晕正常，{gpu}。";
+            return $"二十件工具、两顶职业帽、{MineGame.HatCount} 顶商店帽、衣架及 {MineGame.SuitCount} 套服装图标轮廓独立，图集已释放。帽服混搭、蒙皮跟随、跨职业共享、翻滚接地、俯身拾取及职业帽恢复正常。满编待机 {triangles} 面、90 个单槽模型。三种尺寸同位分层正常。60 帧稳定采样 30 次，独立与分组骨骼一致，动画图已释放。个人换装与 RGB 肤色、脚步、转向、落镐、顶边双绳、双墙休息、点醒感叹号、离手、挣扎、下落和摔晕正常，{gpu}。";
         }
         finally
         {
@@ -74,12 +76,12 @@ public static class MineWorkerTests
         }
     }
 
-    /// <summary>不创建工人即可生成工具、职业帽和商店外观。逐个检查透底留边、切面、轮廓差异、复用和释放。</summary>
+    /// <summary>不创建工人即可生成 57 张装备图标。逐个检查图集边界、透明留边、切面、轮廓差异、复用和释放。</summary>
     private static void CheckToolIcons()
     {
         var pixels = new MinePixels();
         const int tools = WorkerGear.ToolTiers * 2;
-        var icons = new Sprite[tools + 2 + MineGame.HatCount];
+        var icons = new Sprite[tools + 3 + MineGame.HatCount + MineGame.SuitCount];
         var shapes = new System.Collections.Generic.HashSet<uint>();
         Texture2D sheet = null;
         try
@@ -106,10 +108,19 @@ public static class MineWorkerTests
                 if (!icon || icon != pixels.HatIcon(true, style) || icon.texture != sheet)
                     throw new InvalidOperationException($"帽子 {style} 没有跨职业复用同一张装备图");
             }
+            for (int style = 0; style <= MineGame.SuitCount; ++style)
+            {
+                var icon = icons[tools + 2 + MineGame.HatCount + style] = pixels.SuitIcon(style);
+                if (!icon || icon != pixels.EquipmentIcon(GearSlot.Suit, true, style) || icon.texture != sheet)
+                    throw new InvalidOperationException($"服装 {style} 没有跨职业复用同一张装备图");
+            }
             var image = sheet.GetPixels32();
             foreach (var icon in icons)
             {
                 var rect = icon.rect;
+                if (rect.size != Vector2.one * WorkerGear.IconSize || rect.xMin < 0 || rect.yMin < 0 ||
+                    rect.xMax > sheet.width || rect.yMax > sheet.height)
+                    throw new InvalidOperationException($"{icon.name} 切片大小异常或超出装备图集");
                 int filled = 0;
                 uint shape = 2166136261;
                 var shades = new System.Collections.Generic.HashSet<Color32>();
@@ -136,15 +147,16 @@ public static class MineWorkerTests
             throw new InvalidOperationException("装备图集或精灵未随 MinePixels 释放");
     }
 
-    /// <summary>两职同款共享网格和材质，换装、翻滚与拖拽沿用原头部挂点，重置后各自恢复职业帽。</summary>
+    /// <summary>两职轮换全部帽款，检查同款共享网格和材质、翻滚与拖拽沿用头部挂点，重置后各自恢复职业帽。</summary>
     private static void CheckHats(WorkerRig[] workers)
     {
         const string head = "Rig/Hips/Spine/Head";
         var models = new System.Collections.Generic.HashSet<Mesh>();
         for (int style = 1; style <= MineGame.HatCount; ++style)
         {
-            var miner = workers[style - 1];
-            var porter = workers[workers.Length / 2 + style - 1];
+            int index = (style - 1) % (workers.Length / 2);
+            var miner = workers[index];
+            var porter = workers[workers.Length / 2 + index];
             var a = miner.transform.Find($"{head}/Helmet").GetComponent<MeshFilter>();
             var b = porter.transform.Find($"{head}/Cap").GetComponent<MeshFilter>();
             var helmet = a.sharedMesh;
@@ -174,6 +186,91 @@ public static class MineWorkerTests
             porter.SetHat(style);
         }
         CheckDepth(workers);
+    }
+
+    /// <summary>两职轮换全部服装，检查两侧衣袖及四套动物服、两套战衣的手脚随骨骼移动。还原时不动帽子。</summary>
+    private static void CheckSuits(WorkerRig[] workers)
+    {
+        var models = new System.Collections.Generic.HashSet<Mesh>();
+        var baked = new Mesh();
+        try
+        {
+            for (int style = 1; style <= MineGame.SuitCount; ++style)
+            {
+                int index = (style - 1) % (workers.Length / 2);
+                var miner = workers[index];
+                var porter = workers[workers.Length / 2 + index];
+                var skin = miner.GetComponentInChildren<SkinnedMeshRenderer>();
+                miner.SetSuit(style);
+                porter.SetSuit(style);
+                miner.Pose(WorkerPose.Idle, 1, 0, 1, 0);
+                porter.Pose(WorkerPose.Carry, -1, 0.1f, -5, 3);
+                var a = miner.transform.Find("Suit").GetComponent<SkinnedMeshRenderer>();
+                var b = porter.transform.Find("Suit").GetComponent<SkinnedMeshRenderer>();
+                if (!a.gameObject.activeInHierarchy || !b.gameObject.activeInHierarchy || a.sharedMesh != b.sharedMesh ||
+                    !models.Add(a.sharedMesh) || a.sharedMaterial != b.sharedMaterial || a.sharedMesh.subMeshCount != 1 ||
+                    a.rootBone != skin.rootBone || a.rootBone == b.rootBone || a.sharedMesh.bindposeCount != skin.bones.Length)
+                    throw new InvalidOperationException($"服装 {style} 网格、材质或骨骼绑定错误");
+                a.BakeMesh(baked, true);
+                var standing = baked.vertices;
+                var limbs = SuitBones(miner, style);
+                var before = limbs.ConvertAll(bone => bone.worldToLocalMatrix * a.transform.localToWorldMatrix);
+                var worn = (Transform)typeof(WorkerRig).GetField("hat", Private).GetValue(miner);
+                var hat = worn.GetComponent<MeshFilter>();
+                var model = hat.sharedMesh;
+                miner.Pose(WorkerPose.Drag, 1, 0.2f, 1, 0);
+                a.BakeMesh(baked, true);
+                var lifted = baked.vertices;
+                if (!a.gameObject.activeInHierarchy) throw new InvalidOperationException($"服装 {style} 拖拽时消失");
+                for (int i = 0; i < limbs.Count; ++i)
+                    CheckSuitBinding(standing, lifted, before[i], limbs[i].worldToLocalMatrix * a.transform.localToWorldMatrix,
+                        style, limbs[i].name);
+                miner.SetSuit(0);
+                miner.Pose(WorkerPose.Idle, 1, 0, 1, 0);
+                if (a.gameObject.activeSelf || !b.gameObject.activeSelf || !hat.gameObject.activeInHierarchy || hat.sharedMesh != model)
+                    throw new InvalidOperationException($"服装 {style} 还原时影响他人或帽子");
+                miner.SetSuit(style);
+            }
+            CheckDepth(workers);
+        }
+        finally
+        {
+            Object.DestroyImmediate(baked);
+        }
+    }
+
+    /// <summary>所有款式都检查上臂。从熊猫套开始另查双侧前臂、大腿、小腿和脚。</summary>
+    private static System.Collections.Generic.List<Transform> SuitBones(WorkerRig worker, int style)
+    {
+        var hips = worker.transform.Find("Rig/Hips");
+        var limbs = new System.Collections.Generic.List<Transform>();
+        foreach (string side in new[] { "L", "R" })
+        {
+            var arm = hips.Find($"Spine/UpperArm.{side}");
+            limbs.Add(arm);
+            if (style < 12) continue;
+            var thigh = hips.Find($"Thigh.{side}");
+            var shin = thigh.Find($"Shin.{side}");
+            limbs.Add(arm.Find($"Forearm.{side}"));
+            limbs.Add(thigh);
+            limbs.Add(shin);
+            limbs.Add(shin.Find($"Foot.{side}"));
+        }
+        return limbs;
+    }
+
+    /// <summary>切换姿势后，衣物顶点应随对应骨骼移动，并在该骨骼局部坐标中保持位置。</summary>
+    private static void CheckSuitBinding(Vector3[] standing, Vector3[] lifted, Matrix4x4 before, Matrix4x4 after,
+        int style, string bone)
+    {
+        int following = 0;
+        for (int i = 0; i < standing.Length; ++i)
+        {
+            if (Vector3.Distance(standing[i], lifted[i]) < 0.01f) continue;
+            if (Vector3.Distance(before.MultiplyPoint3x4(standing[i]), after.MultiplyPoint3x4(lifted[i])) < 0.001f)
+                ++following;
+        }
+        if (following < 8) throw new InvalidOperationException($"服装 {style} 未随 {bone} 移动");
     }
 
     /// <summary>检查两职各十人共用轻量身体、发型和装备材质。原模型仍能从预制体取得。</summary>
@@ -213,7 +310,7 @@ public static class MineWorkerTests
     #endregion
 
     #region 采样
-    /// <summary>全员共用同一脚底坐标，核对缩放和转向前后每人的身体、装备、货物与停工标记均在相邻工人之前。</summary>
+    /// <summary>全员共用同一脚底坐标，核对缩放和转向前后每人的身体、十级装备与货物、停工标记均在相邻工人之前。</summary>
     private static void CheckDepth(WorkerRig[] workers)
     {
         var feet = new Vector2(240, 110);
@@ -228,12 +325,13 @@ public static class MineWorkerTests
                 {
                     Position = feet, Waiting = false, Porter = porter, Facing = (i % 2 == 0 ? 1 : -1) * (size > 1f ? -1 : 1),
                     Pose = porter ? WorkerPose.Carry : i % 2 == 0 ? WorkerPose.CeilingMine : WorkerPose.WallMine,
-                    Cargo = porter ? 5 : 0, Phase = 1f,
+                    Phase = 1f,
                     Pause = i % 4 == 0 ? MineWorld.PauseKind.Rest : MineWorld.PauseKind.None
                 };
+                if (porter) state.CargoTiers.Add(WorkerGear.OreTiers);
                 var rig = workers[i];
                 rig.transform.localScale = Vector3.one * (MineWorld.Body * size / (100f * WorkerRig.Height));
-                rig.Present(state, i, porter ? -5 : 5, 0, true);
+                rig.Present(state, i, porter ? -WorkerGear.ToolTiers : WorkerGear.ToolTiers, 0, true);
                 Vector3 position = rig.transform.localPosition;
                 if (size == 1f) depths[i] = position.z;
                 if ((Vector2)position != feet * 0.01f || position.z != depths[i])
@@ -256,12 +354,13 @@ public static class MineWorkerTests
     /// <summary>脚底寻路坐标不动，骨架从矿沿支撑点移回两侧墙面，休息与复工都不能弹回矿点。</summary>
     private static void CheckWallRest(WorkerRig worker)
     {
+        const int level = WorkerGear.ToolTiers;
         var rig = worker.transform.Find("Rig");
         float mine = WorkerRig.MineOffset * worker.transform.lossyScale.x;
         float wall = (MineWorld.Wall - MineWorld.Body * MineWorld.WallReach) * 0.01f;
         foreach (int side in new[] { -1, 1 })
         {
-            worker.Pose(WorkerPose.WallMine, side, 1, 5, 0);
+            worker.Pose(WorkerPose.WallMine, side, 1, level, 0);
             Vector3 hit = rig.position;
             if (Mathf.Abs((hit.x - worker.transform.position.x) * side - mine) > 0.0001f)
                 throw new InvalidOperationException($"侧墙 {side} 落镐时未落在矿沿支撑点");
@@ -274,23 +373,70 @@ public static class MineWorkerTests
             float center = worker.transform.position.y + 0.66f * MineWorld.Body * 0.01f;
             if (depth < 0f || depth > 0.12f || Mathf.Abs(tip.y - center) > 0.05f || (edge - toe.x) * side > 0.27f)
                 throw new InvalidOperationException($"侧墙 {side} 镐尖或落脚点偏离矿体");
-            worker.Pose(WorkerPose.WallReturn, side, 0, 5, 0);
+            worker.Pose(WorkerPose.WallReturn, side, 0, level, 0);
             if (Vector3.Distance(hit, rig.position) > 0.0001f) throw new InvalidOperationException("收镐首帧跳位");
-            worker.Pose(WorkerPose.WallReturn, side, 0.5f, 5, 0);
+            worker.Pose(WorkerPose.WallReturn, side, 0.5f, level, 0);
             if (Mathf.Abs((rig.position.x - hit.x) * side - (wall - mine) * 0.5f) > 0.001f)
                 throw new InvalidOperationException("侧挖破矿后没有向墙面横移");
-            worker.Pose(WorkerPose.WallReturn, side, 1, 5, 0);
+            worker.Pose(WorkerPose.WallReturn, side, 1, level, 0);
             Vector3 resting = rig.position;
             if (Mathf.Abs((resting.x - worker.transform.position.x) * side - wall) > 0.001f)
                 throw new InvalidOperationException($"侧墙 {side} 收镐末帧未贴墙");
             foreach (float elapsed in new[] { 0f, 0.3f, 1f, 4.9f })
             {
-                worker.Pose(WorkerPose.WallClimb, side, 0, 5, 0, true, false, elapsed);
+                worker.Pose(WorkerPose.WallClimb, side, 0, level, 0, true, false, elapsed);
                 if (Vector3.Distance(resting, rig.position) > 0.0001f)
                     throw new InvalidOperationException($"侧墙 {side} 休息时未贴墙");
             }
-            worker.Pose(WorkerPose.WallDescend, side, 0.02f, 5, 0);
+            worker.Pose(WorkerPose.WallDescend, side, 0.02f, level, 0);
             if (Vector3.Distance(resting, rig.position) > 0.0001f) throw new InvalidOperationException("醒来后离墙跳位");
+        }
+    }
+
+    /// <summary>从两种换手极限姿势进入仰挖，检查第一帧、背后接镐和慢帧跨过首镐后的握点。</summary>
+    private static void CheckCeilingTransfer(WorkerRig worker)
+    {
+        var hips = worker.transform.Find("Rig/Hips");
+        var spine = hips.Find("Spine");
+        var pick = worker.transform.Find("Pick");
+        float scale = worker.transform.lossyScale.y;
+        foreach (int facing in new[] { -1, 1 })
+        foreach (float stride in new[] { 0.25f, 0.75f })
+        {
+            worker.Pose(WorkerPose.CeilingClimb, facing, stride, 5, 0);
+            string side = facing > 0 ? "R" : "L";
+            var grip = spine.Find($"UpperArm.{side}/Forearm.{side}/Grip.{side}");
+            var ropes = Array.FindAll(worker.GetComponentsInChildren<Transform>(), t => t.name == "Rope");
+            if (ropes.Length != 2) throw new InvalidOperationException("顶边取镐前缺少双绳");
+            var joints = new[] { hips, spine, spine.Find("Head"), hips.Find("Thigh.L"), hips.Find("Thigh.R"),
+                grip, pick, ropes[0], ropes[1] };
+            var before = Array.ConvertAll(joints, t => (t.position, t.rotation, t.localScale));
+            worker.Pose(WorkerPose.CeilingMine, facing, 0, 5, 0);
+            for (int i = 0; i < joints.Length; ++i)
+            {
+                var joint = joints[i];
+                if (Vector3.Distance(before[i].position, joint.position) > 0.0001f ||
+                    Quaternion.Angle(before[i].rotation, joint.rotation) > 0.1f ||
+                    Vector3.Distance(before[i].localScale, joint.localScale) > 0.0001f)
+                    throw new InvalidOperationException($"顶攀转仰挖首帧跳变，朝向 {facing}，步幅 {stride}，节点 {joint.name}");
+            }
+
+            float start = Mathf.Abs(ropes[0].TransformPoint(Vector3.up).x - worker.transform.position.x) / scale;
+            worker.Pose(WorkerPose.CeilingMine, facing, 0.165f, 5, 0);
+            float spread = Mathf.Abs(ropes[0].TransformPoint(Vector3.up).x - worker.transform.position.x) / scale;
+            if (spread <= start || spread >= 1.5f || Vector3.Distance(pick.position, spine.TransformPoint(0, 0.055f, 0.32f)) > 0.0001f)
+                throw new InvalidOperationException("顶边松手时顶锚没有逐渐分开或矿镐提前脱离背带");
+            worker.Pose(WorkerPose.CeilingMine, facing, 0.33f, 5, 0);
+            if (Vector3.Distance(grip.position, pick.position) > scale * 0.01f ||
+                Vector3.Distance(pick.position, spine.TransformPoint(0, 0.055f, 0.32f)) > scale * 0.01f)
+                throw new InvalidOperationException("顶边反手接镐时手掌与背挂点错开");
+            // 模拟慢帧跳过落镐，下一轮不能再从背上取一次。
+            foreach (float phase in new[] { 0.52f, 0.04f })
+            {
+                worker.Pose(WorkerPose.CeilingMine, facing, phase, 5, 0);
+                if (Vector3.Distance(grip.position, pick.position) > 0.0001f)
+                    throw new InvalidOperationException($"顶边取镐后脱手，朝向 {facing}，相位 {phase}");
+            }
         }
     }
 
@@ -435,12 +581,12 @@ public static class MineWorkerTests
         state.Facing = -1;
         state.Pose = index == 0 ? WorkerPose.WallMine : WorkerPose.Throw;
         state.Phase = 0.95f;
-        state.Cargo = index == 0 ? 0 : 5;
+        if (index != 0) state.CargoTiers.Add(5);
         rig.Present(state, index, level, 0, false);
         if ((float)phase.GetValue(rig) != state.Phase || index != 0 && !rig.transform.Find("Ore").gameObject.activeSelf)
             throw new InvalidOperationException("切换动作或持货未及时更新");
         state.Phase = index == 0 ? 1f : 0.99f;
-        state.Cargo = 0;
+        state.CargoTiers.Clear();
         rig.Present(state, index, level, 0, false);
         if ((float)phase.GetValue(rig) != state.Phase || index != 0 && rig.transform.Find("Ore").gameObject.activeSelf)
             throw new InvalidOperationException("落镐或货物离手延后");
@@ -512,7 +658,7 @@ public static class MineWorkerTests
             new() { Pose = WorkerPose.Walk, Facing = 1 },
             new() { Pose = WorkerPose.Idle, Facing = -1, Porter = true },
             new() { Pose = WorkerPose.WallMine, Facing = 1 },
-            new() { Pose = WorkerPose.Carry, Facing = -1, Porter = true, Cargo = 5 }
+            new() { Pose = WorkerPose.Carry, Facing = -1, Porter = true, CargoTiers = { 2, 5 } }
         };
         var solo = new WorkerRig[states.Length];
         var batch = new WorkerRig[states.Length];
@@ -521,7 +667,7 @@ public static class MineWorkerTests
         var release = typeof(WorkerRig).GetMethod("OnDestroy", Private);
         try
         {
-            for (int frame = 0; frame < 80; ++frame)
+            for (int frame = 0; frame < 106; ++frame)
             {
                 // 同帧重排不应推进控制器；中途切换帧率时，跨过常规节拍也只采样一次。
                 bool resized = frame == 18;
@@ -633,9 +779,10 @@ public static class MineWorkerTests
         int level = porter ? -5 : 5;
         var w = new MineWorld.Worker
         {
-            Waiting = false, Porter = porter, Cargo = porter ? 2 : 0, Pause = MineWorld.PauseKind.Rest,
+            Waiting = false, Porter = porter, Pause = MineWorld.PauseKind.Rest,
             Pose = pose == WorkerPose.CeilingClimb ? WorkerPose.CeilingMine : pose
         };
+        if (porter) w.CargoTiers.Add(2);
         rig.Present(w, index, level, 0, true);
         group.Flush();
         var marks = rig.GetComponentsInChildren<SpriteRenderer>();
@@ -678,7 +825,7 @@ public static class MineWorkerTests
             throw new InvalidOperationException($"{pose} 再次停工时感叹号未被替换");
     }
 
-    /// <summary>交替测试关键帧和持续上下攀爬，同组两名搬运工分别触及步速上下限。</summary>
+    /// <summary>交替测试关键帧、上下攀爬与顶边首镐，同组两名搬运工分别触及步速上下限。</summary>
     private static void UpdateGroupStates(MineWorld.Worker[] states, int frame)
     {
         states[0].Position.x = frame;
@@ -688,13 +835,18 @@ public static class MineWorkerTests
         states[1].Phase = Mathf.Max(0, frame - 15) * 0.004f;
         var miner = states[2];
         if (frame < 50) miner.Phase = frame == 24 ? 1f : frame % 24 / 24f;
-        else
+        else if (frame < 80)
         {
             // 同组工人继续行走，手动图的采样不能重置逐帧攀爬的手脚。
             miner.Pose = frame < 65 ? WorkerPose.WallClimb : WorkerPose.WallDescend;
             float cycles = Mathf.Min(frame - 50, 80 - frame) / 12f;
             miner.Position.y = cycles * WorkerRig.Height * MineWorld.WallStride * 100f;
             miner.Phase = Mathf.Repeat(cycles, 1f);
+        }
+        else
+        {
+            miner.Pose = frame < 85 ? WorkerPose.CeilingClimb : WorkerPose.CeilingMine;
+            miner.Phase = frame < 85 ? (frame - 80) / 16f : (frame - 85) / 20f;
         }
         var porter = states[3];
         porter.Phase = Mathf.Repeat(frame * 0.09f, 1f);
@@ -704,7 +856,7 @@ public static class MineWorkerTests
         porter.PauseTime = porter.Pause == MineWorld.PauseKind.None ? 0 : (frame % 2) / 60f;
         if (frame == 46) porter.Pose = WorkerPose.Throw;
         if (frame >= 46) porter.Phase = Mathf.Clamp01((frame - 46) / 16f);
-        if (frame == 62) porter.Cargo = 0;
+        if (frame == 62) porter.CargoTiers.Clear();
     }
 
     /// <summary>核对动作相位、控制器时间、根位移和全部蒙皮关节，捕捉同组提前刷新时其他人的自定义姿势被覆盖。</summary>

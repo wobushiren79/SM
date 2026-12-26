@@ -44,200 +44,200 @@ MonoBehaviour:
   - talent: 1
     level: 2
     parentId: 102
-    point: {x: -194, y: 0}
+    point: {x: 132, y: 84}
   - talent: 1
     level: 3
     parentId: 0
-    point: {x: -388, y: 0}
+    point: {x: 132, y: 168}
   - talent: 1
     level: 4
     parentId: 0
-    point: {x: -582, y: 0}
+    point: {x: 132, y: 252}
   - talent: 1
     level: 5
     parentId: 0
-    point: {x: -776, y: 0}
+    point: {x: 132, y: 336}
   - talent: 1
     level: 6
     parentId: 0
-    point: {x: -970, y: 0}
+    point: {x: 132, y: 420}
   - talent: 1
     level: 7
     parentId: 0
-    point: {x: -1164, y: 0}
+    point: {x: 132, y: 504}
   - talent: 1
     level: 8
     parentId: 0
-    point: {x: -1358, y: 0}
+    point: {x: 132, y: 588}
   - talent: 2
     level: 2
     parentId: 102
-    point: {x: -194, y: -84}
+    point: {x: -396, y: 84}
   - talent: 2
     level: 3
     parentId: 0
-    point: {x: -194, y: -168}
+    point: {x: -396, y: 168}
   - talent: 2
     level: 4
     parentId: 0
-    point: {x: -194, y: -252}
+    point: {x: -396, y: 252}
   - talent: 2
     level: 5
     parentId: 0
-    point: {x: -194, y: -336}
+    point: {x: -396, y: 336}
   - talent: 3
     level: 2
     parentId: 102
-    point: {x: 194, y: 0}
+    point: {x: 528, y: 84}
   - talent: 3
     level: 3
     parentId: 0
-    point: {x: 388, y: 0}
+    point: {x: 528, y: 168}
   - talent: 3
     level: 4
     parentId: 0
-    point: {x: 582, y: 0}
+    point: {x: 528, y: 252}
   - talent: 3
     level: 5
     parentId: 0
-    point: {x: 776, y: 0}
+    point: {x: 528, y: 336}
   - talent: 3
     level: 6
     parentId: 0
-    point: {x: 970, y: 0}
+    point: {x: 528, y: 420}
   - talent: 4
     level: 2
     parentId: 402
-    point: {x: 194, y: 84}
+    point: {x: 660, y: 168}
   - talent: 4
     level: 3
     parentId: 0
-    point: {x: 194, y: 168}
+    point: {x: 660, y: 252}
   - talent: 4
     level: 4
     parentId: 0
-    point: {x: 194, y: 252}
+    point: {x: 660, y: 336}
   - talent: 4
     level: 5
     parentId: 0
-    point: {x: 194, y: 336}
+    point: {x: 660, y: 420}
   - talent: 4
     level: 6
     parentId: 0
-    point: {x: 194, y: 420}
+    point: {x: 660, y: 504}
   - talent: 5
     level: 2
     parentId: 202
-    point: {x: -194, y: 84}
+    point: {x: 264, y: 168}
   - talent: 5
     level: 3
     parentId: 0
-    point: {x: -194, y: 168}
+    point: {x: 264, y: 252}
   - talent: 5
     level: 4
     parentId: 0
-    point: {x: -194, y: 252}
+    point: {x: 264, y: 336}
   - talent: 5
     level: 5
     parentId: 0
-    point: {x: -194, y: 336}
+    point: {x: 264, y: 420}
   - talent: 6
     level: 2
     parentId: 102
-    point: {x: 194, y: -84}
+    point: {x: -132, y: 84}
   - talent: 6
     level: 3
     parentId: 0
-    point: {x: 194, y: -168}
+    point: {x: -132, y: 168}
   - talent: 6
     level: 4
     parentId: 0
-    point: {x: 194, y: -252}
+    point: {x: -132, y: 252}
   - talent: 6
     level: 5
     parentId: 0
-    point: {x: 194, y: -336}
+    point: {x: -132, y: 336}
   - talent: 7
     level: 2
     parentId: 302
-    point: {x: -388, y: -84}
+    point: {x: -528, y: 168}
   - talent: 7
     level: 3
     parentId: 0
-    point: {x: -582, y: -84}
+    point: {x: -528, y: 252}
   - talent: 7
     level: 4
     parentId: 0
-    point: {x: -776, y: -84}
+    point: {x: -528, y: 336}
   - talent: 7
     level: 5
     parentId: 0
-    point: {x: -970, y: -84}
+    point: {x: -528, y: 420}
   - talent: 8
     level: 2
     parentId: 702
-    point: {x: 388, y: -84}
+    point: {x: -264, y: 168}
   - talent: 8
     level: 3
     parentId: 0
-    point: {x: 582, y: -84}
+    point: {x: -264, y: 252}
   - talent: 8
     level: 4
     parentId: 0
-    point: {x: 776, y: -84}
+    point: {x: -264, y: 336}
   - talent: 8
     level: 5
     parentId: 0
-    point: {x: 970, y: -84}
+    point: {x: -264, y: 420}
   - talent: 8
     level: 6
     parentId: 0
-    point: {x: 1164, y: -84}
+    point: {x: -264, y: 504}
   - talent: 9
     level: 2
     parentId: 602
-    point: {x: -388, y: 84}
+    point: {x: 396, y: 252}
   - talent: 9
     level: 3
     parentId: 0
-    point: {x: -582, y: 84}
+    point: {x: 396, y: 336}
   - talent: 9
     level: 4
     parentId: 0
-    point: {x: -776, y: 84}
+    point: {x: 396, y: 420}
   - talent: 9
     level: 5
     parentId: 0
-    point: {x: -970, y: 84}
+    point: {x: 396, y: 504}
   - talent: 9
     level: 6
     parentId: 0
-    point: {x: -1164, y: 84}
+    point: {x: 396, y: 588}
   - talent: 10
     level: 2
     parentId: 502
-    point: {x: 388, y: 84}
+    point: {x: 792, y: 252}
   - talent: 10
     level: 3
     parentId: 0
-    point: {x: 582, y: 84}
+    point: {x: 792, y: 336}
   - talent: 10
     level: 4
     parentId: 0
-    point: {x: 776, y: 84}
+    point: {x: 792, y: 420}
   - talent: 10
     level: 5
     parentId: 0
-    point: {x: 970, y: 84}
+    point: {x: 792, y: 504}
   - talent: 10
     level: 6
     parentId: 0
-    point: {x: 1164, y: 84}
+    point: {x: 792, y: 588}
   - talent: 11
     level: 2
     parentId: 102
-    point: {x: 0, y: -84}
+    point: {x: -660, y: 84}
   - talent: 12
     level: 2
     parentId: 1402
-    point: {x: 0, y: -168}
+    point: {x: -792, y: 168}

@@ -62,7 +62,9 @@ internal static class MineGmTests
         var reopened = new MineWorld(restored, save, 1280, 720, 48);
         Check(restored.GmCompleted(GmPreset.MaxAll) && reopened.StockCount == 0 && restored.Gold == long.MaxValue,
             "重开后开发指令进度丢失或残留局内矿块");
-        Check(restored.ShopOpen && restored.SkinUnlocked && restored.SkinColor(false, 0).Equals(legacy) &&
+        Check(restored.ShopOpen && restored.SkinUnlocked && restored.BodyUnlocked &&
+            restored.CosmeticCost(GearSlot.Body, MineGame.BodyCount) > 0 && restored.OwnedCosmetics(GearSlot.Body, 1) == 0 &&
+            restored.SkinColor(false, 0).Equals(legacy) &&
             restored.SetSkin(false, 0, white) && restored.GmCompleted(GmPreset.MaxAll) && reopened.Workers.TrueForAll(w =>
             restored.EquipmentLevel(w.Porter, w.Index) == restored.MaxLevel(w.Porter ? Talent.Glove : Talent.Pick)),
             "一键最强后商店未开放、肤色改变或装备未穿戴");

@@ -149,6 +149,25 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ScreenMine
   workerPrefab: {fileID: 4762457585582193997, guid: 4b471e1c39982174fbdabb9f5f22abd2, type: 3}
+  bodyPrefabs:
+  - {fileID: 7766458427488217838, guid: 3dd1da9df516a6c47960ed7aae099656, type: 3}
+  - {fileID: 8189632473403808517, guid: 21fbeaffc1ff2c04a8b2650bc742e309, type: 3}
+  - {fileID: 2149863099727125119, guid: fcb30d5c711682d4582c85624e353087, type: 3}
+  - {fileID: 4231602054649412942, guid: ee56de20755a4df499a0af9ad3145c66, type: 3}
+  - {fileID: 8435754064105507222, guid: 7e12398d57842b7499e1e87ab8b2fd7e, type: 3}
+  - {fileID: 3806074796076880966, guid: f1ee9e1b5d03f3046a1c54695fe60e39, type: 3}
+  - {fileID: 3472871093177289194, guid: 0b41ad6cbf58ce64391f9d5e65ab4a20, type: 3}
+  - {fileID: 9059325105061215451, guid: 9b55b8d4cb9c4b249b4841226466406b, type: 3}
+  bodyIcons:
+  - {fileID: 21300000, guid: 65fd344690f53884280ba99d76b2aea4, type: 3}
+  - {fileID: 21300000, guid: e0aa877887d649b419ec7cb74e0fb60f, type: 3}
+  - {fileID: 21300000, guid: 3d9304bc88bebb8408eadf08868a8d2c, type: 3}
+  - {fileID: 21300000, guid: 18416baccccdac24682efe57b91cf501, type: 3}
+  - {fileID: 21300000, guid: 05ed26df5acf61045a45e061648ede01, type: 3}
+  - {fileID: 21300000, guid: c83eb4dc9c887854dae0c24ed035d101, type: 3}
+  - {fileID: 21300000, guid: 54f6940aa301ca54b8b73743f33de945, type: 3}
+  - {fileID: 21300000, guid: e9f8d4f2acbdadf4cb58bc899f930123, type: 3}
+  - {fileID: 21300000, guid: f860e9678f7ef2d41b45202281c2baa7, type: 3}
   worldCamera: {fileID: 519420031}
 --- !u!4 &362642307
 Transform:

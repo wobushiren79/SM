@@ -38,7 +38,7 @@ public sealed partial class MineGame
         return true;
     }
 
-    /// <summary>补齐本职业的最高档装备并全员穿戴，保留肤色和其他档位库存。</summary>
+    /// <summary>补齐并穿戴本职业最高档工具，保留已有外观、外观派送和其他档位库存。</summary>
     private void EquipBest(bool porter)
     {
         int best = MaxLevel(EquipmentTalent(porter));
@@ -46,8 +46,7 @@ public sealed partial class MineGame
         if (best >= UnlockLevel) Stock(porter)[best - UnlockLevel] = outfits.Length;
         for (int i = 0; i < outfits.Length; ++i)
         {
-            // 预设覆盖工具任务，帽子派送照常进行。
-            if (reservations.TryGetValue((porter, i), out var item) && !item.hat)
+            if (reservations.TryGetValue((porter, i), out var item) && item.slot == GearSlot.Tool)
                 reservations.Remove((porter, i));
             outfits[i].level = best;
         }

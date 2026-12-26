@@ -13,6 +13,10 @@ public sealed class ScreenMine : MonoBehaviour
 {
     #region 会话
     [SerializeField] private GameObject workerPrefab;
+    [Tooltip("从 1 号起依次为 DeepSeek、GPT、Claude、Gemini、Grok、Kimi、千问、GLM。")]
+    [SerializeField] private GameObject[] bodyPrefabs = new GameObject[MineGame.BodyCount];
+    [Tooltip("0 号为原工人，1～8 号按整模预制体顺序排列。")]
+    [SerializeField] private Sprite[] bodyIcons = new Sprite[MineGame.BodyCount + 1];
     [SerializeField] private Camera worldCamera;
 
     private readonly DesktopOverlay desktop = new();
@@ -37,7 +41,7 @@ public sealed class ScreenMine : MonoBehaviour
     private bool reportingSave;
     private (float volume, bool muted) appliedAudio;
 
-    /// <summary>初始化桌面、矿车和相机抗锯齿，选定进度前不创建矿场或写入存档。</summary>
+    /// <summary>初始化桌面、矿车、共用头像和相机抗锯齿，选定进度前不创建矿场或写入存档。</summary>
     private void Awake()
     {
         if (!workerPrefab || !worldCamera)
@@ -50,7 +54,7 @@ public sealed class ScreenMine : MonoBehaviour
         Application.runInBackground = true;
         desktop.InitializeFrameRate();
         lifetime = GTask.NewCancel(gameObject);
-        pixels = new MinePixels();
+        pixels = new MinePixels(bodyIcons);
         font = Font.CreateDynamicFontFromOSFont(new[]
         {
             "Microsoft YaHei UI", "Microsoft YaHei", "Microsoft JhengHei", "SimHei",
@@ -74,11 +78,12 @@ public sealed class ScreenMine : MonoBehaviour
         _ = AutoSave();
     }
 
-    /// <summary>启动和选档时清空车斗，局内重建时恢复矿场显隐、车斗和本机显示设置。</summary>
+    /// <summary>重建前结束制作人庆祝。启动和选档时清空车斗，局内重建时恢复显隐、车斗和本机显示设置。</summary>
     private void BuildHud(int slot)
     {
         if (hud)
         {
+            hud.SetCelebrating(false);
             hud.gameObject.SetActive(false);
             Destroy(hud.gameObject);
         }
@@ -96,6 +101,7 @@ public sealed class ScreenMine : MonoBehaviour
             return;
         }
         SetMineHidden(view.Hidden);
+        hud.CelebrationChanged += SetCelebrating;
         hud.VisibilityRequested += () => SetMineHidden(!view.Hidden);
         hud.SaveRequested += SaveNow;
         hud.RequestEquipment = world.RequestEquipment;
@@ -108,17 +114,18 @@ public sealed class ScreenMine : MonoBehaviour
         RefreshDisplay();
     }
 
-    /// <summary>只切换本局画面与矿场输入。车斗隐藏时清空贴图，恢复时读取实际入车记录。</summary>
+    /// <summary>先收起表演再切换本局显隐。车斗隐藏时清空贴图，恢复时读取实际入车记录。</summary>
     private void SetMineHidden(bool hidden)
     {
+        hud.SetCelebrating(false);
         if (hidden) world.CancelPress();
         view.SetHidden(hidden);
         hud.SetMineHidden(hidden);
         pixels.SetCartLoad(hidden ? default : world.CartTiers);
     }
 
-    /// <summary>选档期间和隐藏时都只允许操作基地界面。</summary>
-    private bool MineVisible => view != null && !view.Hidden;
+    /// <summary>选档、隐藏和庆祝期间只允许操作基地界面，跳舞的小人不使用原位置命中。</summary>
+    private bool MineVisible => view != null && !view.Hidden && !hud.Celebrating;
 
     /// <summary>重建界面文字，保留当前档位、矿场和计数器的显隐以及保存反馈。</summary>
     private void ChangeLanguage(bool english)
@@ -166,7 +173,7 @@ public sealed class ScreenMine : MonoBehaviour
         hud.OpenSlots(deleted ? 0 : 1043);
     }
 
-    /// <summary>复核新旧档并为本局读取当前研究图。读档失败只刷新列表，不覆盖原进度。</summary>
+    /// <summary>复核新旧档，读取研究图并向本局显示层提供工人和整模预制体。读档失败不覆盖原进度。</summary>
     private async UniTaskVoid Enter(int slot, bool create)
     {
         if (world != null) return;
@@ -204,7 +211,7 @@ public sealed class ScreenMine : MonoBehaviour
         minerals = Layer("矿物");
         models = new GameObject("工人").transform;
         models.SetParent(transform, false);
-        view = new MineView(world, game, pixels, minerals, font, models, workerPrefab);
+        view = new MineView(world, game, pixels, minerals, font, models, workerPrefab, bodyPrefabs);
         BuildHud(slot);
         game.Sound += AudioHandler.Instance.PlaySound;
         game.Changed += RefreshStatus;
@@ -236,6 +243,7 @@ public sealed class ScreenMine : MonoBehaviour
     private void ReturnHome()
     {
         if (world == null || !SaveCurrent()) return;
+        hud.SetCelebrating(false);
         world.CancelPress();
         game.Sound -= AudioHandler.Instance.PlaySound;
         game.Changed -= RefreshStatus;
@@ -306,7 +314,7 @@ public sealed class ScreenMine : MonoBehaviour
         return rect;
     }
 
-    /// <summary>隐藏时继续推进矿场，只有可见的工人、矿物和基地界面参与桌面命中。</summary>
+    /// <summary>隐藏时继续推进矿场，庆祝时暂停作业并按乐曲采样。基地界面始终参与桌面命中。</summary>
     private void Update()
     {
         if (Screen.width != width || Screen.height != height) Resize();
@@ -317,8 +325,17 @@ public sealed class ScreenMine : MonoBehaviour
             else world.CancelPress();
         }
         float dt = Mathf.Min(Time.unscaledDeltaTime, 0.5f);
-        world?.Advance(dt);
-        view?.Draw(dt);
+        if (hud.Celebrating)
+        {
+            float beat = CelebrationBeat();
+            view.DrawCelebration(beat);
+            hud.DrawCelebration(beat);
+        }
+        else
+        {
+            world?.Advance(dt);
+            view?.Draw(dt);
+        }
         hud.AdvanceCart(dt);
         if (desktop.Pointer(out var point))
         {
@@ -372,6 +389,43 @@ public sealed class ScreenMine : MonoBehaviour
         AudioHandler.Instance.PlaySound(broken ? AudioEnum.MineBreak : AudioEnum.MineHit);
     #endregion
 
+    #region 制作人庆祝
+    internal const float SecondsPerBeat = 0.5f;
+    private AudioSource celebrationMusic;
+    private double celebrationStart;
+
+    /// <summary>保留矿场作业现场，只切换显示和音乐，不改存档、不触发新矿成就。</summary>
+    private void SetCelebrating(bool active)
+    {
+        if (active)
+        {
+            world.CancelPress();
+            view.SetCelebrating(true);
+            celebrationMusic = AudioHandler.Instance.PlayMineMusic(AudioEnum.MineCelebration);
+            celebrationStart = Time.unscaledTimeAsDouble;
+        }
+        else
+        {
+            if (celebrationMusic) AudioHandler.Instance.StopMusic();
+            celebrationMusic = null;
+            view.SetCelebrating(false);
+        }
+    }
+
+    /// <summary>以音频采样位置对齐舞步和烟花，跨循环补回完整曲长，静音时按相同速度计拍。</summary>
+    private float CelebrationBeat()
+    {
+        double elapsed = Time.unscaledTimeAsDouble - celebrationStart;
+        if (celebrationMusic && celebrationMusic.isPlaying && celebrationMusic.clip)
+        {
+            var clip = celebrationMusic.clip;
+            double offset = celebrationMusic.timeSamples / (double)clip.frequency;
+            elapsed = offset + System.Math.Round((elapsed - offset) / clip.length) * clip.length;
+        }
+        return (float)(elapsed / SecondsPerBeat);
+    }
+    #endregion
+
     #region 框架输入
     /// <summary>复用框架左右键、指针、滚轮和 ESC，滚轮由 UGUI 派给指针下的研究地图。</summary>
     private void BindInput()
@@ -382,7 +436,7 @@ public sealed class ScreenMine : MonoBehaviour
         cancel = manager.GetInputUIData(InputActionUIEnum.ESC);
         click.performed += OnPick;
         click.canceled += OnRelease;
-        rightClick.performed += OnInspect;
+        rightClick.performed += OnRightClick;
         cancel.started += OnCancel;
         if (EventSystem.current != null) return;
         var events = new GameObject("矿场输入");
@@ -400,13 +454,12 @@ public sealed class ScreenMine : MonoBehaviour
         events.SetActive(true);
     }
 
-    /// <summary>右键优先让基地切换显隐，未被界面拦截时才查看可见工人。</summary>
-    private void OnInspect(InputAction.CallbackContext callback)
+    /// <summary>右键只交给基地处理显隐，按住左键时不切换。</summary>
+    private void OnRightClick(InputAction.CallbackContext callback)
     {
         if (!isActiveAndEnabled || world == null || click.IsPressed() ||
             callback.control.device is not Pointer pointer) return;
-        var point = pointer.position.ReadValue();
-        if (!hud.HandleRightClick(point) && MineVisible) world.Inspect(point / canvas.scaleFactor);
+        hud.HandleRightClick(pointer.position.ReadValue());
     }
 
     /// <summary>按下时的工人与当前位置交给当前语言的界面，换语言后不再引用旧面板。</summary>
@@ -415,19 +468,20 @@ public sealed class ScreenMine : MonoBehaviour
     /// <summary>在松手回落前同步最后一次指针位置，避免低帧率下窗口停在上一帧。</summary>
     private void FollowWorker(Vector2 center) => hud.FollowWorker(center);
 
-    /// <summary>矿车菜单优先，仅在矿场可见时将按下位置和时间交给工人与矿物。</summary>
+    /// <summary>矿车菜单优先，收起庆祝的那次点击不穿透给刚复工的工人与矿物。</summary>
     private void OnPick(InputAction.CallbackContext callback)
     {
         if (!isActiveAndEnabled || callback.control.device is not Pointer pointer) return;
         Vector2 point = pointer.position.ReadValue();
         if (hud.HitTest(point)) return;
+        bool picking = MineVisible;
         hud.Close();
-        if (!MineVisible) return;
+        if (!picking) return;
         pressTime = callback.time;
         world.Press(point / canvas.scaleFactor);
     }
 
-    /// <summary>松手时即使指针已移到矿车也要结束工人拖动。设备重置时取消手势，避免补发点击。</summary>
+    /// <summary>左键松开时确认短按或结束拖动。设备重置时取消手势，避免补发点击。</summary>
     private void OnRelease(InputAction.CallbackContext callback)
     {
         if (world?.HasPress != true) return;
@@ -445,8 +499,12 @@ public sealed class ScreenMine : MonoBehaviour
         if (!focused) world?.CancelPress();
     }
 
-    /// <summary>入口停用时清除按压，重新启用后等待下一次按下。</summary>
-    private void OnDisable() => world?.CancelPress();
+    /// <summary>入口停用时停止庆祝和音乐，清除尚未释放的按压。</summary>
+    private void OnDisable()
+    {
+        if (hud) hud.SetCelebrating(false);
+        world?.CancelPress();
+    }
 
     /// <summary>按 Esc 收起悬浮窗口。</summary>
     private void OnCancel(InputAction.CallbackContext callback) => hud.Close();
@@ -536,7 +594,7 @@ public sealed class ScreenMine : MonoBehaviour
             click.performed -= OnPick;
             click.canceled -= OnRelease;
         }
-        if (rightClick != null) rightClick.performed -= OnInspect;
+        if (rightClick != null) rightClick.performed -= OnRightClick;
         if (cancel != null) cancel.started -= OnCancel;
         FinishSaves();
         desktop.DisplayChanged -= RefreshDisplay;

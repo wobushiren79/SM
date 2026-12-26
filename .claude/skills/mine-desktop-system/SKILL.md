@@ -29,13 +29,14 @@ watched_files:
 3. 启动阶段由当前可见的选档页或确认页拦截点击，切换后不保留上一页的命中范围。`Interactive` 根据按下、研究图拖动、`MineHud.HitTest` 和 `MineWorld.HitTest` 控制穿透。矿场命中包含可查看的工人和可点的矿物。`MineView.DrawDelivery` 的装备图标关闭射线，`MineWorld.HitTest` 不将其当作可拾取矿块。
 4. 保持 `Dispose` 恢复窗口。调整呈现设置时核对 Windows 窗口模式、后台运行和 D3D11，避免界面出现会被色键滤掉的纯黑色块。个人调色可存纯黑。`WorkerRig.DisplaySkin` 仅对模型和色样提亮近黑色，通道数字和存档不改写。
 
-## 工人长按
+## 工人单击和长按
 
 - `BindInput` 复用框架 Click、RightClick、Point、ScrollWheel、ESC。`Click.performed` 进入 `OnPick`，先排除 HUD，再把按下位置传入 `MineWorld.Press`。仅 `HasPress` 成立时，在 `Update` 中按当前指针位置调用 `Hold`。按下、跟随、松开均以屏幕坐标除以 `canvas.scaleFactor`。
 - `Click.canceled` 进入 `OnRelease`，用松手事件的位置和时间完成 `Release`。即便低帧率下两次事件同帧派发，按住时长也按事件时间差计算。失焦、设备重置、挂起、停用时调用 `CancelPress`，丢弃待定短按并放下已拖起的工人。
 
-- `RightClick.performed` 调用 `OnInspect`，左键按住时忽略。`MineHud.HandleRightClick` 在拖动、面板和计数箭头处拦截，车身不透明处或两个角标触发显隐。其余位置仅在 `MineVisible` 时交给 `MineWorld.Inspect` 查看工人。`WorkerInspected` 打开装备页，`WorkerDragged` 跟随最后一次位置。
+- `RightClick.performed` 调用 `OnRightClick`，左键按住时忽略。`MineHud.HandleRightClick` 在拖动、面板和计数箭头处拦截，车身不透明处或两个角标触发显隐。右键点击工人不再开窗。左键单击打盹的工人只唤醒，单击其他工人或长按拖起时由 `WorkerInspected` 打开装备页，`WorkerDragged` 跟随最后一次位置。
 - 隐藏时 `OnPick` 跳过 `Press`，`Update` 跳过 `MineWorld.HitTest`。检查旧矿点和工人位置可穿透，眼睛和空车仍能恢复显示，轮间透明区不切换。
+- 打开制作人名单的庆祝开关时取消已有矿场手势，表演期间跳过 `Press` 和 `MineWorld.HitTest`。核对工人与烟花不拦截桌面点击，矿车和名单仍可操作。
 
 ## 本机目标帧率
 
@@ -60,7 +61,7 @@ watched_files:
 
 - 大小设置不改变桌面坐标转换，矿物和休息命中使用当前世界尺寸。在 50%、150% 和跨屏后检查侧边、顶边、落矿和叫醒。
 - [开发包性能浮层](../../../Assets/Scripts/Mining/UI/MinePerformanceOverlay.cs) 的 `OnGUI` 使用非纯黑的深紫底色和暖白文字，检查橙色竖条在浅色桌面上也完整可见。不要把性能行的矩形加入 `MineHud.HitTest` 或作为 `DesktopOverlay.Interactive` 的触发条件。切换不同分辨率后，检查浮层避开顶部矿点，空白处可点到桌面，休息中的工人或矿物仍按原规则命中。
-- 烟花和横幅没有射线目标，`HitTest` 只处理层级中活跃的计数箭头。庆祝期间仍可移动基地及操作研究。
+- 烟花和横幅没有射线目标，`HitTest` 只处理层级中活跃的计数箭头。新矿成就提示期间仍可移动基地及操作研究。
 
 ## 验证
 

@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using Node = MineResearchLayout.Node;
 
-/// <summary>研究树画布。图坐标采用游戏中的卡片中心和向上的 Y 轴。</summary>
+/// <summary>研究树画布。图坐标采用游戏中的圆标中心和向上的 Y 轴。</summary>
 public sealed partial class MineResearchEditorWindow
 {
     #region 视角与坐标
@@ -16,20 +16,31 @@ public sealed partial class MineResearchEditorWindow
     [SerializeField] private Vector2 pan;
     [SerializeField] private float zoom = 1;
     private Rect canvas;
-    private GUIStyle titleStyle, detailStyle;
+    private GUIStyle rankStyle, hoverStyle;
+    private bool fitPending;
     private readonly List<(int from, int to, bool branch, Vector2[] points)> paths = new();
 
     /// <summary>将研究坐标换算到当前画布局部坐标。</summary>
     private Vector2 ScreenPoint(Vector2 p) => canvas.size * 0.5f + pan + new Vector2(p.x, -p.y) * zoom;
 
-    /// <summary>卡片预览和鼠标命中使用与游戏等比例的矩形。</summary>
+    /// <summary>计算圆标在当前倍率下的外接矩形。</summary>
     private Rect Card(Node node) => new(ScreenPoint(node.point) - Size * (zoom * 0.5f), Size * zoom);
 
-    /// <summary>拖线热区在卡片右侧，低倍率下保持可点击的最小尺寸。</summary>
+    /// <summary>右上角拖线端口沿圆周放置，低倍率时避免遮住中心图标。</summary>
     private Rect Port(Rect card)
     {
-        float size = Mathf.Clamp(22 * zoom, 11, 30);
-        return new Rect(card.xMax - size - 3 * zoom, card.center.y - size / 2, size, size);
+        float size = zoom < 0.17f ? 0 : Mathf.Min(24 * zoom, Mathf.Clamp(16 * zoom, 9, 28));
+        var center = card.center + new Vector2(21, -21) * zoom;
+        return new Rect(center - Vector2.one * (size * 0.5f), Vector2.one * size);
+    }
+
+    /// <summary>坐标转回游戏的向上 Y 轴，只接收圆标、等级签和右上角加号的点击。</summary>
+    private bool Hit(Node node, Vector2 mouse)
+    {
+        var rect = Card(node);
+        var offset = (mouse - rect.center) / zoom;
+        return MineResearchPath.Contains(new Vector2(offset.x, -offset.y), limits[(int)node.talent] > MineGame.UnlockLevel)
+            || Port(rect).Contains(mouse);
     }
 
     /// <summary>标准倍率定位，适合从全图或节点详情跳转。</summary>
@@ -51,7 +62,7 @@ public sealed partial class MineResearchEditorWindow
             min = Vector2.Min(min, node.point);
             max = Vector2.Max(max, node.point);
         }
-        var extent = max - min + Size;
+        var extent = max - min + Vector2.one * (2 * MineResearchPath.Margin);
         zoom = Mathf.Min(1.25f, (canvas.width - 40) / extent.x, (canvas.height - 40) / extent.y);
         pan = new Vector2(-min.x - max.x, min.y + max.y) * (0.5f * zoom);
         Repaint();
@@ -83,14 +94,14 @@ public sealed partial class MineResearchEditorWindow
         }
     }
 
-    /// <summary>裁剪到独立画布。先画网格、线路和箭头，再画卡片，最后画正在拖动的节点。</summary>
+    /// <summary>裁剪到独立画布。先画网格、线路和箭头，再画圆标，最后画正在拖动的节点。</summary>
     private void DrawCanvas(int id)
     {
         GUI.BeginGroup(canvas);
         var area = new Rect(Vector2.zero, canvas.size);
         var e = Event.current;
         var mouse = e.mousePosition;
-        Node hit = Card(index[selected]).Contains(mouse) ? index[selected] : draft.Find(n => Card(n).Contains(mouse));
+        Node hit = Hit(index[selected], mouse) ? index[selected] : draft.Find(n => Hit(n, mouse));
         if (area.Contains(mouse) || gesture != Gesture.None) Pointer(e, hit, id);
         if (e.type == EventType.Repaint)
         {
@@ -104,10 +115,12 @@ public sealed partial class MineResearchEditorWindow
             for (float y = origin.y % step; y < area.height; y += step)
                 EditorGUI.DrawRect(new Rect(0, y, area.width, 1), grid);
             Handles.BeginGUI();
+            // 最后绘制选中项的连接，防止共用横线覆盖高亮。
+            for (int pass = 0; pass < 2; ++pass)
             foreach (var path in paths)
             {
                 bool active = path.from == selected || path.to == selected;
-                DrawLine(path.points, path.branch ? Mint : Blue, active);
+                if (active == (pass == 1)) DrawLine(path.points, path.branch ? Mint : Blue, active);
             }
             if (gesture == Gesture.Link)
             {
@@ -120,12 +133,17 @@ public sealed partial class MineResearchEditorWindow
                 if (node.Id != selected && area.Overlaps(Card(node))) DrawCard(node, hit == node);
             DrawCard(index[selected], hit == index[selected]);
             if (hit != null)
-                EditorGUIUtility.AddCursorRect(Card(hit), Port(Card(hit)).Contains(mouse) ? MouseCursor.Link : MouseCursor.MoveArrow);
+            {
+                var port = Port(Card(hit));
+                bool link = port.Contains(mouse);
+                EditorGUIUtility.AddCursorRect(link ? port : Card(hit), link ? MouseCursor.Link : MouseCursor.MoveArrow);
+                if (gesture == Gesture.None) DrawHint(hit, area);
+            }
         }
         GUI.EndGroup();
     }
 
-    /// <summary>末段箭头指向待解锁的卡片，高亮选中节点的进出线。</summary>
+    /// <summary>末段箭头指向待解锁的圆标，高亮选中节点的进出线。</summary>
     private void DrawLine(Vector2[] points, Color color, bool active)
     {
         if (points.Length < 2) return;
@@ -138,53 +156,68 @@ public sealed partial class MineResearchEditorWindow
             b = ScreenPoint(points[i]);
             Handles.DrawAAPolyLine(active ? 4 : 2, a, b);
         }
-        Vector2 d = (b - a).normalized * Mathf.Clamp(7 * zoom, 3, 10);
+        Vector2 d = (b - a).normalized;
+        if (d.y < 0) b -= d * (MineResearchPath.RankOverhang + 2) * zoom;
+        d *= Mathf.Clamp(6 * zoom, 2, 10);
         Vector2 side = new Vector2(-d.y, d.x) * 0.64f;
         Handles.DrawAAConvexPolygon(b, b - d + side, b - d - side);
     }
 
-    /// <summary>复用矿场像素图标。远看保留等级，放大后显示完整名称和编号。</summary>
+    /// <summary>按短边的一半圆角绘制圆标和数字签，不生成编辑器临时纹理。</summary>
+    private static void Round(Rect rect, Color tint) =>
+        GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, tint, 0, rect.height * 0.5f);
+
+    /// <summary>编辑器与游戏共用圆标、等级签尺寸和图标选择。右上加号在悬停或选中时出现。</summary>
     private void DrawCard(Node node, bool hover)
     {
         var rect = Card(node);
         Color edge = node.Id == problem ? new Color(1, 0.34f, 0.32f) :
             hover && gesture == Gesture.Link ? Mint : node.Id == selected ? Gold : node.IsStart ? Mint : hover ? Color.white : Blue;
-        EditorGUI.DrawRect(rect, edge);
+        Round(rect, edge);
         if (zoom < 0.17f) return;
-        float inset = node.Id == selected || node.IsStart || node.Id == problem ? 2 : 1;
+        float inset = Mathf.Max(1f, 3 * zoom);
         var body = new Rect(rect.x + inset, rect.y + inset, rect.width - inset * 2, rect.height - inset * 2);
-        EditorGUI.DrawRect(body, node.IsStart ? new Color32(29, 70, 69, 255) :
-            node.Id == selected ? new Color32(78, 63, 47, 255) : new Color32(44, 54, 75, 255));
+        Round(body, node.IsStart ? new Color32(27, 84, 84, 255) :
+            node.Id == selected ? new Color32(83, 61, 49, 255) : new Color32(45, 63, 87, 255));
+        bool rank = limits[(int)node.talent] > MineGame.UnlockLevel;
+        var sprite = MineHud.ResearchIcon(pixels, node.talent, node.level);
+        var uv = sprite.rect;
+        var tex = sprite.texture;
+        var glyph = new Rect(rect.center.x - 16 * zoom, rect.center.y - (rank ? 18 : 16) * zoom, 32 * zoom, 32 * zoom);
+        GUI.DrawTextureWithTexCoords(glyph, tex,
+            new Rect(uv.x / tex.width, uv.y / tex.height, uv.width / tex.width, uv.height / tex.height));
+        if (rank && zoom >= 0.3f)
+        {
+            float w = Mathf.Max(14, MineResearchPath.RankWidth * zoom);
+            float h = Mathf.Max(10, MineResearchPath.RankHeight * zoom);
+            var chip = new Rect(rect.center.x - w / 2, rect.yMax + MineResearchPath.RankOverhang * zoom - h, w, h);
+            Round(new Rect(chip.x - 1, chip.y - 1, w + 2, h + 2), Background);
+            Round(chip, edge);
+            rankStyle ??= new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter, padding = new RectOffset() };
+            rankStyle.normal.textColor = Background;
+            rankStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(12 * zoom), 8, 22);
+            GUI.Label(chip, node.level.ToString(), rankStyle);
+        }
+        if (!hover && node.Id != selected) return;
         var port = Port(rect);
-        titleStyle ??= new GUIStyle(EditorStyles.whiteBoldLabel) { alignment = TextAnchor.MiddleLeft };
-        detailStyle ??= new GUIStyle(EditorStyles.whiteMiniLabel) { alignment = TextAnchor.MiddleLeft };
-        float left = rect.x + 6 * zoom;
-        if (zoom >= 0.45f)
-        {
-            var sprite = pixels.Icon(MineHud.TalentIcons[(int)node.talent]);
-            var uv = sprite.rect;
-            var tex = sprite.texture;
-            GUI.DrawTextureWithTexCoords(new Rect(left, rect.center.y - 14 * zoom, 28 * zoom, 28 * zoom), tex,
-                new Rect(uv.x / tex.width, uv.y / tex.height, uv.width / tex.width, uv.height / tex.height));
-            left += 34 * zoom;
-        }
-        titleStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(13 * zoom), 9, 22);
-        float h = zoom >= 0.72f ? rect.height * 0.62f : rect.height;
-        string title = zoom >= 0.72f ? Label(node) : zoom >= 0.55f ? $"{names[node.talent]}{node.level}" :
-            zoom >= 0.31f ? $"{names[node.talent].Substring(0, 2)}{node.level}" : node.level.ToString();
-        GUI.Label(new Rect(left, rect.y, port.x - left, h), title, titleStyle);
-        if (zoom >= 0.72f)
-        {
-            detailStyle.normal.textColor = node.IsStart ? Mint : new Color32(173, 192, 218, 255);
-            detailStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(11 * zoom), 9, 18);
-            GUI.Label(new Rect(left, rect.y + h - 4 * zoom, port.x - left, rect.height - h),
-                node.IsStart ? $"入口    #{node.Id}" : $"#{node.Id}", detailStyle);
-        }
-        EditorGUI.DrawRect(port, hover ? Gold : Mint);
+        Round(port, hover ? Gold : Mint);
         Vector2 p = port.center;
         float r = port.width * 0.27f;
         EditorGUI.DrawRect(new Rect(p.x - r, p.y - 1, 2 * r, 2), Background);
         EditorGUI.DrawRect(new Rect(p.x - 1, p.y - r, 2, 2 * r), Background);
+    }
+
+    /// <summary>只在悬停时显示名称和编号，将提示限制在画布内并避开拖线端口。</summary>
+    private void DrawHint(Node node, Rect area)
+    {
+        var rect = Card(node);
+        hoverStyle ??= new GUIStyle(EditorStyles.whiteBoldLabel) { alignment = TextAnchor.MiddleCenter };
+        var label = new GUIContent($"{Label(node)}   #{node.Id}");
+        float width = hoverStyle.CalcSize(label).x + 20;
+        float y = rect.yMin > 38 ? rect.yMin - 35 : rect.yMax + 10;
+        var hint = new Rect(Mathf.Clamp(rect.center.x - width / 2, 4, area.width - width - 4), y, width, 24);
+        EditorGUI.DrawRect(hint, new Color32(10, 17, 31, 245));
+        GUI.Label(hint, label, hoverStyle);
     }
     #endregion
 
@@ -195,7 +228,7 @@ public sealed partial class MineResearchEditorWindow
     [System.NonSerialized] private List<Node> beforeDrag;
     private readonly HashSet<int> moving = new();
 
-    /// <summary>拖卡片调整位置，拖加号改线，空白或中键平移。失焦或取消都不提交未完成动作。</summary>
+    /// <summary>拖圆标调整位置，拖加号改线，空白或中键平移。失焦或取消都不提交未完成动作。</summary>
     private void Pointer(Event e, Node hit, int id)
     {
         switch (e.GetTypeForControl(id))

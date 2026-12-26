@@ -92,7 +92,7 @@ public sealed partial class MineHud
     private Image Jewel(Transform parent, int x, int y, int size) =>
         Detail(parent, Skin.Socket, x, y, size, size);
 
-    /// <summary>标题区两侧保留切角和螺钉。插画宽高比固定，窄窗只缩短暗色岩壁。</summary>
+    /// <summary>保持晶洞插画比例，启动和管理页的深色页眉在关闭键左侧提供制作人名单入口。</summary>
     private void Header(RectTransform panel, int width)
     {
         // 工人姓名、商店余额和研究缩放组各自占用不同长度的页眉。
@@ -104,7 +104,13 @@ public sealed partial class MineHud
             "Start" => 95,
             _ => width - 159
         };
-        Detail(panel, Skin.Vault, 7, 6, width - 14, 44);
+        var vault = Detail(panel, Skin.Vault, 7, 6, width - 14, 44);
+        if (panel.name is "Start" or "Management")
+        {
+            // 页眉右端距面板边缘 7 像素，关闭键左端距边缘 48 像素。
+            vault.raycastPadding = new Vector4(0, 0, 48 - 7, 0);
+            Bind(vault.gameObject.AddComponent<Button>(), vault, OpenCredits);
+        }
         Detail(panel, Skin.Cavern, x, 6, 120, 43);
         Detail(panel, Skin.Screw, 6, 51, 8, 8);
         Detail(panel, Skin.Screw, width - 14, 51, 8, 8);

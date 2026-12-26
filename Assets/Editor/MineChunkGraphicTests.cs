@@ -15,7 +15,7 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
     private static readonly Vector2[] Corners = { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
     private static readonly int[] Triangles = { 0, 1, 2, 0, 2, 3 };
 
-    /// <summary>临时加载成长表和图集，核对车斗装矿、显隐、透明轮廓与矿物绘制，结束后释放预览对象并还原缓存。</summary>
+    /// <summary>临时加载成长表和图集，核对车斗、显隐、身体换装、庆祝队形和矿物绘制，释放预览对象并还原缓存。</summary>
     public static string Run()
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode)
@@ -43,11 +43,12 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
 
             VerifyCart(pixels);
             VerifyVisibility(rect, pixels);
+            VerifyBodies(rect);
             VerifyVeins(rect, pixels);
             VerifyFade(rect, pixels);
             VerifyGroundCache(graphic, pixels);
             Verify(graphic, pixels);
-            return $"空车、七块矿显示与透明区域、隐藏期间交付、满编遮挡和矿物合批通过。已检查 100 个矿点、耐久条、淡出和复用，{Count} 块散矿的双层绘制、各帧率下的拾取交付、重叠顺序、五级图集、三种尺寸、飞行和弹跳角度及清空。";
+            return $"空车、七块矿显示与透明区域、隐藏期间交付、八款身体混用与还原、庆祝排队与复工、满编遮挡和矿物合批通过。已检查 100 个矿点、耐久条、淡出和复用，{Count} 块散矿的双层绘制、各帧率下的拾取交付、重叠顺序、十级图集、三种尺寸、飞行和弹跳角度及清空。";
         }
         finally
         {
@@ -59,8 +60,168 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
 
     #endregion
 
+    #region 整模换装
+    /// <summary>同场放置有帽服的矿工、DeepSeek 搬运工和 GPT 矿工。检查逐款领取、切回、全员庆祝和同组释放。</summary>
+    private static void VerifyBodies(RectTransform parent)
+    {
+        const string folder = "Assets/LoadResources/Characters";
+        string[] names = { "Worker", "DeepSeek", "GPT", "Claude", "Gemini", "Grok", "Kimi", "Qwen", "GLM" };
+        var icons = Array.ConvertAll(names, name => AssetDatabase.LoadAssetAtPath<Sprite>($"{folder}/BodyIcons/{name}.png"));
+        var prefabs = Array.ConvertAll(names, name => AssetDatabase.LoadAssetAtPath<GameObject>($"{folder}/{name}/{name}.prefab"));
+        if (names.Length != MineGame.BodyCount + 1 || Array.Exists(icons, icon => !icon) || Array.Exists(prefabs, item => !item))
+            throw new InvalidOperationException("工人预制体或身体头像缺失");
+        var save = new MineSaveBean
+        {
+            miners = 2, porters = 1, effects = false,
+            hats = new[] { 1 }, suits = new[] { 1 }, bodies = new int[MineGame.BodyCount],
+            minerOutfits = new[] { new MineSaveBean.Outfit { hat = 1, suit = 1 }, new MineSaveBean.Outfit { body = 2 } },
+            porterOutfits = new[] { new MineSaveBean.Outfit { body = 1 } }
+        };
+        Array.Fill(save.levels, 99);
+        Array.Fill(save.bodies, 2);
+        var game = new MineGame(save);
+        var world = new MineWorld(game, save, 1920, 1080, 53);
+        foreach (var worker in world.Workers)
+        {
+            worker.Waiting = false;
+            worker.Position = new Vector2(world.CartX - 128, 4);
+        }
+        var models = new GameObject("混合工人").transform;
+        models.SetParent(parent, false);
+        var layer = (RectTransform)new GameObject("身体派送", typeof(RectTransform)).transform;
+        layer.SetParent(parent, false);
+        layer.sizeDelta = parent.rect.size;
+        using var pixels = new MinePixels(icons);
+        var graphField = typeof(WorkerRig).GetField("graph", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        UnityEngine.Playables.PlayableGraph graph = default;
+        try
+        {
+            var view = new MineView(world, game, pixels, layer, null, models, prefabs[0], new ArraySegment<GameObject>(prefabs, 1, MineGame.BodyCount).ToArray());
+            view.Draw(0);
+            var miner = models.Find("矿工 1");
+            var porter = models.Find("搬运工 1");
+            var peer = models.Find("矿工 2");
+            if (!porter.Find("DeepSeekBody") || !porter.Find("Rig/Hips/Spine/UpperArm.L/Forearm.L/Glove") ||
+                !peer.Find("GPTBody") || !peer.Find("Pick") || !miner.Find("Suit"))
+                throw new InvalidOperationException("混合出场的模型或职业工具不匹配");
+            graph = (UnityEngine.Playables.PlayableGraph)graphField.GetValue(miner.GetComponent<WorkerRig>());
+            var pick = miner.Find("Pick").GetComponent<MeshFilter>().sharedMesh;
+            foreach (int style in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 0 })
+            {
+                var worker = world.Workers[0];
+                if (!world.RequestEquipment(worker, GearSlot.Body, style))
+                    throw new InvalidOperationException($"身体 {style} 无法派送");
+                view.Draw(0);
+                var delivery = layer.GetComponentInChildren<Image>();
+                if (!delivery || delivery.sprite != icons[style] || !miner)
+                    throw new InvalidOperationException($"身体 {style} 派送图标错误或提前换装");
+                if (style == 8) view.SetHidden(true);
+                for (int frame = 0; frame < 180 && worker.Delivery != null; ++frame)
+                {
+                    world.Advance(1f / 30f);
+                    view.Draw(1f / 30f);
+                    if ((worker.Delivery != null || view.Hidden) && !miner)
+                        throw new InvalidOperationException("尚未领取或处于隐藏状态时替换了工人");
+                }
+                view.SetHidden(false);
+                if (worker.Delivery != null || delivery.gameObject.activeSelf || miner ||
+                    !graph.IsValid() || graph.GetOutputCount() != 2 || !peer || !porter ||
+                    models.GetComponentsInChildren<WorkerRig>(true).Length != 3)
+                    throw new InvalidOperationException($"身体 {style} 换装超时、残留实例或影响同组工人");
+                miner = models.Find("矿工 1");
+                var head = miner.Find("Rig/Hips/Spine/Head");
+                if (style == 0 ? !head.Find("CandyBunny") || !miner.Find("Suit") :
+                    !miner.Find($"{names[style]}Body") || head.childCount != 0 || miner.Find("Suit"))
+                    throw new InvalidOperationException($"身体 {style} 的模型或帽服错误");
+                if (miner.Find("Pick").GetComponent<MeshFilter>().sharedMesh != pick)
+                    throw new InvalidOperationException($"身体 {style} 未复用本人矿镐");
+            }
+            VerifyCelebration(game, world, view, models);
+        }
+        finally
+        {
+            foreach (var rig in models.GetComponentsInChildren<WorkerRig>(true)) rig.Retire();
+            UnityEngine.Object.DestroyImmediate(models.gameObject);
+            UnityEngine.Object.DestroyImmediate(layer.gameObject);
+        }
+        if (graph.IsValid()) throw new InvalidOperationException("末位工人离场后仍保留分组动画图");
+    }
+
+    /// <summary>三人已出洞，其余人仍等候。核对两种桌面上的队形、舞步、复工和隐藏时中断集合。</summary>
+    private static void VerifyCelebration(MineGame game, MineWorld world, MineView view, Transform models)
+    {
+        game.GmApply(GmPreset.Crew);
+        world.Sync();
+        var porter = world.Workers[1];
+        porter.Pose = WorkerPose.Carry;
+        porter.CargoTiers.Clear();
+        porter.CargoTiers.Add(3);
+        var miner = models.Find("矿工 1");
+        var carrier = models.Find("搬运工 1");
+        var arm = carrier.Find("Rig/Hips/Spine/UpperArm.L");
+        foreach (var (width, height, cart, size) in new[] { (1920, 1080, 1f, 1f), (760, 560, 0.5f, MineGame.MaxSize) })
+        {
+            world.Resize(width, height);
+            world.MoveCart(cart);
+            world.SetSize(size);
+            view.Draw(0);
+            var position = porter.Position;
+            var scale = carrier.localScale;
+            var cargo = carrier.Find("Ore");
+            if (!cargo || !cargo.gameObject.activeInHierarchy)
+                throw new InvalidOperationException("庆祝前搬运工未显示手持矿");
+            long stock = world.StockCount;
+            view.SetCelebrating(true);
+            view.DrawCelebration(2f);
+            var midway = carrier.localPosition;
+            view.DrawCelebration(4f);
+            if (midway == carrier.localPosition || (Vector2)midway == position * 0.01f)
+                throw new InvalidOperationException("搬运工没有从原位移动到队伍");
+            var rigs = models.GetComponentsInChildren<WorkerRig>();
+            if (rigs.Length != world.Workers.Count || !miner.gameObject.activeInHierarchy ||
+                !carrier.gameObject.activeInHierarchy || miner.Find("Pick").gameObject.activeSelf || cargo.gameObject.activeSelf)
+                throw new InvalidOperationException("庆祝未让全员入队，或未收起矿镐与手持矿");
+            float body = carrier.localScale.y * WorkerRig.Height * 100f;
+            Array.Sort(rigs, (a, b) => a.transform.localPosition.x.CompareTo(b.transform.localPosition.x));
+            float previous = float.NegativeInfinity;
+            foreach (var rig in rigs)
+            {
+                var foot = rig.transform.localPosition * 100f;
+                if (foot.y < 0 || foot.y > body * 0.5f || foot.x < 0 || foot.x > width ||
+                    Mathf.Abs(foot.x - world.CartX) < 56f || foot.x - previous < body * 0.6f)
+                    throw new InvalidOperationException($"{width} 宽度下庆祝队伍越界、重叠或被矿车遮挡");
+                previous = foot.x;
+            }
+            var pose = arm.localRotation;
+            view.DrawCelebration(4.5f);
+            if (Quaternion.Angle(pose, arm.localRotation) < 5f)
+                throw new InvalidOperationException("半拍后搬运工没有挥臂");
+            view.SetCelebrating(false);
+            if (porter.Position != position || porter.Pose != WorkerPose.Carry || porter.Cargo != 3 ||
+                world.StockCount != stock || !world.Workers[3].Waiting ||
+                models.GetComponentsInChildren<WorkerRig>().Length != 3 || !cargo.gameObject.activeInHierarchy ||
+                !miner.Find("Pick").gameObject.activeInHierarchy || carrier.localScale != scale ||
+                (Vector2)carrier.localPosition != position * 0.01f)
+                throw new InvalidOperationException("庆祝后未原地复工，或改变了货物、装备、出洞队列");
+        }
+        view.SetHidden(true);
+        view.SetCelebrating(true);
+        view.DrawCelebration(1f);
+        if (!miner.gameObject.activeInHierarchy || models.Find("矿点").gameObject.activeInHierarchy)
+            throw new InvalidOperationException("隐藏时庆祝应只显示舞队");
+        view.SetCelebrating(false);
+        if (!view.Hidden || models.gameObject.activeSelf)
+            throw new InvalidOperationException("中断集合没有恢复之前的隐藏状态");
+        view.SetHidden(false);
+        world.Advance(1f / 30f);
+        view.Draw(1f / 30f);
+        if (world.Workers[3].Waiting || models.GetComponentsInChildren<WorkerRig>().Length != 4)
+            throw new InvalidOperationException("庆祝结束后下一名等待者未正常出洞");
+    }
+    #endregion
+
     #region 矿车、矿点与耐久
-    /// <summary>逐块回抛并核对七个固定位置的切面，满载后只替换最早入车的矿块，保留角标和轮间空白。</summary>
+    /// <summary>回抛十种矿石并核对七个固定位置的切面，满载后只替换最早入车的矿块，保留角标和轮间空白。</summary>
     private static void VerifyCart(MinePixels atlas)
     {
         var cart = atlas.Cart;
@@ -81,7 +242,7 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
         // 取各矿块自左上角起 (5, 3) 的未遮挡切面，按车图左下角换算采样点。
         (int x, int y)[] samples = { (27, 26), (16, 25), (38, 25), (22, 32), (32, 32), (14, 30), (40, 30) };
         // 第九块替换同级矿，画面不变，第十块仍须替换第三个位置。
-        int[] arrivals = { 4, 3, 1, 2, 5, 3, 4, 1, 3, 5 };
+        int[] arrivals = { 4, 3, 1, 2, 5, 6, 7, 8, 3, 9, 10 };
         var tiers = new int[samples.Length];
         for (int n = 0; n < arrivals.Length; ++n)
         {
@@ -152,7 +313,7 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
         CheckQuad(stream, 0, pixels.Chunk(3), new Vector2(300, world.GroundY), world.ChunkWidth, 0);
     }
 
-    /// <summary>检查同一矿场从三处扩至一百处，招募、手动受击、切屏、重生与静止时的显示。</summary>
+    /// <summary>检查同一矿场从三处扩至一百处混合矿级，招募、十级矿受击、切屏、重生与静止时的显示。</summary>
     private static void VerifyVeins(RectTransform parent, MinePixels pixels)
     {
         var save = new MineSaveBean { effects = false };
@@ -184,7 +345,7 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
         view.Draw(0);
         // 仅扩展内存档，保持正式成长表与玩家进度不变。
         Array.Resize(ref save.oreTiers, 100);
-        for (int i = 0; i < save.oreTiers.Length; ++i) save.oreTiers[i] = i % 5 + 1;
+        for (int i = 0; i < save.oreTiers.Length; ++i) save.oreTiers[i] = i % game.MaxLevel(Talent.Ore) + 1;
         world.Sync();
         world.Workers.Clear();
         world.Advance(0.18f);
@@ -379,14 +540,14 @@ public sealed class MineChunkGraphicTests : MineStepInfoCfg
             CheckQuad(stream, i, pixels.Chunk(surface[i].Tier), surface[i].Position, world.ChunkWidth, 0f);
     }
 
-    /// <summary>按每列十块布置多级散矿，两个用例使用独立的矿场。</summary>
+    /// <summary>每列按顺序放置一至十级散矿，两个用例使用独立的矿场。</summary>
     private static MineWorld CreateWorld(out MineGame game)
     {
         var save = new MineSaveBean();
         game = new MineGame(save);
         var world = new MineWorld(game, save, 1920f, 1080f, 61);
         for (int i = 0; i < Count; ++i)
-            world.PlaceGroundForTest(i % 5 + 1, 24f + i / 10 * 31f);
+            world.PlaceGroundForTest(i % game.MaxLevel(Talent.Ore) + 1, 24f + i / 10 * 31f);
         world.Surface();
         return world;
     }

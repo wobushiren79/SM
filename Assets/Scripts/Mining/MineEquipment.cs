@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>工具按职业区分，帽子共用。商店购买后入库，按员工序号预留，拾取时才更新穿戴。</summary>
+/// <summary>派送和穿戴的独立部位。同一编号的工具、帽子、服装、身体互不占用。</summary>
+internal enum GearSlot { Tool, Hat, Suit, Body }
+
+/// <summary>工具按职业区分，外观跨职业共用。购买入库，按员工预留，拾取时才更新穿戴。</summary>
 public sealed partial class MineGame
 {
     #region 装备与员工
@@ -25,30 +28,49 @@ public sealed partial class MineGame
     /// <summary>从成长表读取实际穿戴矿镐的伤害或手套的载量。</summary>
     public int EquipmentValue(bool porter, int index) => Value(EquipmentTalent(porter), EquipmentLevel(porter, index));
 
-    /// <summary>个人帽款只用于模型与图标，零为该职业的自带帽。</summary>
-    internal int HatStyle(bool porter, int index)
+    /// <summary>读取个人外观。替换身体期间仍保留原始身体的帽服，缺少记录时返回初始款。</summary>
+    internal int WornStyle(GearSlot slot, bool porter, int index)
     {
         var outfits = Outfits(porter);
-        return (uint)index < outfits.Length ? outfits[index].hat : 0;
+        return (uint)index < outfits.Length ? Style(ref outfits[index], slot) : 0;
+    }
+
+    /// <summary>定位一个外观字段，换装和读档校正都只改对应部位。</summary>
+    private static ref int Style(ref MineSaveBean.Outfit outfit, GearSlot slot)
+    {
+        if (slot == GearSlot.Hat) return ref outfit.hat;
+        if (slot == GearSlot.Suit) return ref outfit.suit;
+        if (slot == GearSlot.Body) return ref outfit.body;
+        throw new ArgumentOutOfRangeException(nameof(slot));
     }
     #endregion
 
     #region 在途换装
     // 和地面物件一样只在本局有效。途中保存仍保留旧穿戴及所有已购库存。
-    private readonly Dictionary<(bool porter, int index), (bool hat, int id)> reservations = new();
+    private readonly Dictionary<(bool porter, int index), (GearSlot slot, int id)> reservations = new();
 
     /// <summary>每人同一时间只接收一件，避免重复派送。</summary>
     internal bool HasReservation(bool porter, int index) => reservations.ContainsKey((porter, index));
 
-    /// <summary>发货前校验本人、库存和当前穿戴。自带职业帽始终可以换回。</summary>
-    internal bool ReserveEquipment(bool porter, int index, bool hat, int id)
+    /// <summary>发货前校验员工、研究、部位和库存。AI 身体可换工具和身体，换回原始身体免费。</summary>
+    internal bool ReserveEquipment(bool porter, int index, GearSlot slot, int id)
     {
         var outfits = Outfits(porter);
         if ((uint)index >= outfits.Length || HasReservation(porter, index)) return false;
-        var outfit = outfits[index];
-        if (hat ? outfit.hat == id || (id != 0 && AvailableHats(id) <= 0) :
-            outfit.level == id || Available(porter, id) <= 0) return false;
-        reservations.Add((porter, index), (hat, id));
+        if (slot == GearSlot.Tool)
+        {
+            if (outfits[index].level == id || Available(porter, id) <= 0) return false;
+        }
+        else
+        {
+            if (slot == GearSlot.Body)
+            {
+                if (!BodyUnlocked) return false;
+            }
+            else if (slot is not (GearSlot.Hat or GearSlot.Suit) || outfits[index].body != 0) return false;
+            if (Style(ref outfits[index], slot) == id || id != 0 && AvailableCosmetics(slot, id) <= 0) return false;
+        }
+        reservations.Add((porter, index), (slot, id));
         return true;
     }
 
@@ -57,8 +79,8 @@ public sealed partial class MineGame
     {
         if (!reservations.Remove((porter, index), out var item)) return false;
         ref var outfit = ref Outfits(porter)[index];
-        if (item.hat) outfit.hat = item.id;
-        else outfit.level = item.id;
+        if (item.slot == GearSlot.Tool) outfit.level = item.id;
+        else Style(ref outfit, item.slot) = item.id;
         CommitProgress(false);
         return true;
     }
@@ -66,7 +88,7 @@ public sealed partial class MineGame
 #if UNITY_EDITOR
     /// <summary>供编辑态规则测试直接建立已穿戴的初始条件，游戏内由矿场在到达后提交。</summary>
     internal bool Equip(bool porter, int index, int level) =>
-        ReserveEquipment(porter, index, false, level) && CollectEquipment(porter, index);
+        ReserveEquipment(porter, index, GearSlot.Tool, level) && CollectEquipment(porter, index);
 #endif
     #endregion
 
@@ -122,7 +144,7 @@ public sealed partial class MineGame
         foreach (var outfit in Outfits(porter))
             if (outfit.level == level) --count;
         foreach (var pair in reservations)
-            if (pair.Key.porter == porter && !pair.Value.hat && pair.Value.id == level) --count;
+            if (pair.Key.porter == porter && pair.Value.slot == GearSlot.Tool && pair.Value.id == level) --count;
         return count;
     }
 
@@ -154,63 +176,152 @@ public sealed partial class MineGame
         return true;
     }
 
-    internal const int HatCount = 10;
+    internal const int HatCount = 17, SuitCount = HatCount, BodyCount = 8;
 
-    /// <summary>每种外观最多供两个职业全部满编时各戴一顶。</summary>
-    internal int HatLimit => EquipmentLimit * 2;
+    /// <summary>全部帽服上架即可研究身体替换，无须实际购入帽服。</summary>
+    private bool AllOutfitsUnlocked => ShopOpen && Current(Talent.Outfit) >= HatCount;
 
-    /// <summary>两种职业共享同款帽子的复购价，各款独立计价。营业后十款一起上架，默认帽不出售。</summary>
-    internal long HatCost(int style) => ShopOpen && style is >= 1 and <= HatCount
-        ? ShopCost(1800 + style, OwnedHats(style), HatLimit) : 0;
+    /// <summary>完成身体替换研究后才开放商店页签和个人身体栏。</summary>
+    internal bool BodyUnlocked => Current(Talent.Body) > 0 && AllOutfitsUnlocked;
 
-    /// <summary>指定款式的持有总量，不含自带帽。</summary>
-    internal int OwnedHats(int style) => style is >= 1 and <= HatCount ? data.hats[style - 1] : 0;
+    /// <summary>每款外观最多供两种职业满编时每人穿戴一件。</summary>
+    internal int CosmeticLimit => EquipmentLimit * 2;
 
-    /// <summary>两种职业从同一批帽子中领取，已戴和已发出的都要扣除。</summary>
-    internal int AvailableHats(int style)
+    /// <summary>各类外观独立记录持有量，跨职业共用。</summary>
+    private int[] CosmeticStock(GearSlot slot) => slot switch
     {
-        int count = OwnedHats(style);
+        GearSlot.Hat => data.hats,
+        GearSlot.Suit => data.suits,
+        GearSlot.Body => data.bodies,
+        _ => Array.Empty<int>()
+    };
+
+    /// <summary>帽服随套装研究逐款开放，身体替换一次上架全部模型。三个部位各自按同款持有量报价。</summary>
+    internal long CosmeticCost(GearSlot slot, int style)
+    {
+        var stock = CosmeticStock(slot);
+        if (!ShopOpen || style < 1 || style > stock.Length) return 0;
+        if (slot == GearSlot.Body ? !BodyUnlocked : style > Current(Talent.Outfit)) return 0;
+        int group = slot switch { GearSlot.Hat => 18, GearSlot.Suit => 19, GearSlot.Body => 22,
+            _ => throw new ArgumentOutOfRangeException(nameof(slot)) };
+        return ShopCost(group * 100 + style, stock[style - 1], CosmeticLimit);
+    }
+
+    /// <summary>指定部位、款式的持有总量，不含初始外观。</summary>
+    internal int OwnedCosmetics(GearSlot slot, int style)
+    {
+        var stock = CosmeticStock(slot);
+        return style >= 1 && style <= stock.Length ? stock[style - 1] : 0;
+    }
+
+    /// <summary>同部位、同款式已穿戴和已发出的都从两职共用库存中扣除。</summary>
+    internal int AvailableCosmetics(GearSlot slot, int style)
+    {
+        int count = OwnedCosmetics(slot, style);
         if (count == 0) return 0;
-        foreach (var outfit in data.minerOutfits)
-            if (outfit.hat == style) --count;
-        foreach (var outfit in data.porterOutfits)
-            if (outfit.hat == style) --count;
+        for (int i = 0; i < Miners; ++i)
+            if (WornStyle(slot, false, i) == style) --count;
+        for (int i = 0; i < Porters; ++i)
+            if (WornStyle(slot, true, i) == style) --count;
         foreach (var item in reservations.Values)
-            if (item.hat && item.id == style) --count;
+            if (item.slot == slot && item.id == style) --count;
         return count;
     }
 
-    /// <summary>逐顶购买，沿用工具的扣款与存档路径，不改变任何员工能力。</summary>
-    internal bool BuyHat(int style)
+    /// <summary>按件购买外观，沿用工具的扣款与存档路径，不改变个人穿戴和能力。</summary>
+    internal bool BuyCosmetic(GearSlot slot, int style)
     {
-        long cost = HatCost(style);
-        if (cost <= 0 || Gold < cost || OwnedHats(style) >= HatLimit) return false;
-        ++data.hats[style - 1];
+        long cost = CosmeticCost(slot, style);
+        if (cost <= 0 || Gold < cost || OwnedCosmetics(slot, style) >= CosmeticLimit) return false;
+        ++CosmeticStock(slot)[style - 1];
         Pay(cost);
         return true;
     }
     #endregion
 
     #region 读档与招募
-    /// <summary>旧档不补发帽子。跨职业共用一份余量，清除损坏记录中的无效款式和重复占用。</summary>
-    private void RestoreHats()
+    /// <summary>旧档先识别已下架的奶牛猫，再把两套英雄的研究、库存及穿戴一起迁到第十六、十七款。</summary>
+    private void MigrateOutfits()
     {
-        Array.Resize(ref data.hats, HatCount);
-        for (int i = 0; i < HatCount; ++i)
-            data.hats[i] = ShopOpen ? Math.Clamp(data.hats[i], 0, HatLimit) : 0;
-        var remaining = (int[])data.hats.Clone();
-        RestoreHatStyles(data.minerOutfits, remaining);
-        RestoreHatStyles(data.porterOutfits, remaining);
+        const int version = 2;
+        if (data.outfitVersion >= version) return;
+        bool hasCat = data.outfitVersion == 0 && (data.hats?.Length == 14 || data.suits?.Length == 14);
+        bool hasHeroes = data.outfitVersion == 1 || hasCat ||
+            data.hats?.Length is 12 or 13 || data.suits?.Length is 12 or 13;
+        data.outfitVersion = version;
+        if (!hasHeroes) return;
+
+        // 删款时研究退回前一档。已经解锁英雄的玩家保留购买资格，新增四款只开放购买，不发放库存。
+        ref int level = ref data.levels[(int)Talent.Outfit];
+        level = hasCat && level == 11 ? 10 : UpdatedStyle(level);
+        MoveStock(ref data.hats);
+        MoveStock(ref data.suits);
+        Remap(data.minerOutfits);
+        Remap(data.porterOutfits);
+
+        /// <summary>用同一份款号映射处理旧库存，缺失的款式保持零件。</summary>
+        void MoveStock(ref int[] stock)
+        {
+            if (stock == null) return;
+            var moved = new int[HatCount];
+            int count = Math.Min(stock.Length, hasCat ? 14 : 13);
+            for (int i = 0; i < count; ++i)
+            {
+                int target = UpdatedStyle(i + 1);
+                if (target > 0) moved[target - 1] = stock[i];
+            }
+            stock = moved;
+        }
+
+        /// <summary>只将被移除的部位换回默认款，另一部位仍可独立穿戴。</summary>
+        void Remap(MineSaveBean.Outfit[] outfits)
+        {
+            if (outfits == null) return;
+            for (int i = 0; i < outfits.Length; ++i)
+            {
+                outfits[i].hat = UpdatedStyle(outfits[i].hat);
+                outfits[i].suit = UpdatedStyle(outfits[i].suit);
+            }
+        }
+
+        /// <summary>先统一为十三款的旧编号，再为熊猫、小熊猫、企鹅和海豹留出四个位置。</summary>
+        int UpdatedStyle(int style)
+        {
+            if (hasCat && style >= 11)
+            {
+                if (style == 11) return 0;
+                --style;
+            }
+            return style is 12 or 13 ? style + 4 : style;
+        }
     }
 
-    /// <summary>按员工序号依次分配已有帽子，其余员工恢复职业帽。</summary>
-    private static void RestoreHatStyles(MineSaveBean.Outfit[] outfits, int[] remaining)
+    /// <summary>按部位修复库存和重复占用。旧档保留已购帽服，未解锁身体替换的员工沿用原始模型。</summary>
+    private void RestoreCosmetics(GearSlot slot, ref int[] stock)
+    {
+        int count = slot switch
+        {
+            GearSlot.Hat => HatCount,
+            GearSlot.Suit => SuitCount,
+            GearSlot.Body => BodyCount,
+            _ => throw new ArgumentOutOfRangeException(nameof(slot))
+        };
+        Array.Resize(ref stock, count);
+        int limit = ShopOpen && (slot != GearSlot.Body || BodyUnlocked) ? CosmeticLimit : 0;
+        for (int i = 0; i < stock.Length; ++i) stock[i] = Math.Clamp(stock[i], 0, limit);
+        var remaining = (int[])stock.Clone();
+        RestoreStyles(slot, data.minerOutfits, remaining);
+        RestoreStyles(slot, data.porterOutfits, remaining);
+    }
+
+    /// <summary>按员工序号消耗同款余量，超过持有量或款式无效时恢复该部位的初始外观。</summary>
+    private static void RestoreStyles(GearSlot slot, MineSaveBean.Outfit[] outfits, int[] remaining)
     {
         for (int i = 0; i < outfits.Length; ++i)
         {
-            int style = outfits[i].hat;
-            if (style is >= 1 and <= HatCount && remaining[style - 1] > 0) --remaining[style - 1];
-            else outfits[i].hat = 0;
+            ref int style = ref Style(ref outfits[i], slot);
+            if (style >= 1 && style <= remaining.Length && remaining[style - 1] > 0) --remaining[style - 1];
+            else style = 0;
         }
     }
 

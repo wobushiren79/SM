@@ -9,7 +9,7 @@ using UnityEngine.UI;
 public sealed class MineAchievementTests : MineStepInfoCfg
 {
     #region 成就册预览
-    /// <summary>使用内存档和真实 HUD 检查保密、首次解锁、重复打开、重建及批量解锁，不修改玩家进度。</summary>
+    /// <summary>使用内存档和最小画布检查保密、首次解锁、重复打开、重建及九项成就的批量解锁。</summary>
     public static string Run()
     {
         Check(!EditorApplication.isPlayingOrWillChangePlaymode, "仅支持在编辑态检查成就册");
@@ -38,7 +38,15 @@ public sealed class MineAchievementTests : MineStepInfoCfg
             Check(rebuilt.transform.Find("AchievementToast").gameObject.activeInHierarchy, "重建界面未接续成就横幅");
             resumed.GmApply(GmPreset.Achievements);
             CheckRows(rebuilt, resumed, pixels, resumed.AchievementCount);
-            return "成就册通过。已检查纯黑奖杯与无文字、首项解锁、重复打开、读档重建及横幅播放时批量解锁。";
+            var toast = rebuilt.transform.Find("AchievementToast");
+            for (int tier = 2; tier <= resumed.MaxLevel(Talent.Ore); ++tier)
+            {
+                Check(toast.gameObject.activeSelf && toast.Find("Ore").GetComponent<Image>().sprite == pixels.Chunk(tier),
+                    $"批量解锁后，矿级 {tier} 的横幅顺序错误");
+                rebuilt.AdvanceCart(3f);
+            }
+            Check(!toast.gameObject.activeSelf, "最高级成就结束后横幅仍在显示");
+            return "成就册通过。已检查九项成就的布局、纯黑奖杯与无文字、首项解锁、重复打开、读档重建及批量解锁时的横幅顺序。";
         }
         finally
         {
@@ -53,7 +61,7 @@ public sealed class MineAchievementTests : MineStepInfoCfg
     {
         var root = EditorUtility.CreateGameObjectWithHideFlags("成就册测试", HideFlags.HideAndDontSave, typeof(RectTransform));
         UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, preview);
-        ((RectTransform)root.transform).sizeDelta = new Vector2(1280, 720);
+        ((RectTransform)root.transform).sizeDelta = new Vector2(760, 560);
         var hud = root.AddComponent<MineHud>();
         hud.Initialize(game, pixels, Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
         game.Changed += hud.Refresh;
@@ -63,26 +71,36 @@ public sealed class MineAchievementTests : MineStepInfoCfg
         return hud;
     }
 
-    /// <summary>逐行核对唯一可见图标及解锁文字，未解锁时连隐藏的文字组件也不应创建。</summary>
+    /// <summary>逐项核对布局、唯一可见图标及两段编号区间的解锁文字，未解锁时不创建文字组件。</summary>
     private static void CheckRows(MineHud hud, MineGame game, MinePixels pixels, int earned)
     {
-        var list = hud.transform.Find("AchievementList");
+        var list = (RectTransform)hud.transform.Find("AchievementList");
         Check(list && list.gameObject.activeInHierarchy, "成就册没有打开");
+        Check(list.sizeDelta.x <= 760 && list.sizeDelta.y <= 404, "成就册超出最小画布");
+        var cells = new List<Rect>();
         int index = 0;
-        foreach (Transform row in list)
+        foreach (RectTransform row in list)
         {
             if (row.name != "Discovery") continue;
             int tier = index + 2;
+            var cell = new Rect(new Vector2(row.anchoredPosition.x, -row.anchoredPosition.y), row.sizeDelta);
+            Check(cell.xMin >= 0 && cell.yMin >= 52 && cell.xMax <= list.sizeDelta.x && cell.yMax <= list.sizeDelta.y &&
+                !cells.Exists(other => other.Overlaps(cell)), $"矿级 {tier} 的成就与其他条目重叠或越界");
+            cells.Add(cell);
             var icons = Array.FindAll(row.GetComponentsInChildren<Image>(), image => image.enabled && image.sprite);
             var labels = row.GetComponentsInChildren<Text>(true);
             Check(icons.Length == 1, $"矿级 {tier} 的成就图标缺失或重复");
             if (index < earned)
             {
                 Check(icons[0].sprite == pixels.Chunk(tier) && icons[0].color == Color.white, $"矿级 {tier} 图标未点亮");
+                int name = tier <= 5 ? 1035 + tier : 1166 + tier - 6;
+                int title = tier <= 5 ? 1088 + index : 1171 + tier - 6;
+                Check(!string.IsNullOrWhiteSpace(game.OreName(tier)) && game.OreName(tier) == game.Text(name),
+                    $"矿级 {tier} 名称取错文案");
                 var tokens = new Dictionary<TextReplaceEnum, string> { [TextReplaceEnum.Name] = game.OreName(tier) };
                 string target = TextHandler.Instance.GetTextReplace(game.Text(1087), tokens);
                 Check(labels.Length == 3 && Array.TrueForAll(labels, label => label.isActiveAndEnabled && !string.IsNullOrWhiteSpace(label.text)) &&
-                    Array.Exists(labels, label => label.text == game.Text(1088 + index)) &&
+                    Array.Exists(labels, label => label.text == game.Text(title)) &&
                     Array.Exists(labels, label => label.text == target) &&
                     Array.Exists(labels, label => label.text == game.Text(1092)), $"矿级 {tier} 解锁文字异常");
             }
@@ -96,12 +114,12 @@ public sealed class MineAchievementTests : MineStepInfoCfg
     #endregion
 
     #region 研究与设置
-    /// <summary>验证失败、逐点、扩容及重新载入均不会重复颁发同一矿种的成就。</summary>
+    /// <summary>逐点研究至十级，验证失败、扩容及重新载入均不会重复颁发同一矿种的成就。</summary>
     internal static void Verify()
     {
-        var save = new MineSaveBean { gold = 100000000 };
+        var save = new MineSaveBean { gold = 100 };
         var game = new MineGame(save);
-        Check(game.AchievementCount == 4 && game.EarnedAchievements == 0, "初始煤矿不产生新矿成就");
+        Check(game.AchievementCount == 9 && game.EarnedAchievements == 0, "新矿成就应有九项，初始煤矿不计入");
         int awarded = 0;
         game.AchievementUnlocked += tier =>
         {
@@ -111,8 +129,8 @@ public sealed class MineAchievementTests : MineStepInfoCfg
         Check(!game.Upgrade(Talent.Ore) && game.Upgrade(Talent.Speed), "前置研究校验异常");
         save.gold = 0;
         Check(!game.Upgrade(Talent.Ore) && awarded == 0, "研究失败时发放了成就");
-        save.gold = 100000000;
-        for (int tier = 2; tier <= 5; tier++)
+        save.gold = long.MaxValue;
+        for (int tier = 2; tier <= game.MaxLevel(Talent.Ore); tier++)
         {
             for (int i = 0; i < game.OreSlots; i++)
             {
@@ -123,8 +141,8 @@ public sealed class MineAchievementTests : MineStepInfoCfg
         Check(game.Upgrade(Talent.Crew) && game.Upgrade(Talent.Veins), "矿点扩容失败");
         var resumed = new MineGame(save);
         resumed.AchievementUnlocked += _ => throw new InvalidOperationException("扩容后补齐矿级重复触发成就");
-        Check(resumed.EarnedAchievements == 4 && awarded == 4, "读档或扩容丢失了已获成就");
-        for (int tier = 2; tier <= 5; tier++) Check(resumed.Upgrade(Talent.Ore, tier), "新增矿点无法升级");
+        Check(resumed.EarnedAchievements == awarded && awarded == game.AchievementCount, "读档或扩容丢失了已获成就");
+        for (int tier = 2; tier <= resumed.MaxLevel(Talent.Ore); tier++) Check(resumed.Upgrade(Talent.Ore, tier), "新增矿点无法升级");
         Check(!resumed.Upgrade(Talent.Ore), "达到上限后仍能继续升级");
 
         var legacy = new MineSaveBean { sizeMultiplier = float.NaN };

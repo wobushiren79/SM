@@ -12,13 +12,16 @@ internal sealed class MineView
     private readonly MineSparkGraphic sparks;
     private readonly Transform models;
     private readonly GameObject prefab;
+    private readonly GameObject[] bodyPrefabs;
+    private readonly Material equipmentSkin;
     private readonly MineGame game;
     private readonly MinePixels pixels;
     private readonly List<Image> deliveries = new();
     private readonly MineWorld world;
     private readonly Font font;
-    private readonly List<WorkerRig> rigs = new();
+    private readonly List<(WorkerRig Rig, int Style, int Level)> rigs = new();
     private readonly WorkerRig.AnimationGroup[] groups = { new(), new() };
+    private int equipmentRevision = -1;
     private int groundRevision = -1;
     private float appliedSize;
     private readonly List<CoinLabel> coins = new();
@@ -30,9 +33,9 @@ internal sealed class MineView
         internal bool Fresh;
     }
 
-    /// <summary>矿脉位于模型后方，画布按耐久、散矿、空中矿块和前景特效的顺序绘制。</summary>
+    /// <summary>保留各款预制体和共用装备色板来源，画布按耐久、散矿、空中矿块和前景特效的顺序绘制。</summary>
     internal MineView(MineWorld world, MineGame game, MinePixels pixels, RectTransform layer,
-        Font font, Transform models, GameObject prefab)
+        Font font, Transform models, GameObject prefab, GameObject[] bodyPrefabs = null)
     {
         this.world = world;
         this.game = game;
@@ -49,6 +52,8 @@ internal sealed class MineView
         this.models = models;
         this.font = font;
         this.prefab = prefab;
+        this.bodyPrefabs = bodyPrefabs;
+        if (prefab) equipmentSkin = prefab.GetComponentInChildren<SkinnedMeshRenderer>(true)?.sharedMaterial;
         world.Hit += ShowHit;
         world.Collected += ShowCoin;
     }
@@ -135,10 +140,42 @@ internal sealed class MineView
     {
         appliedSize = world.SizeMultiplier;
         Vector3 workerScale = WorkerScale;
-        foreach (var rig in rigs) rig.transform.localScale = workerScale;
+        foreach (var slot in rigs) slot.Rig.transform.localScale = workerScale;
     }
 
-    /// <summary>复用独立于散矿的装备图标。抛出时翻转，落地后保持正向，拾取时随手部或帽顶收拢。</summary>
+    /// <summary>出场和进度变化时读取已拾取的外观。仅换身体才替换实例，保持原全局序号、分组和职业。</summary>
+    private void SyncEquipment(MineWorld.Worker worker, int index)
+    {
+        if (index == rigs.Count) rigs.Add(default);
+        var slot = rigs[index];
+        bool porter = worker.Porter;
+        int id = worker.Index;
+        int style = game.WornStyle(GearSlot.Body, porter, id);
+        if (bodyPrefabs == null || style <= 0 || style > bodyPrefabs.Length || !bodyPrefabs[style - 1])
+            style = 0;
+        if (!slot.Rig || slot.Style != style)
+        {
+            var source = style == 0 ? prefab : bodyPrefabs[style - 1];
+            var model = Object.Instantiate(source, models, false);
+            model.name = porter ? $"搬运工 {id + 1}" : $"矿工 {id + 1}";
+            model.transform.localScale = WorkerScale;
+            var next = model.AddComponent<WorkerRig>();
+            next.Join(groups[index & 1], worker.WakeRevision, equipmentSkin);
+            if (slot.Rig) slot.Rig.Retire();
+            slot.Rig = next;
+            slot.Style = style;
+        }
+        if (style == 0)
+        {
+            slot.Rig.SetHat(game.WornStyle(GearSlot.Hat, porter, id));
+            slot.Rig.SetSuit(game.WornStyle(GearSlot.Suit, porter, id));
+        }
+        int level = game.EquipmentLevel(porter, id);
+        slot.Level = porter ? -level : level;
+        rigs[index] = slot;
+    }
+
+    /// <summary>复用装备投影和整模头像。抛出时翻转，落地后保持正向，拾取时向穿戴部位收拢。</summary>
     private void DrawDelivery(MineWorld.Worker worker, int slot)
     {
         if (slot == deliveries.Count)
@@ -146,44 +183,37 @@ internal sealed class MineView
         var image = deliveries[slot];
         var drop = worker.Delivery;
         if (!image.gameObject.activeSelf) image.gameObject.SetActive(true);
-        image.sprite = drop.Hat ? pixels.HatIcon(worker.Porter, drop.Id) : pixels.ToolIcon(worker.Porter, drop.Id);
+        image.sprite = pixels.EquipmentIcon(drop.Slot, worker.Porter, drop.Id);
         var rect = image.rectTransform;
         var position = drop.Position;
         // 帽子从手边绕过脸颊再戴到头顶。
-        if (drop.Hat && drop.Lift > 0)
+        if (drop.Slot == GearSlot.Hat && drop.Lift > 0)
             position.x += worker.Facing * world.WorkerHeight * 0.45f * Mathf.Sin(Mathf.PI * drop.Lift);
         rect.anchoredPosition = position;
         rect.sizeDelta = Vector2.one * (world.EquipmentSize * (1f - 0.45f * drop.Pickup));
         rect.localRotation = Quaternion.Euler(0, 0, -drop.Direction * 360f * drop.Flight);
     }
 
-    /// <summary>仅在可见时同步工人、装备与矿物。派送图标及工人状态标记不受特效开关影响。</summary>
+    /// <summary>按实际出洞进度同步工人和矿物。庆祝时预先出场的模型在正式出洞时重新核对装备。</summary>
     internal void Draw(float dt)
     {
         if (Hidden) return;
         bool resized = appliedSize != world.SizeMultiplier;
         if (resized) ApplySize();
+        bool changed = equipmentRevision != game.ProgressRevision;
+        equipmentRevision = game.ProgressRevision;
         int deliveryCount = 0;
         for (int i = 0; i < world.Workers.Count; ++i)
         {
             var w = world.Workers[i];
             if (w.Delivery != null) DrawDelivery(w, deliveryCount++);
             if (w.Waiting) continue;
-            if (i == rigs.Count)
-            {
-                var model = Object.Instantiate(prefab, models, false);
-                model.name = w.Porter ? $"搬运工 {w.Index + 1}" : $"矿工 {w.Index + 1}";
-                model.transform.localScale = WorkerScale;
-                var worker = model.AddComponent<WorkerRig>();
-                worker.Join(groups[i & 1]);
-                rigs.Add(worker);
-            }
-            var rig = rigs[i];
+            if (changed || i == rigs.Count || !rigs[i].Rig.gameObject.activeSelf) SyncEquipment(w, i);
+            var (rig, _, level) = rigs[i];
+            if (!rig.gameObject.activeSelf) rig.gameObject.SetActive(true);
             if (w.Porter && (w.Resting || w.Stunned))
                 rig.FitGroundPause(world.PauseInset(w), world.WorkerHeight);
-            int level = game.EquipmentLevel(w.Porter, w.Index);
-            rig.SetHat(game.HatStyle(w.Porter, w.Index));
-            rig.Present(w, i, w.Porter ? -level : level, dt, resized);
+            rig.Present(w, i, level, dt, resized);
             rig.SetSkin(game.SkinColor(w.Porter, w.Index));
         }
         for (int i = deliveryCount; i < deliveries.Count; ++i)
@@ -216,6 +246,73 @@ internal sealed class MineView
         }
     }
 
+    #endregion
+
+    #region 制作人庆祝
+    internal const float GatherBeats = 4f;
+
+    /// <summary>借用所有在册工人的模型，暂时清空矿物画面。保留原先的显隐选择以及尚未出洞的次序。</summary>
+    internal void SetCelebrating(bool active)
+    {
+        veins.SetVeinsVisible(!active);
+        minerals.gameObject.SetActive(!active && !Hidden);
+        models.gameObject.SetActive(active || !Hidden);
+        if (active)
+        {
+            for (int i = 0; i < world.Workers.Count; ++i)
+            {
+                var worker = world.Workers[i];
+                SyncEquipment(worker, i);
+                var rig = rigs[i].Rig;
+                rig.gameObject.SetActive(true);
+                rig.SetSkin(game.SkinColor(worker.Porter, worker.Index));
+            }
+            DrawCelebration(0f);
+            return;
+        }
+        for (int i = 0; i < rigs.Count; ++i)
+            if (world.Workers[i].Waiting) rigs[i].Rig.gameObject.SetActive(false);
+        appliedSize = 0f;
+        Draw(0f);
+    }
+
+    /// <summary>把车身和计数器占用的宽度留空，在剩余底边居中排一行。小窗口满员时等比缩小舞者。</summary>
+    internal void DrawCelebration(float beat)
+    {
+        int count = rigs.Count;
+        if (count == 0) return;
+        const float margin = 92f;
+        float space = world.Width - 2f * margin;
+        float stride = Mathf.Min(world.WorkerHeight * 1.35f, space / (count + 1));
+        float height = Mathf.Min(world.WorkerHeight, stride / 1.12f);
+        float half = (count - 1) * stride * 0.5f;
+        float split = world.CartX - margin;
+        float center = world.Width * 0.5f;
+        center -= Mathf.Clamp(center - split, 0f, 2f * margin);
+        center = Mathf.Clamp(center, half + stride, space - half - stride);
+        for (int i = 0; i < count; ++i)
+        {
+            var worker = world.Workers[i];
+            var (rig, _, level) = rigs[i];
+            float x = center - half + i * stride;
+            if (x >= split) x += 2f * margin;
+            var target = new Vector2(x, Mathf.Max(3f, height * 0.06f));
+            var start = worker.Waiting ? new Vector2(world.CartX, 28f) : worker.Position;
+            // 错开起步，高处的工人先沿抛物线落地，再沿底边跑完剩下的距离。
+            float delay = i % 5 * 0.1f;
+            float arrival = Mathf.InverseLerp(delay, GatherBeats, beat);
+            float progress = Mathf.SmoothStep(0f, 1f, arrival);
+            var foot = Vector2.Lerp(start, target, progress);
+            float fall = Mathf.Clamp01(arrival * 1.75f);
+            float lift = Mathf.Min(height * 0.8f, (world.Height - start.y) * 0.5f);
+            foot.y = Mathf.Lerp(start.y, target.y, fall * fall) + 4f * fall * (1f - fall) * lift;
+            float size = Mathf.Lerp(world.WorkerHeight, height, progress);
+            var scale = Vector3.one * (size / (100f * WorkerRig.Height));
+            if (rig.transform.localScale != scale) rig.transform.localScale = scale;
+            rig.Celebrate(foot, i, level, beat - GatherBeats, arrival, x >= start.x ? 1 : -1);
+        }
+        foreach (var group in groups) group.Flush();
+    }
     #endregion
 
     #region 开采与收款反馈
